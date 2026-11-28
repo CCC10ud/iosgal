@@ -2897,6 +2897,15 @@ ok('guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else
    'let list = GBEngineBridge.scnList()' in _gv3 and
    '("章节", #selector(onChapters))' in _gv3,
    "第三步：章节按钮列出场景并按 target 载入（匹配调用语句）")
+# jumpToLabel 返回 Step（失败时是 Error），不是 bool：必须先用 script().labels
+# 判断存在性，再把返回值接进 Step 变量。否则 ObjC++ 编译期报
+# "invalid argument type 'Step' to unary expression"。
+ok('const auto &labels = gRuntime.script().labels;' in _bridge_mm and
+   'if (labels.find(label) != labels.end()) {' in _bridge_mm and
+   'Step jumped = gRuntime.jumpToLabel(label);' in _bridge_mm and
+   '!gRuntime.jumpToLabel(label)' not in _bridge_mm,
+   "第三步：起始标签先查 labels 再跳，且 jumpToLabel 返回值按 Step 接收"
+   "（匹配语句形态，不是在布尔上下文里用 Step）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

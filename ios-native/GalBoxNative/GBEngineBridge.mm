@@ -179,10 +179,19 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     if (!gScriptLoaded) { SetError(err); return NO; }
 
     // Optional start label: "*com_part_1" or "com_part_1".
+    // jumpToLabel() returns a Step (Error on failure) and would leave the
+    // runtime in an error state, so the label is checked first and we only
+    // jump when it really exists in this scenario.
     std::string label = ToStd(startLabel);
     if (!label.empty()) {
         if (label[0] == '*') label = label.substr(1);
-        if (!gRuntime.jumpToLabel(label)) {
+        const auto &labels = gRuntime.script().labels;
+        if (labels.find(label) != labels.end()) {
+            Step jumped = gRuntime.jumpToLabel(label);
+            if (jumped.type == StepType::Error) {
+                NSLog(@"[GalBox][SCN] 跳转到标签失败: %@", startLabel);
+            }
+        } else {
             // The label is not in this scenario; keep playing from the top
             // rather than failing the whole load.
             NSLog(@"[GalBox][SCN] 起始标签不在此场景内: %@", startLabel);
