@@ -111,14 +111,16 @@ def find_zlib_dll():
     return None
 
 
-def build(cc, tmp):
+def build(cc, tmp, main_src="native/Tests/engine_cli.cpp", out_name=None):
     kind, cc_cmd = cc
-    exe = os.path.join(tmp, "engine_cli.exe" if WIN else "engine_cli")
+    if out_name is None:
+        out_name = "engine_cli.exe" if WIN else "engine_cli"
+    exe = os.path.join(tmp, out_name)
     srcs = [
         os.path.join(ROOT, "native/Engine/XP3Archive.cpp"),
         os.path.join(ROOT, "native/Engine/KagEngine.cpp"),
         os.path.join(ROOT, "native/Engine/ScnEngine.cpp"),
-        os.path.join(ROOT, "native/Tests/engine_cli.cpp"),
+        os.path.join(ROOT, main_src),
     ]
     env = None
     if kind == "msvc":
@@ -309,6 +311,21 @@ def main():
                "场景条目带对白计数")
         else:
             log("\n[6] 场景目录夹具缺失，跳过章节列表验证")
+
+        # 第三步：Objective-C++ 桥接层的类型守卫。桥接层只在 macOS 编译，
+        # 一处 galbox:: 限定漏写或把 Step 当 bool 用，都要等一轮 CI 才暴露。
+        # 这里用纯 C++ 重现桥接层的类型表达式，本地与 CI 都能编译验证。
+        log("\n[7] ObjC++ 桥接层类型守卫（Step / StepType / 命名空间）")
+        guard_exe = build(cc, tmp, "native/Tests/type_guard.cpp",
+                          "type_guard.exe" if WIN else "type_guard")
+        if guard_exe:
+            rc, out, err = run(guard_exe)
+            guard_lines = [l for l in out.splitlines() if l.startswith("PASS")]
+            guard_fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+            ok(rc == 0 and not guard_fails,
+               "类型守卫全部通过（%d 项断言）" % len(guard_lines))
+        else:
+            ok(False, "类型守卫编译失败")
 
     log("\n========================================")
     log("真编译运行校验: %d PASS / %d FAIL" % (passed, failed))

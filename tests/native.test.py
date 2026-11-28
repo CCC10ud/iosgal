@@ -2902,10 +2902,26 @@ ok('guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else
 # "invalid argument type 'Step' to unary expression"。
 ok('const auto &labels = gRuntime.script().labels;' in _bridge_mm and
    'if (labels.find(label) != labels.end()) {' in _bridge_mm and
-   'Step jumped = gRuntime.jumpToLabel(label);' in _bridge_mm and
+   'galbox::Step jumped = gRuntime.jumpToLabel(label);' in _bridge_mm and
    '!gRuntime.jumpToLabel(label)' not in _bridge_mm,
    "第三步：起始标签先查 labels 再跳，且 jumpToLabel 返回值按 Step 接收"
    "（匹配语句形态，不是在布尔上下文里用 Step）")
+# Objective-C++ 编译单元里 Step / StepType 必须带 galbox:: 限定：ObjC++ 的
+# 名字查找不会把 C++ 命名空间当全局，漏限定会报 "unknown type name 'Step'"。
+ok('galbox::Step jumped = gRuntime.jumpToLabel(label);' in _bridge_mm and
+   'jumped.type == galbox::StepType::Error' in _bridge_mm and
+   '\n            Step jumped = gRuntime.jumpToLabel(label);' not in _bridge_mm,
+   "第三步：ObjC++ 里 Step/StepType 带 galbox:: 限定（匹配语句形态）")
+# 类型守卫：ObjC++ 桥接层只在 macOS 编译，类型写错要等一轮 CI 才暴露。
+# 用纯 C++ 重现桥接层的类型表达式，本地 MSVC 就能提前抓到。
+_tg = read("native/Tests/type_guard.cpp")
+ok('galbox::Step jumped = rt2.jumpToLabel("start");' in _tg and
+   'galbox::StepType::Error' in _tg and
+   'galbox::ScnResult res2 = galbox::scnToKagScript(blob, 2,' in _tg,
+   "第三步：类型守卫重现桥接层的类型用法（匹配语句形态）")
+ok('build(cc, tmp, "native/Tests/type_guard.cpp",' in _vn3 and
+   '"类型守卫全部通过（%d 项断言）" % len(guard_lines)' in _vn3,
+   "第三步：verify_native 编译并运行类型守卫（匹配语句形态）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

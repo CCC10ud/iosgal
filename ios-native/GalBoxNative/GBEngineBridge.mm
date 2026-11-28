@@ -187,8 +187,8 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         if (label[0] == '*') label = label.substr(1);
         const auto &labels = gRuntime.script().labels;
         if (labels.find(label) != labels.end()) {
-            Step jumped = gRuntime.jumpToLabel(label);
-            if (jumped.type == StepType::Error) {
+            galbox::Step jumped = gRuntime.jumpToLabel(label);
+            if (jumped.type == galbox::StepType::Error) {
                 NSLog(@"[GalBox][SCN] 跳转到标签失败: %@", startLabel);
             }
         } else {
