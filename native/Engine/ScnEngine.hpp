@@ -1,0 +1,55 @@
+// GalBox Native Engine - PSB/SCN compiled-scenario reader and translator.
+// Reads Kirikiri compiled scenario files (plain PSB v2/v3/v4, no XOR key needed
+// for the game's unencrypted scn\*.scn) and translates the parts a KAG player
+// needs into a KagScript that KagRuntime can execute directly.
+//
+// This is the C++ counterpart of tools/psb_scn.py + tools/scn2script.py.
+// It deliberately does NOT parse raw `lines` (compiler bytecode): research
+// showed texts/selects/nexts carry everything a vertical-slice player needs.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "KagEngine.hpp"
+
+namespace galbox {
+
+// A generic PSB value. Only the types the SCN schema uses are represented.
+struct PsbValue {
+    enum class Kind { Null, Bool, Int, Double, Str, Array, Object, Resource };
+    Kind kind = Kind::Null;
+    bool b = false;
+    int64_t i = 0;
+    double d = 0;
+    std::string s;                       // string (utf-8) or resource name
+    std::vector<PsbValue> arr;
+    std::vector<std::pair<std::string, PsbValue>> obj;
+
+    bool isNull() const { return kind == Kind::Null; }
+    bool isArray() const { return kind == Kind::Array; }
+    bool isObject() const { return kind == Kind::Object; }
+    bool isString() const { return kind == Kind::Str; }
+    const PsbValue* get(const std::string& key) const;
+    const PsbValue* at(size_t idx) const;
+    size_t size() const;
+};
+
+struct ScnResult {
+    bool ok = false;
+    std::string error;
+    KagScript script;
+    int sceneCount = 0;      // scenes that actually carried texts/selects
+    int textCount = 0;       // dialogue lines translated
+    int choiceCount = 0;     // select choices translated
+};
+
+// Parse a raw PSB/SCN blob and translate it into an executable KagScript.
+// languageIndex selects the dialogue variant (0=JP, 1=EN, 2=zh-CN, 3=zh-TW).
+ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2);
+
+// Parse only (for diagnostics): returns the root PsbValue on success.
+bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);
+
+}  // namespace galbox

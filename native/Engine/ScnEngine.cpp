@@ -1,0 +1,393 @@
+// PSB/SCN reader + translator. See ScnEngine.hpp and tools/psb_scn.py.
+#include "ScnEngine.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace galbox {
+
+const PsbValue* PsbValue::get(const std::string& key) const {
+    if (kind != Kind::Object) return nullptr;
+    for (const auto& kv : obj) if (kv.first == key) return &kv.second;
+    return nullptr;
+}
+const PsbValue* PsbValue::at(size_t idx) const {
+    if (kind != Kind::Array || idx >= arr.size()) return nullptr;
+    return &arr[idx];
+}
+size_t PsbValue::size() const {
+    if (kind == Kind::Array) return arr.size();
+    if (kind == Kind::Object) return obj.size();
+    return 0;
+}
+
+namespace {
+
+struct Reader {
+    const std::vector<uint8_t>& d;
+    std::string err;
+    std::vector<uint64_t> strOffs;
+    size_t strDataOff = 0;
+    explicit Reader(const std::vector<uint8_t>& data) : d(data) {}
+
+    std::string stringAt(uint64_t idx) const {
+        if (idx >= strOffs.size()) return "";
+        size_t p = strDataOff + (size_t)strOffs[(size_t)idx];
+        size_t e = p;
+        while (e < d.size() && d[e] != 0) ++e;
+        return std::string((const char*)d.data() + p, e - p);
+    }
+    bool fail(const std::string& msg) { err = msg; return false; }
+    uint8_t u8(size_t p) const {
+        if (p >= d.size()) return 0;
+        return d[p];
+    }
+    uint16_t u16(size_t p) const {
+        return (uint16_t)((p + 1 < d.size() ? d[p + 1] : 0) << 8 | u8(p));
+    }
+    uint32_t u32(size_t p) const {
+        uint32_t v = 0;
+        for (int k = 0; k < 4; ++k) v |= (uint32_t)u8(p + k) << (8 * k);
+        return v;
+    }
+    // PSB uses "compact" little-endian unsigned ints, 1..8 bytes.
+    uint64_t compact(size_t p, size_t n, size_t* end) const {
+        uint64_t v = 0;
+        for (size_t k = 0; k < n && p + k < d.size(); ++k)
+            v |= (uint64_t)d[p + k] << (8 * k);
+        if (end) *end = p + n;
+        return v;
+    }
+    // An ArrayN header: marker byte 0x0D..0x14 => count-width 1..8.
+    // Followed by count bytes, then an entry-type marker whose width is
+    // entryMarker - 0x0C (FreeMote encodes width as 0x0C+width, not 0x04+width).
+    bool array(size_t pos, std::vector<uint64_t>& out, size_t* end) {
+        uint8_t t = u8(pos);
+        if (t < 0x0D || t > 0x14) return fail("bad array marker at " + std::to_string(pos));
+        size_t n = t - 0x0C;
+        size_t p = 0;
+        uint64_t count = compact(pos + 1, n, &p);
+        if (count > d.size()) return fail("array count too large at " + std::to_string(pos));
+        uint8_t et = u8(p);
+        if (et < 0x0C || et > 0x14) return fail("bad array entry marker at " + std::to_string(p));
+        size_t width = et - 0x0C;
+        ++p;
+        out.clear();
+        out.reserve((size_t)count);
+        for (uint64_t i = 0; i < count; ++i) {
+            size_t next = 0;
+            out.push_back(compact(p, width, &next));
+            p = next;
+        }
+        if (end) *end = p;
+        return true;
+    }
+};
+
+bool unpackObj(Reader& r, size_t pos, PsbValue& out,
+               const std::vector<std::string>& names);
+
+// Decode the name trie: charset array + names-data array + name-index array.
+bool readNames(Reader& r, size_t off, std::vector<std::string>& names) {
+    std::vector<uint64_t> charset, data, idxs;
+    size_t p = 0;
+    if (!r.array(off, charset, &p)) return false;
+    if (!r.array(p, data, &p)) return false;
+    if (!r.array(p, idxs, &p)) return false;
+    names.clear();
+    for (uint64_t idx : idxs) {
+        std::vector<int> bytes;
+        if (idx >= data.size()) return r.fail("name index out of range");
+        uint64_t cur = data[(size_t)idx];  // psb_scn.py: chr = names_data[idx]
+        size_t guard = 0;
+        while (cur != 0 && guard++ < 4096) {
+            if (cur >= data.size() || cur >= charset.size())
+                return r.fail("name trie index out of range");
+            uint64_t code = data[(size_t)cur];
+            if (code >= charset.size()) return r.fail("name charset index out of range");
+            bytes.push_back((int)((cur - charset[(size_t)code]) & 0xFF));
+            cur = code;
+        }
+        std::string name;
+        for (auto it = bytes.rbegin(); it != bytes.rend(); ++it)
+            name.push_back((char)(*it & 0xFF));
+        names.push_back(name);
+    }
+    return true;
+}
+
+bool unpackObj(Reader& r, size_t pos, PsbValue& out,
+               const std::vector<std::string>& names) {
+    uint8_t t = r.u8(pos);
+    size_t p = pos + 1;
+    if (t == 0x00 || t == 0x01) { out.kind = PsbValue::Kind::Null; return true; }
+    if (t == 0x02) { out.kind = PsbValue::Kind::Bool; out.b = false; return true; }
+    if (t == 0x03) { out.kind = PsbValue::Kind::Bool; out.b = true; return true; }
+    if (t == 0x04) { out.kind = PsbValue::Kind::Int; out.i = 0; return true; }
+    if (t >= 0x05 && t <= 0x0C) {
+        size_t n = (t <= 0x08) ? (size_t)(t - 0x04) : (size_t)(t - 0x09);
+        int64_t v = 0;
+        for (size_t k = 0; k < n && p + k < r.d.size(); ++k)
+            v |= (int64_t)r.d[p + k] << (8 * k);
+        if (t > 0x08 && n < 8 && (r.d[p + n - 1] & 0x80)) v -= (int64_t)1 << (8 * n);
+        out.kind = PsbValue::Kind::Int; out.i = v; return true;
+    }
+    if (t >= 0x0D && t <= 0x14) {
+        std::vector<uint64_t> vals;
+        if (!r.array(p - 1, vals, nullptr)) return false;
+        out.kind = PsbValue::Kind::Array; out.arr.clear();
+        for (uint64_t v : vals) { PsbValue x; x.kind = PsbValue::Kind::Int; x.i = (int64_t)v; out.arr.push_back(x); }
+        return true;
+    }
+    if (t >= 0x15 && t <= 0x18) {
+        size_t n = t - 0x14;
+        size_t q = 0;
+        uint64_t idx = r.compact(p, n, &q);
+        out.kind = PsbValue::Kind::Str; out.s = r.stringAt(idx);
+        return true;
+    }
+    if (t >= 0x19 && t <= 0x1C) {
+        size_t n = t - 0x18;
+        size_t q = 0;
+        uint64_t idx = r.compact(p, n, &q);
+        out.kind = PsbValue::Kind::Resource; out.i = (int64_t)idx;
+        return true;
+    }
+    if (t >= 0x1D && t <= 0x1F) {
+        // float/double: not used by SCN schema we translate; store as double.
+        size_t n = (t == 0x1F) ? 8 : 4;
+        double v = 0;
+        if (t == 0x1F) {
+            uint64_t bits = r.compact(p, 8, nullptr);
+            std::memcpy(&v, &bits, 8);
+        } else {
+            uint32_t bits = (uint32_t)r.compact(p, 4, nullptr);
+            float f = 0; std::memcpy(&f, &bits, 4); v = f;
+        }
+        out.kind = PsbValue::Kind::Double; out.d = v; return true;
+    }
+    if (t == 0x20) {  // list
+        std::vector<uint64_t> offs, start;
+        size_t q = 0;
+        if (!r.array(p, offs, &q)) return false;
+        if (!r.array(q, start, &q)) return false;
+        out.kind = PsbValue::Kind::Array; out.arr.clear();
+        for (uint64_t off : offs) {
+            PsbValue child;
+            if (!unpackObj(r, q + (size_t)off, child, names)) return false;
+            out.arr.push_back(child);
+        }
+        return true;
+    }
+    if (t == 0x21) {  // dictionary
+        std::vector<uint64_t> nameIdx, offs;
+        size_t q = 0;
+        if (!r.array(p, nameIdx, &q)) return false;
+        if (!r.array(q, offs, &q)) return false;
+        out.kind = PsbValue::Kind::Object; out.obj.clear();
+        for (size_t k = 0; k < nameIdx.size() && k < offs.size(); ++k) {
+            std::string key = nameIdx[k] < names.size() ? names[(size_t)nameIdx[k]] : "";
+            PsbValue child;
+            if (!unpackObj(r, q + (size_t)offs[k], child, names)) return false;
+            out.obj.emplace_back(key, child);
+        }
+        return true;
+    }
+    if (t >= 0x22 && t <= 0x25) {
+        size_t n = t - 0x21;
+        size_t q = 0;
+        uint64_t idx = r.compact(p, n, &q);
+        out.kind = PsbValue::Kind::Resource; out.i = (int64_t)idx;
+        return true;
+    }
+    return r.fail("unknown object type 0x" + std::to_string(t) + " at " + std::to_string(pos));
+}
+
+bool parsePsbImpl(const std::vector<uint8_t>& data, PsbValue& out, std::string* err) {
+    Reader r(data);
+    auto bad = [&](const std::string& m) -> bool { if (err) *err = m; return false; };
+    if (data.size() < 44 || data[0] != 'P' || data[1] != 'S' || data[2] != 'B')
+        return bad("not a PSB file");
+    uint16_t version = r.u16(4);
+    uint32_t headerLength = r.u32(8);
+    uint32_t offNames = r.u32(12);
+    uint32_t offStrings = r.u32(16);
+    uint32_t offStringsData = r.u32(20);
+    uint32_t offEntries = r.u32(36);
+    uint32_t expected = version < 3 ? 40 : (version > 3 ? 56 : 44);
+    if (headerLength != expected || offNames != expected)
+        return bad("encrypted/odd PSB header is not supported");
+    uint8_t marker = r.u8(expected);
+    if (marker < 0x0D || marker > 0x14)
+        return bad("PSB body appears encrypted (no ArrayN marker)");
+
+    std::vector<std::string> names;
+    if (!readNames(r, offNames, names)) return bad(r.err);
+
+    size_t q = 0;
+    if (!r.array(offStrings, r.strOffs, &q)) return bad(r.err);
+    r.strDataOff = offStringsData;
+
+    if (!unpackObj(r, offEntries, out, names)) return bad(r.err);
+    return true;
+}
+
+// ---- language helpers (mirror tools/scn2script.py) ----
+std::string langText(const PsbValue* v, int index) {
+    if (!v || !v->isArray() || index < 0 || (size_t)index >= v->size()) return "";
+    const PsbValue* item = v->at((size_t)index);
+    if (!item) return "";
+    if (item->isString()) return item->s;
+    if (item->isArray()) {
+        std::string last;
+        for (const auto& c : item->arr) if (c.isString() && !c.s.empty()) last = c.s;
+        return last;
+    }
+    if (item->isObject()) {
+        for (const char* key : {"text", "speechtext", "searchtext"}) {
+            const PsbValue* s = item->get(key);
+            if (s && s->isString() && !s->s.empty()) return s->s;
+        }
+    }
+    return "";
+}
+
+void envCues(const PsbValue* env, std::string& bg, std::string& bgm, std::string& face) {
+    if (!env || !env->isObject()) return;
+    const PsbValue* data = env->get("data");
+    if (!data || !data->isArray()) return;
+    for (const auto& entry : data->arr) {
+        if (!entry.isArray() || entry.size() < 3) continue;
+        const std::string name = entry.at(0)->isString() ? entry.at(0)->s : "";
+        const PsbValue* state = entry.at(2);
+        if (!state || !state->isObject()) continue;
+        if (name == "bgm") {
+            const PsbValue* replay = state->get("replay");
+            if (replay && replay->isObject()) {
+                const PsbValue* f = replay->get("filename");
+                if (f && f->isString()) bgm = f->s;
+            }
+        }
+        const PsbValue* redraw = state->get("redraw");
+        if (!redraw || !redraw->isObject()) continue;
+        const PsbValue* image = redraw->get("imageFile");
+        if (!image || !image->isObject()) continue;
+        const PsbValue* file = image->get("file");
+        if (!file || !file->isString()) continue;
+        if (name == "stage" || name == "stage2" || name == "ev" || name == "event") bg = file->s;
+        if (name == "face" || name == "msgwin" || file->s.find("stand") != std::string::npos) face = file->s;
+    }
+}
+
+std::string stripStar(const std::string& s) {
+    return (!s.empty() && s[0] == '*') ? s.substr(1) : s;
+}
+
+}  // namespace
+
+bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err) {
+    return parsePsbImpl(data, out, err);
+}
+
+ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex) {
+    ScnResult res;
+    PsbValue root;
+    if (!parsePsbImpl(data, root, &res.error)) return res;
+    const PsbValue* scenes = root.get("scenes");
+    if (!scenes || !scenes->isArray()) { res.error = "SCN 没有 scenes 数组"; return res; }
+
+    int textCount = 0, choiceCount = 0, sceneCount = 0;
+    KagScript& sc = res.script;
+
+    for (const auto& scene : scenes->arr) {
+        const PsbValue* texts = scene.get("texts");
+        const PsbValue* selects = scene.get("selects");
+        const bool hasTexts = texts && texts->isArray() && texts->size() > 0;
+        const bool hasSelects = selects && selects->isArray() && selects->size() > 0;
+        if (!hasTexts && !hasSelects) continue;  // skip *dummy* placeholder scenes
+        ++sceneCount;
+
+        // Scene label -> KAG label node.
+        const PsbValue* labelV = scene.get("label");
+        std::string label = (labelV && labelV->isString()) ? stripStar(labelV->s) : "";
+        if (!label.empty()) {
+            KagNode n; n.type = KagType::Label; n.text = label;
+            sc.labels[label] = (int)sc.nodes.size();
+            sc.nodes.push_back(n);
+        }
+
+        if (hasTexts) {
+            for (const auto& text : texts->arr) {
+                if (!text.isArray() || text.size() < 3) continue;
+                std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
+                std::string zh = langText(text.at(2), languageIndex);
+                if (zh.empty()) zh = langText(text.at(2), 1);
+                if (zh.empty()) zh = langText(text.at(2), 0);
+                if (zh.empty()) continue;
+
+                std::string bg, bgm, face;
+                envCues(text.size() > 5 ? text.at(5) : nullptr, bg, bgm, face);
+                if (!bg.empty()) {
+                    KagNode n; n.type = KagType::Bg; n.storage = bg; sc.nodes.push_back(n);
+                }
+                if (!bgm.empty()) {
+                    KagNode n; n.type = KagType::Meta; n.text = "[playbgm storage=\"" + bgm + "\"]";
+                    sc.nodes.push_back(n);
+                }
+                if (!face.empty()) {
+                    KagNode n; n.type = KagType::Image; n.storage = face; n.layer = "0";
+                    sc.nodes.push_back(n);
+                }
+
+                KagNode n;
+                n.type = speaker.empty() ? KagType::Narr : KagType::Say;
+                n.who = speaker; n.text = zh;
+                sc.nodes.push_back(n);
+                ++textCount;
+            }
+        }
+
+        if (hasSelects) {
+            KagNode choice; choice.type = KagType::Choice;
+            for (const auto& sel : selects->arr) {
+                if (!sel.isObject()) continue;
+                std::string text = langText(sel.get("language"), languageIndex);
+                if (text.empty()) text = langText(sel.get("language"), 1);
+                if (text.empty()) {
+                    const PsbValue* t = sel.get("text");
+                    if (t && t->isString()) text = t->s;
+                }
+                const PsbValue* tgt = sel.get("target");
+                std::string target = (tgt && tgt->isString()) ? tgt->s : "";
+                if (text.empty() || target.empty()) continue;
+                choice.options.push_back({text, target});
+                ++choiceCount;
+            }
+            if (!choice.options.empty()) sc.nodes.push_back(choice);
+        }
+
+        const PsbValue* nexts = scene.get("nexts");
+        if (nexts && nexts->isArray()) {
+            for (const auto& nx : nexts->arr) {
+                if (!nx.isObject()) continue;
+                const PsbValue* t = nx.get("target");
+                if (!t || !t->isString() || t->s.empty()) continue;
+                KagNode n; n.type = KagType::Jump; n.target = stripStar(t->s);
+                sc.nodes.push_back(n);
+                break;  // one transition per scene; following jumps are unreachable
+            }
+        }
+    }
+
+    // Terminal end marker so settle() stops cleanly.
+    KagNode end; end.type = KagType::End; sc.nodes.push_back(end);
+
+    res.ok = !sc.nodes.empty();
+    res.sceneCount = sceneCount;
+    res.textCount = textCount;
+    res.choiceCount = choiceCount;
+    if (!res.ok) res.error = "翻译后没有可用节点";
+    return res;
+}
+
+}  // namespace galbox

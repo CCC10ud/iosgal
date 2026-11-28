@@ -7,8 +7,10 @@
 //   engine_cli --selftest       exercise script/save/restore/replay invariants
 #include "XP3Archive.hpp"
 #include "KagEngine.hpp"
+#include "ScnEngine.hpp"
 #include "ByteUtils.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -149,6 +151,47 @@ static int cmdKag(const std::string& path) {
     for (size_t i = 0; i < rt.warnings().size(); ++i) {
         if (i) o << ",";
         o << "\"" << jesc(rt.warnings()[i]) << "\"";
+    }
+    o << "]}";
+    std::cout << o.str() << "\n";
+    return 0;
+}
+
+// --scn <file> [langIndex]: parse a compiled PSB/SCN, translate to a
+// KagScript, and walk the real KagRuntime over it. JSON mirrors --kag but
+// adds SCN-specific counts so CI can assert the translation actually happened.
+static int cmdScn(const std::string& path, int langIndex) {
+    std::string raw = readFile(path);
+    std::vector<uint8_t> data(raw.begin(), raw.end());
+    ScnResult r = scnToKagScript(data, langIndex);
+    if (!r.ok) {
+        std::cout << "{\"ok\":false,\"error\":\"" << jesc(r.error) << "\"}\n";
+        return 0;  // a rejected SCN is a valid test result, not a crash
+    }
+    KagRuntime rt;
+    std::string err;
+    if (!rt.load(r.script, &err)) {
+        std::cout << "{\"ok\":false,\"error\":\"runtime: " << jesc(err) << "\"}\n";
+        return 0;
+    }
+    std::ostringstream o;
+    o << "{\"ok\":true,\"scenes\":" << r.sceneCount
+      << ",\"texts\":" << r.textCount << ",\"choices\":" << r.choiceCount
+      << ",\"nodes\":" << r.script.nodes.size()
+      << ",\"labels\":" << r.script.labels.size() << ",\"steps\":[";
+    int guard = 0, n = 0;
+    while (++guard < 200) {
+        Step s = rt.current();
+        if (n++) o << ",";
+        o << "{\"type\":\"" << stepName(s.type) << "\",\"who\":\"" << jesc(s.who)
+          << "\",\"text\":\"" << jesc(s.text) << "\",\"bg\":\"" << jesc(s.storage)
+          << "\",\"options\":" << s.options.size() << "}";
+        if (s.type == StepType::End || s.type == StepType::Error) break;
+        Step nx = (s.type == StepType::Choice) ? rt.choose(0) : rt.advance();
+        if (nx.type == StepType::Error) {
+            o << ",{\"type\":\"Error\",\"text\":\"" << jesc(nx.message) << "\"}";
+            break;
+        }
     }
     o << "]}";
     std::cout << o.str() << "\n";
@@ -361,7 +404,9 @@ static int cmdSelfTest() {
 int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "--xp3") == 0) return cmdXP3(argv[2]);
     if (argc >= 3 && std::strcmp(argv[1], "--kag") == 0) return cmdKag(argv[2]);
+    if (argc >= 3 && std::strcmp(argv[1], "--scn") == 0)
+        return cmdScn(argv[2], argc >= 4 ? std::atoi(argv[3]) : 2);
     if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return cmdSelfTest();
-    std::cerr << "usage: engine_cli --xp3 <file> | --kag <file> | --selftest\n";
+    std::cerr << "usage: engine_cli --xp3 <file> | --kag <file> | --scn <file> [lang] | --selftest\n";
     return 2;
 }

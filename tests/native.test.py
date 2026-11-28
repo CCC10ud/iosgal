@@ -2764,6 +2764,38 @@ ok('steps[-1]["options"].append({"text": text.strip(),' in _prev and
    'else if(s.kind===\'jump\'){ go(D.labels[s.target]); }' in _prev,
    "预览：从 XP3 内 first.ks 解析选项并按标签跳转，不另写一份假剧本")
 
+# ---- 完整引擎执行：C++ PSB/SCN 解析 + 翻译成中文 KagScript ----
+_scn_hpp = read("native/Engine/ScnEngine.hpp")
+_scn_cpp = read("native/Engine/ScnEngine.cpp")
+_cli = read("native/Tests/engine_cli.cpp")
+_vn = read("tools/verify_native.py")
+_mkscn = read("tools/make_scn_fixture.py")
+ok('ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2);'
+   in _scn_hpp and 'bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);'
+   in _scn_hpp,
+   "完整引擎：ScnEngine 头文件声明解析与翻译两个入口（匹配声明形态）")
+ok('uint64_t cur = data[(size_t)idx];  // psb_scn.py: chr = names_data[idx]' in _scn_cpp and
+   'bytes.push_back((int)((cur - charset[(size_t)code]) & 0xFF));' in _scn_cpp,
+   "完整引擎：name trie 首步解引用 data[idx] 且字符按低 8 位还原（匹配解码语句）")
+ok('out.kind = PsbValue::Kind::Str; out.s = r.stringAt(idx);' in _scn_cpp and
+   'resolveStrings' not in _scn_cpp,
+   "完整引擎：字符串在 unpack 时直接解析、无全局替换整数（匹配语句形态）")
+ok('n.type = speaker.empty() ? KagType::Narr : KagType::Say;' in _scn_cpp and
+   'choice.options.push_back({text, target});' in _scn_cpp and
+   'n.type = KagType::Jump; n.target = stripStar(t->s);' in _scn_cpp,
+   "完整引擎：对白/选项/跳转分别译成 Say|Narr/Choice/Jump 节点（匹配三条语句）")
+ok('if (argc >= 3 && std::strcmp(argv[1], "--scn") == 0)' in _cli and
+   'return cmdScn(argv[2], argc >= 4 ? std::atoi(argv[3]) : 2);' in _cli,
+   "完整引擎：CLI 有 --scn 模式并可传语言下标（匹配分派语句）")
+ok('os.path.join(ROOT, "native/Engine/ScnEngine.cpp"),' in _vn and
+   'run(exe, "--scn", scn_fixture, "2")' in _vn and
+   'got.get("choices", 0) == 2' in _vn,
+   "完整引擎：verify_native 真编译 ScnEngine 并对合成夹具跑 --scn（匹配语句形态）")
+ok('key_names = [' in _mkscn and
+   'name_index = {k: i for i, k in enumerate(key_names)}' in _mkscn and
+   'name_ids[name] = base_last   # terminal child id (char 0)' in _mkscn,
+   "完整引擎：合成夹具用 key 序号映射字典、terminal 存 name_indexes（匹配语句形态）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
