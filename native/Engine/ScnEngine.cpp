@@ -166,11 +166,13 @@ bool unpackObj(Reader& r, size_t pos, PsbValue& out,
         }
         out.kind = PsbValue::Kind::Double; out.d = v; return true;
     }
-    if (t == 0x20) {  // list
-        std::vector<uint64_t> offs, start;
+    if (t == 0x20) {  // list: ONE offsets array, then payload at its end.
+        // psb_scn.py: offsets, start = self._psb_array(p)  (start = end pos)
+        // then unpack(start + off). Reading a second array here shifts every
+        // following byte and breaks real + synthetic SCN parsing.
+        std::vector<uint64_t> offs;
         size_t q = 0;
         if (!r.array(p, offs, &q)) return false;
-        if (!r.array(q, start, &q)) return false;
         out.kind = PsbValue::Kind::Array; out.arr.clear();
         for (uint64_t off : offs) {
             PsbValue child;
@@ -360,6 +362,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex) {
                 const PsbValue* tgt = sel.get("target");
                 std::string target = (tgt && tgt->isString()) ? tgt->s : "";
                 if (text.empty() || target.empty()) continue;
+                // KagRuntime::resolveLabel strips '*', but settle()'s Jump
+                // guard requires target[0]=='*'; keep the star from SCN data.
                 choice.options.push_back({text, target});
                 ++choiceCount;
             }
@@ -372,7 +376,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex) {
                 if (!nx.isObject()) continue;
                 const PsbValue* t = nx.get("target");
                 if (!t || !t->isString() || t->s.empty()) continue;
-                KagNode n; n.type = KagType::Jump; n.target = stripStar(t->s);
+                // settle() requires Jump.target to start with '*'.
+                KagNode n; n.type = KagType::Jump; n.target = t->s;
                 sc.nodes.push_back(n);
                 break;  // one transition per scene; following jumps are unreachable
             }

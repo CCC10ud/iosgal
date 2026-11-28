@@ -2780,9 +2780,15 @@ ok('uint64_t cur = data[(size_t)idx];  // psb_scn.py: chr = names_data[idx]' in 
 ok('out.kind = PsbValue::Kind::Str; out.s = r.stringAt(idx);' in _scn_cpp and
    'resolveStrings' not in _scn_cpp,
    "完整引擎：字符串在 unpack 时直接解析、无全局替换整数（匹配语句形态）")
+ok('std::vector<uint64_t> offs;\n        size_t q = 0;\n        if (!r.array(p, offs, &q)) return false;' in _scn_cpp and
+   'if (!r.array(q, start, &q)) return false;' not in _scn_cpp,
+   "完整引擎：list(0x20) 只读 1 个偏移数组、不误读第二个（匹配语句形态）")
+ok('KagNode n; n.type = KagType::Jump; n.target = t->s;' in _scn_cpp and
+   'n.target = stripStar(t->s);' not in _scn_cpp,
+   "完整引擎：Jump target 保留 *（settle 要求首字符为 *），未误 stripStar（匹配语句形态）")
 ok('n.type = speaker.empty() ? KagType::Narr : KagType::Say;' in _scn_cpp and
    'choice.options.push_back({text, target});' in _scn_cpp and
-   'n.type = KagType::Jump; n.target = stripStar(t->s);' in _scn_cpp,
+   'n.type = KagType::Jump; n.target = t->s;' in _scn_cpp,
    "完整引擎：对白/选项/跳转分别译成 Say|Narr/Choice/Jump 节点（匹配三条语句）")
 ok('if (argc >= 3 && std::strcmp(argv[1], "--scn") == 0)' in _cli and
    'return cmdScn(argv[2], argc >= 4 ? std::atoi(argv[3]) : 2);' in _cli,
