@@ -268,25 +268,25 @@ def main():
         ok("Say" in types and "End" in types, "有对话且能走到结局")
         ok("Error" not in types, "运行过程无引擎错误")
 
-    if os.path.isfile(scn_fixture):
-        log("\n[5] PSB/SCN 编译场景经 C++ ScnEngine 翻译并真跑")
-        rc, out, err = run(exe, "--scn", scn_fixture, "2")
-        try:
-            got = json.loads(out)
-        except Exception:
-            got = {}
-        steps = got.get("steps", [])
-        types = [s.get("type") for s in steps]
-        texts = [s.get("text", "") for s in steps]
-        ok(got.get("ok") is True, "合成 SCN 被 C++ 解析并载入运行时")
-        ok(got.get("scenes", 0) >= 3, "翻译出 3 个真场景（跳过 dummy）")
-        ok(got.get("texts", 0) >= 3, "翻译出对白节点")
-        ok(got.get("choices", 0) == 2, "翻译出 2 个真实选项")
-        ok(any("\u6a31\u82b1" in t for t in texts), "中文对白经 language[2] 正确解出")
-        ok("Choice" in types, "运行时真的走到选项停顿")
-        ok("Error" not in types, "SCN 运行过程无引擎错误")
-    else:
-        log("\n[5] SCN 夹具缺失，跳过多语言场景验证")
+        if os.path.isfile(scn_fixture):
+            log("\n[5] PSB/SCN 编译场景经 C++ ScnEngine 翻译并真跑")
+            rc, out, err = run(exe, "--scn", scn_fixture, "2")
+            try:
+                got = json.loads(out)
+            except Exception:
+                got = {}
+            steps = got.get("steps", [])
+            types = [s.get("type") for s in steps]
+            texts = [s.get("text", "") for s in steps]
+            ok(got.get("ok") is True, "合成 SCN 被 C++ 解析并载入运行时")
+            ok(got.get("scenes", 0) >= 3, "翻译出 3 个真场景（跳过 dummy）")
+            ok(got.get("texts", 0) >= 3, "翻译出对白节点")
+            ok(got.get("choices", 0) == 2, "翻译出 2 个真实选项")
+            ok(any("\u6a31\u82b1" in t for t in texts), "中文对白经 language[2] 正确解出")
+            ok("Choice" in types, "运行时真的走到选项停顿")
+            ok("Error" not in types, "SCN 运行过程无引擎错误")
+        else:
+            log("\n[5] SCN 夹具缺失，跳过多语言场景验证")
 
     log("\n========================================")
     log("真编译运行校验: %d PASS / %d FAIL" % (passed, failed))
