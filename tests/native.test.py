@@ -2870,6 +2870,34 @@ ok('native/Tests/webp_probe.mm -o /tmp/webp_probe' in _wf and
    '/tmp/webp_probe dist/fixtures/webp-alpha-sample.webp' in _wf,
    "第三步：CI macOS job 真编译并运行 WebP 解码探针（匹配命令语句）")
 
+# ---- 第三步：场景目录（scenelist.scn）与章节选择器 ----
+_scn_hpp3 = read("native/Engine/ScnEngine.hpp")
+_scn_cpp3 = read("native/Engine/ScnEngine.cpp")
+_cli3 = read("native/Tests/engine_cli.cpp")
+_vn3 = read("tools/verify_native.py")
+_gv3 = read("ios-native/GalBoxNative/GameViewController.swift")
+_bh3 = read("ios-native/GalBoxNative/GBEngineBridge.h")
+ok('struct ScnListEntry {' in _scn_hpp3 and
+   'bool parseScnList(const std::vector<uint8_t>& data, std::vector<ScnListEntry>& out,' in _scn_hpp3,
+   "第三步：ScnEngine 声明场景目录结构与解析入口（匹配声明形态）")
+ok('const PsbValue* list = root.get("list");' in _scn_cpp3 and
+   'if (v && v->isString()) e.storage = v->s;' in _scn_cpp3 and
+   'if (v && v->kind == PsbValue::Kind::Int) e.textCount = (int)v->i;' in _scn_cpp3,
+   "第三步：场景目录解析取 storage/target/title/textCount（匹配语句形态）")
+ok('static int cmdScnList(const std::string& path) {' in _cli3 and
+   'std::strcmp(argv[1], "--scnlist") == 0' in _cli3,
+   "第三步：CLI 有 --scnlist 模式（匹配分派语句）")
+ok('run(exe, "--scnlist", scnlist_fixture)' in _vn3 and
+   'ok(got.get("entries", 0) >= 4, "场景目录解出 4 条入口")' in _vn3,
+   "第三步：verify_native 真跑 --scnlist 并断言条目数（匹配语句形态）")
+ok('+ (NSArray<NSDictionary<NSString *, id> *> *)scnList;' in _bh3 and
+   '+ (BOOL)loadScnAtPath:(NSString *)archivePath' in _bh3,
+   "第三步：桥接头暴露场景列表与按路径载入（匹配声明形态）")
+ok('guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else {' in _gv3 and
+   'let list = GBEngineBridge.scnList()' in _gv3 and
+   '("章节", #selector(onChapters))' in _gv3,
+   "第三步：章节按钮列出场景并按 target 载入（匹配调用语句）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

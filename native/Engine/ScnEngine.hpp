@@ -61,4 +61,18 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2
 // Parse only (for diagnostics): returns the root PsbValue on success.
 bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);
 
+// One entry of the compiled scenario catalogue ("scenelist.scn").
+struct ScnListEntry {
+    std::string storage;    // scenario file, e.g. "114・芳乃－ＥＰver1.01.ks"
+    std::string target;     // label to start at, e.g. "*com_part_1"
+    std::string title;      // chapter title, e.g. "chapter１-1"
+    int textCount = 0;      // dialogue lines in that scene
+    std::string archivePath; // resolved archive path of the .scn (via resolver)
+};
+
+// Parse a compiled scenario catalogue ("scenelist.scn"). The file holds a
+// "list" array whose items carry storage / target / title / textCount.
+bool parseScnList(const std::vector<uint8_t>& data, std::vector<ScnListEntry>& out,
+                  std::string* err);
+
 }  // namespace galbox

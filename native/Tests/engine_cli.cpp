@@ -198,6 +198,32 @@ static int cmdScn(const std::string& path, int langIndex) {
     return 0;
 }
 
+// Parse a compiled scenario catalogue ("scenelist.scn") and print its entries.
+static int cmdScnList(const std::string& path) {
+    std::string raw = readFile(path);
+    std::vector<uint8_t> data(raw.begin(), raw.end());
+    std::vector<ScnListEntry> list;
+    std::string err;
+    if (!parseScnList(data, list, &err)) {
+        std::cout << "{\"ok\":false,\"error\":\"" << jesc(err) << "\"}\n";
+        return 0;
+    }
+    int withTitle = 0;
+    for (const ScnListEntry& e : list) if (!e.title.empty()) ++withTitle;
+    std::ostringstream o;
+    o << "{\"ok\":true,\"entries\":" << list.size()
+      << ",\"withTitle\":" << withTitle << ",\"items\":[";
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (i) o << ",";
+        const ScnListEntry& e = list[i];
+        o << "{\"storage\":\"" << jesc(e.storage) << "\",\"target\":\"" << jesc(e.target)
+          << "\",\"title\":\"" << jesc(e.title) << "\",\"textCount\":" << e.textCount << "}";
+    }
+    o << "]}";
+    std::cout << o.str() << "\n";
+    return 0;
+}
+
 static int g_pass = 0, g_fail = 0;
 static void check(bool cond, const std::string& name) {
     // Flush each line: if the runtime crashes, the last printed assertion
@@ -406,7 +432,9 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "--kag") == 0) return cmdKag(argv[2]);
     if (argc >= 3 && std::strcmp(argv[1], "--scn") == 0)
         return cmdScn(argv[2], argc >= 4 ? std::atoi(argv[3]) : 2);
+    if (argc >= 3 && std::strcmp(argv[1], "--scnlist") == 0) return cmdScnList(argv[2]);
     if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return cmdSelfTest();
-    std::cerr << "usage: engine_cli --xp3 <file> | --kag <file> | --scn <file> [lang] | --selftest\n";
+    std::cerr << "usage: engine_cli --xp3 <file> | --kag <file> | --scn <file> [lang] | "
+                 "--scnlist <file> | --selftest\n";
     return 2;
 }

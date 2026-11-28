@@ -1,7 +1,7 @@
 import UIKit
 
 /// Pure UIKit renderer backed by the C++ engine; no web runtime of any kind.
-final class GameViewController: UIViewController {
+final class GameViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
 
     private let packagePath: String
     private let gameTitle: String
@@ -17,6 +17,13 @@ final class GameViewController: UIViewController {
     private let endPanel = UIView()
     private let endLabel = UILabel()
     private let toastLabel = UILabel()
+
+    // 第三步：场景选择器。真实游戏把剧情编译成几十个 .scn，由包内的
+    // scenelist.scn 列出 869 条（章节标题 + 起始标签）。这个面板让用户
+    // 直接跳到任意一章，而不是只能顺序播放。
+    private let scenePanel = UIView()
+    private let sceneTable = UITableView()
+    private var sceneRows: [[String: Any]] = []
 
     private var step: [String: Any] = [:]
     private var fullText = ""
@@ -105,6 +112,7 @@ final class GameViewController: UIViewController {
         toolBar.translatesAutoresizingMaskIntoConstraints = false
         for (title, sel) in [("返回", #selector(onBack)), ("存档", #selector(onSave)),
                              ("读档", #selector(onLoad)), ("历史", #selector(onHistory)),
+                             ("章节", #selector(onChapters)),
                              ("AUTO", #selector(onAuto)), ("SKIP", #selector(onSkip))] {
             let b = UIButton(type: .system)
             b.setTitle(title, for: .normal)
@@ -116,6 +124,8 @@ final class GameViewController: UIViewController {
             toolBar.addArrangedSubview(b)
         }
         view.addSubview(toolBar)
+
+        buildScenePanel()
 
         endPanel.backgroundColor = UIColor(red: 0.08, green: 0.09, blue: 0.15, alpha: 0.95)
         endPanel.layer.cornerRadius = 18
@@ -470,6 +480,74 @@ final class GameViewController: UIViewController {
 
     // MARK: - toolbar
 
+    // MARK: - scene catalogue (compiled .scn chapters)
+
+    /// Builds the overlay that lists the game's compiled scenarios so the
+    /// player can jump straight to a chapter instead of playing linearly.
+    private func buildScenePanel() {
+        scenePanel.backgroundColor = UIColor(red: 0.06, green: 0.07, blue: 0.12, alpha: 0.97)
+        scenePanel.layer.cornerRadius = 16
+        scenePanel.isHidden = true
+        scenePanel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scenePanel)
+
+        let header = UILabel()
+        header.text = "章节"
+        header.textColor = .white
+        header.font = .systemFont(ofSize: 17, weight: .bold)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        scenePanel.addSubview(header)
+
+        let close = UIButton(type: .system)
+        close.setTitle("关闭", for: .normal)
+        close.setTitleColor(.white, for: .normal)
+        close.addTarget(self, action: #selector(closeScenePanel), for: .touchUpInside)
+        close.translatesAutoresizingMaskIntoConstraints = false
+        scenePanel.addSubview(close)
+
+        sceneTable.dataSource = self
+        sceneTable.delegate = self
+        sceneTable.register(UITableViewCell.self, forCellReuseIdentifier: "sceneCell")
+        sceneTable.backgroundColor = .clear
+        sceneTable.separatorStyle = .none
+        sceneTable.rowHeight = 48
+        sceneTable.translatesAutoresizingMaskIntoConstraints = false
+        scenePanel.addSubview(sceneTable)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: scenePanel.topAnchor, constant: 14),
+            header.leadingAnchor.constraint(equalTo: scenePanel.leadingAnchor, constant: 16),
+            close.trailingAnchor.constraint(equalTo: scenePanel.trailingAnchor, constant: -16),
+            close.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            sceneTable.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            sceneTable.leadingAnchor.constraint(equalTo: scenePanel.leadingAnchor),
+            sceneTable.trailingAnchor.constraint(equalTo: scenePanel.trailingAnchor),
+            sceneTable.bottomAnchor.constraint(equalTo: scenePanel.bottomAnchor),
+            scenePanel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            scenePanel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            scenePanel.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.86),
+            scenePanel.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.72),
+        ])
+    }
+
+    @objc private func onChapters() {
+        stopAllTimers()
+        let list = GBEngineBridge.scnList()
+        // Only entries whose compiled scenario is actually in the package can
+        // be started; the catalogue may mention files this build omits.
+        sceneRows = list.filter { !($0["archivePath"] as? String ?? "").isEmpty }
+        if sceneRows.isEmpty {
+            toast("包内没有章节列表（scenelist.scn）")
+            return
+        }
+        sceneTable.reloadData()
+        scenePanel.isHidden = false
+    }
+
+    @objc private func closeScenePanel() {
+        scenePanel.isHidden = true
+    }
+
     @objc private func onBack() {
         GBEngineBridge.closePackage()
         navigationController?.popViewController(animated: true)
@@ -603,5 +681,46 @@ final class GameViewController: UIViewController {
         finishTyping()
         textLabel.text = msg
         toast(msg)
+    }
+
+    // MARK: - UITableView (chapter list)
+
+    func numberOfSections(in tableView: UITableView) -> Int { 1 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sceneRows.count
+    }
+
+    func tableView(_ tableView: UITableView,
+                   cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "sceneCell", for: indexPath)
+        let row = sceneRows[indexPath.row]
+        let title = (row["title"] as? String) ?? ""
+        let storage = (row["storage"] as? String) ?? ""
+        let target = (row["target"] as? String) ?? ""
+        let count = (row["textCount"] as? Int) ?? 0
+        cell.backgroundColor = .clear
+        cell.textLabel?.numberOfLines = 2
+        cell.textLabel?.textColor = .white
+        cell.textLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        let head = title.isEmpty ? storage : title
+        cell.textLabel?.text = "\(head)\n\(storage)  \(target)  ·  \(count) 句"
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let row = sceneRows[indexPath.row]
+        let path = (row["archivePath"] as? String) ?? ""
+        let target = (row["target"] as? String) ?? ""
+        guard !path.isEmpty else { return }
+        scenePanel.isHidden = true
+        guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else {
+            showError("场景载入失败：\(GBEngineBridge.lastError())")
+            return
+        }
+        let title = (row["title"] as? String) ?? ""
+        toast(title.isEmpty ? "已跳转" : "已跳转：\(title)")
+        render(GBEngineBridge.currentStep())
     }
 }

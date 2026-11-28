@@ -267,12 +267,81 @@ def build() -> bytes:
     return header + names_blob + str_offsets_blob + bytes(str_data) + root
 
 
+def build_list() -> bytes:
+    """Build a synthetic scenario catalogue, mirroring the real scenelist.scn.
+
+    The real file holds a "list" array whose items carry storage / target /
+    title / textCount, plus a "map" from storage+target to the list index.
+    """
+    b = Builder()
+    # The real catalogue's "map" is keyed by "storage*target", and those keys
+    # live in the PSB name table, so they must be registered as names.
+    map_keys = ["fixture.ks*fixture_start", "fixture.ks*fixture_select",
+                "fixture.ks*fixture_a", "fixture.ks*fixture_b"]
+    key_names = ["list", "map", "selects", "storage", "target", "textCount",
+                 "title"] + map_keys
+    name_index = {k: i for i, k in enumerate(key_names)}
+    names_blob, _trie_ids = build_names(key_names)
+
+    def item(storage: str, target: str, title: str, count: int) -> bytes:
+        return b.enc_dict([
+            ("selects", b"\x01"),
+            ("storage", b.enc_string(storage)),
+            ("target", b.enc_string(target)),
+            ("textCount", b.enc_int(count)),
+            ("title", b.enc_string(title)),
+        ], name_index)
+
+    items = [
+        item("fixture.ks", "*fixture_start", "fixture chapter 1", 2),
+        item("fixture.ks", "*fixture_select", "fixture chapter 1", 0),
+        item("fixture.ks", "*fixture_a", "fixture branch A", 1),
+        item("fixture.ks", "*fixture_b", "fixture branch B", 1),
+    ]
+    root = b.enc_dict([
+        ("list", b.enc_array(items)),
+        ("map", b.enc_dict([
+            (map_keys[0], b.enc_int(0)),
+            (map_keys[1], b.enc_int(1)),
+            (map_keys[2], b.enc_int(2)),
+            (map_keys[3], b.enc_int(3)),
+        ], name_index)),
+    ], name_index)
+
+    header_len = 44
+    off_names = header_len
+    off_names_end = off_names + len(names_blob)
+    off_str = off_names_end
+    str_offsets = []
+    cur = 0
+    str_data = bytearray()
+    for s in b.strings:
+        str_offsets.append(cur)
+        raw = s.encode("utf-8") + b"\x00"
+        str_data += raw
+        cur += len(raw)
+    str_offsets_blob = array_n(str_offsets)
+    off_strdata = off_str + len(str_offsets_blob)
+    off_entries = off_strdata + len(str_data)
+    fields = struct.pack("<9I", header_len, off_names, off_str, off_strdata,
+                         off_entries, off_entries, off_entries + len(root),
+                         off_entries, 0)
+    header = b"PSB\x00" + struct.pack("<HH", 3, 0) + fields
+    assert len(header) == 44, len(header)
+    return header + names_blob + str_offsets_blob + bytes(str_data) + root
+
+
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "dist" / "fixtures" / "scn-fixture.scn"
     out.parent.mkdir(parents=True, exist_ok=True)
     blob = build()
     out.write_bytes(blob)
     print(f"wrote {out} ({len(blob)} bytes)")
+
+    list_out = out.with_name("scnlist-fixture.scn")
+    list_blob = build_list()
+    list_out.write_bytes(list_blob)
+    print(f"wrote {list_out} ({len(list_blob)} bytes)")
 
 
 if __name__ == "__main__":

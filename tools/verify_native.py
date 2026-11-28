@@ -288,6 +288,28 @@ def main():
         else:
             log("\n[5] SCN 夹具缺失，跳过多语言场景验证")
 
+        # 第三步：场景目录（scenelist.scn）。真实游戏把剧情编译成几十个
+        # .scn，由包内 scenelist.scn 列出 869 条入口；App 的章节选择器
+        # 依赖这份列表。
+        scnlist_fixture = os.path.join(FIX, "scnlist-fixture.scn")
+        if os.path.isfile(scnlist_fixture):
+            log("\n[6] 编译场景目录（scenelist.scn）解析")
+            rc, out, err = run(exe, "--scnlist", scnlist_fixture)
+            try:
+                got = json.loads(out)
+            except Exception:
+                got = {}
+            ok(got.get("ok") is True, "场景目录被 C++ 解析")
+            ok(got.get("entries", 0) >= 4, "场景目录解出 4 条入口")
+            ok(got.get("withTitle", 0) >= 3, "场景目录含章节标题")
+            items = got.get("items", [])
+            ok(any(i.get("target") == "*fixture_start" for i in items),
+               "场景条目带起始标签")
+            ok(any(i.get("textCount", 0) == 2 for i in items),
+               "场景条目带对白计数")
+        else:
+            log("\n[6] 场景目录夹具缺失，跳过章节列表验证")
+
     log("\n========================================")
     log("真编译运行校验: %d PASS / %d FAIL" % (passed, failed))
     return 0 if failed == 0 else 1

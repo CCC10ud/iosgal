@@ -22,6 +22,20 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)loadScnFromPackageWithLang:(NSInteger)langIndex
     NS_SWIFT_NAME(loadScnFromPackage(lang:));
 
+// Load a specific compiled scenario by its archive path and start label.
+// `archivePath` is the path inside the package (e.g. "scn\\114・芳乃－ＥＰver1.01.ks.scn"),
+// `startLabel` may be empty to begin at the first scene. Returns NO with
+// lastError set when the file cannot be read or parsed.
++ (BOOL)loadScnAtPath:(NSString *)archivePath
+              startLabel:(NSString *)startLabel
+                    lang:(NSInteger)langIndex
+    NS_SWIFT_NAME(loadScn(atPath:startLabel:lang:));
+
+// The compiled scenario catalogue ("scenelist.scn") of the open package.
+// Returns an array of dictionaries with keys: storage / target / title /
+// textCount / archivePath. Empty when the package has no catalogue.
++ (NSArray<NSDictionary<NSString *, id> *> *)scnList;
+
 + (NSDictionary<NSString *, id> *)currentStep;
 + (NSDictionary<NSString *, id> *)advance;
 + (NSDictionary<NSString *, id> *)choose:(NSInteger)index;

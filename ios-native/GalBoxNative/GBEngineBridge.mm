@@ -163,6 +163,68 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     return YES;
 }
 
++ (BOOL)loadScnAtPath:(NSString *)archivePath
+              startLabel:(NSString *)startLabel
+                    lang:(NSInteger)langIndex {
+    if (!gPackageOpen) { SetError("尚未打开游戏包"); return NO; }
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!gArchive.read(ToStd(archivePath), bytes, &err)) { SetError(err); return NO; }
+
+    galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex,
+        [](const std::string &bare) { return gArchive.resolveResource(bare); });
+    if (!res.ok) { SetError(res.error); return NO; }
+
+    gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;
+    if (!gScriptLoaded) { SetError(err); return NO; }
+
+    // Optional start label: "*com_part_1" or "com_part_1".
+    std::string label = ToStd(startLabel);
+    if (!label.empty()) {
+        if (label[0] == '*') label = label.substr(1);
+        if (!gRuntime.jumpToLabel(label)) {
+            // The label is not in this scenario; keep playing from the top
+            // rather than failing the whole load.
+            NSLog(@"[GalBox][SCN] 起始标签不在此场景内: %@", startLabel);
+        }
+    }
+    gLastError = @"";
+    return YES;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)scnList {
+    if (!gPackageOpen) return @[];
+    // The catalogue lives at scn\scenelist.scn in the compiled-scenario games.
+    NSString *catalogue = nil;
+    for (const auto &e : gArchive.entries()) {
+        NSString *low = [ToNS(e.name) lowercaseString];
+        if ([low hasSuffix:@"scenelist.scn"]) { catalogue = ToNS(e.name); break; }
+    }
+    if (!catalogue) return @[];
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!gArchive.read(ToStd(catalogue), bytes, &err)) return @[];
+
+    std::vector<galbox::ScnListEntry> entries;
+    if (!galbox::parseScnList(bytes, entries, &err)) return @[];
+
+    NSMutableArray *out = [NSMutableArray array];
+    for (const auto &e : entries) {
+        // Map the catalogue's storage ("114・芳乃－ＥＰver1.01.ks") onto the
+        // archive's compiled file ("scn\\114・芳乃－ＥＰver1.01.ks.scn").
+        std::string path = gArchive.resolveResource(e.storage + ".scn");
+        if (path.empty()) path = gArchive.resolveResource(e.storage);
+        [out addObject:@{
+            @"storage": ToNS(e.storage),
+            @"target": ToNS(e.target),
+            @"title": ToNS(e.title),
+            @"textCount": @(e.textCount),
+            @"archivePath": ToNS(path)
+        }];
+    }
+    return out;
+}
+
 + (NSDictionary<NSString *, id> *)currentStep {
     if (!gScriptLoaded) return @{@"type": @"Error", @"message": @"剧本未载入"};
     return StepToDict(gRuntime.current());

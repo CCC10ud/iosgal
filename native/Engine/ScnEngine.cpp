@@ -291,6 +291,33 @@ bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err)
     return parsePsbImpl(data, out, err);
 }
 
+bool parseScnList(const std::vector<uint8_t>& data, std::vector<ScnListEntry>& out,
+                  std::string* err) {
+    out.clear();
+    PsbValue root;
+    if (!parsePsbImpl(data, root, err)) return false;
+    const PsbValue* list = root.get("list");
+    if (!list || !list->isArray()) {
+        if (err) *err = "场景列表没有 list 数组";
+        return false;
+    }
+    for (const PsbValue& item : list->arr) {
+        if (!item.isObject()) continue;
+        ScnListEntry e;
+        const PsbValue* v = item.get("storage");
+        if (v && v->isString()) e.storage = v->s;
+        v = item.get("target");
+        if (v && v->isString()) e.target = v->s;
+        v = item.get("title");
+        if (v && v->isString()) e.title = v->s;
+        v = item.get("textCount");
+        if (v && v->kind == PsbValue::Kind::Int) e.textCount = (int)v->i;
+        if (e.storage.empty()) continue;
+        out.push_back(e);
+    }
+    return true;
+}
+
 ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                          const ScnResourceResolver& resolver) {
     ScnResult res;
