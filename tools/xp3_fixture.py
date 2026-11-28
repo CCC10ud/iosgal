@@ -147,89 +147,113 @@ def parse_xp3(data, collect_data=False):
             raise ValueError("MZ 内未找到 XP3 标记")
     elif data[0:11] != MARK:
         raise ValueError("XP3 魔数不匹配")
-    idx_abs = base + read_i64(data, base + 11)
-    if idx_abs + 1 > len(data):
-        raise ValueError("索引偏移越界")
-    flag = data[idx_abs]
-    method = flag & 0x07
-    p = idx_abs + 1
-    if method == 0:
-        sz = read_i64(data, p)
-        p += 8
-        index = data[p:p + sz]
-    elif method == 1:
-        csz = read_i64(data, p)
-        rsz = read_i64(data, p + 8)
-        p += 16
-        index = zlib.decompress(data[p:p + csz])
-        if len(index) != rsz:
-            raise ValueError("索引解压长度不符")
-    else:
-        raise ValueError("未知索引编码 %d" % method)
-
+    # 索引可能是多段链（TVP_XP3_INDEX_CONTINUE）：第一段常是 0 长度占位，
+    # 真正的索引在后续段。Kirikiroid2 XP3Archive.cpp 的 loadIndexChain()
+    # 就是 while 循环：读完一段后 cursor=p，从当前流位置读下一个 uint64 offset。
+    # 旧版只读第一段，导致真实商业包（如千恋＊万花 data.xp3）返回 0 条。
     entries = []
-    cursor = 0
-    while True:
-        hit = find_chunk(index, b"File", cursor, len(index))
-        if not hit:
-            break
-        payload, size = hit
-        end = payload + size
-        info = find_chunk(index, b"info", payload, end)
-        segm = find_chunk(index, b"segm", payload, end)
-        adlr = find_chunk(index, b"adlr", payload, end)
-        if not (info and segm):
-            raise ValueError("File 缺 info/segm 子块")
-        ip, isz = info
-        flags = read_i32(index, ip)
-        org = read_i64(index, ip + 4)
-        arc = read_i64(index, ip + 12)
-        nlen = read_i16(index, ip + 20)
-        name = index[ip + 22:ip + 22 + nlen * 2].decode("utf-16-le")
-        sp, ssz = segm
-        # adlr hash must be known BEFORE the segment loop: it is the XOR key.
-        # (Previously computed only after the loop, which crashed for any
-        # encrypted entry via UnboundLocalError.)
-        h = read_i32(index, adlr[0]) if adlr else 0
-        parts = []
-        plain = bytearray()
-        for i in range(ssz // 28):
-            s = sp + i * 28
-            sf = read_i32(index, s)
-            start = base + read_i64(index, s + 4)
-            osz = read_i64(index, s + 12)
-            asz = read_i64(index, s + 20)
-            if start + asz > len(data):
-                raise ValueError("段数据越界")
-            stored = data[start:start + asz]
-            if flags & 0x80000000:
-                stored = xor_crypt(stored, h)
-            piece = zlib.decompress(stored) if (sf & 0x07) == 1 else stored
-            if len(piece) != osz:
-                raise ValueError("段解压长度不符 %s" % name)
-            plain += piece
-            parts.append(bool(sf & 0x07))
-        if len(plain) != org:
-            raise ValueError("文件长度不符 %s" % name)
-        entry = {
-            "name": name,
-            "orgSize": org,
-            "arcSize": arc,
-            "flags": flags,
-            "hash": h,
-            "parts": parts,
-            "dataLen": len(plain),
-            "adler": zlib.adler32(bytes(plain)) & 0xFFFFFFFF,
-            "head": bytes(plain[:16]).hex(),
-            "sha256": hashlib.sha256(bytes(plain)).hexdigest()[:16],
-        }
-        if collect_data:
-            entry["data"] = bytes(plain)
-        entries.append(entry)
-        cursor = payload + size
-    return {"base": base, "indexCompressed": bool(method == 1),
-            "indexContinue": bool(flag & 0x80), "count": len(entries),
-            "entries": entries}
+    cursor = base + 11
+    first_method = None
+    first_continue = False
+    chain = 0
+    while chain < 64:
+        chain += 1
+        if cursor + 8 > len(data):
+            raise ValueError("索引偏移读取越界")
+        idx_abs = base + read_i64(data, cursor)
+        if idx_abs + 1 > len(data):
+            raise ValueError("索引偏移越界")
+        flag = data[idx_abs]
+        method = flag & 0x07
+        if first_method is None:
+            first_method = method
+            first_continue = bool(flag & 0x80)
+        p = idx_abs + 1
+        if method == 0:
+            sz = read_i64(data, p)
+            p += 8
+            if sz > len(data) - p:
+                raise ValueError("索引长度越界")
+            index = data[p:p + sz]
+            p += sz
+        elif method == 1:
+            csz = read_i64(data, p)
+            rsz = read_i64(data, p + 8)
+            p += 16
+            if csz > len(data) - p:
+                raise ValueError("压缩索引长度越界")
+            index = zlib.decompress(data[p:p + csz])
+            p += csz
+            if len(index) != rsz:
+                raise ValueError("索引解压长度不符")
+        else:
+            raise ValueError("未知索引编码 %d" % method)
+
+        fcursor = 0
+        while True:
+            hit = find_chunk(index, b"File", fcursor, len(index))
+            if not hit:
+                break
+            payload, size = hit
+            end = payload + size
+            info = find_chunk(index, b"info", payload, end)
+            segm = find_chunk(index, b"segm", payload, end)
+            adlr = find_chunk(index, b"adlr", payload, end)
+            if not (info and segm):
+                raise ValueError("File 缺 info/segm 子块")
+            ip, isz = info
+            flags = read_i32(index, ip)
+            org = read_i64(index, ip + 4)
+            arc = read_i64(index, ip + 12)
+            nlen = read_i16(index, ip + 20)
+            name = index[ip + 22:ip + 22 + nlen * 2].decode("utf-16-le")
+            sp, ssz = segm
+            # adlr hash must be known BEFORE the segment loop: it is the XOR key.
+            # (Previously computed only after the loop, which crashed for any
+            # encrypted entry via UnboundLocalError.)
+            h = read_i32(index, adlr[0]) if adlr else 0
+            parts = []
+            plain = bytearray()
+            for i in range(ssz // 28):
+                s = sp + i * 28
+                sf = read_i32(index, s)
+                start = base + read_i64(index, s + 4)
+                osz = read_i64(index, s + 12)
+                asz = read_i64(index, s + 20)
+                if start + asz > len(data):
+                    raise ValueError("段数据越界")
+                stored = data[start:start + asz]
+                if flags & 0x80000000:
+                    stored = xor_crypt(stored, h)
+                piece = zlib.decompress(stored) if (sf & 0x07) == 1 else stored
+                if len(piece) != osz:
+                    raise ValueError("段解压长度不符 %s" % name)
+                plain += piece
+                parts.append(bool(sf & 0x07))
+            if len(plain) != org:
+                raise ValueError("文件长度不符 %s" % name)
+            entry = {
+                "name": name,
+                "orgSize": org,
+                "arcSize": arc,
+                "flags": flags,
+                "hash": h,
+                "parts": parts,
+                "dataLen": len(plain),
+                "adler": zlib.adler32(bytes(plain)) & 0xFFFFFFFF,
+                "head": bytes(plain[:16]).hex(),
+                "sha256": hashlib.sha256(bytes(plain)).hexdigest()[:16],
+            }
+            if collect_data:
+                entry["data"] = bytes(plain)
+            entries.append(entry)
+            fcursor = payload + size
+        if not (flag & 0x80):
+            break  # TVP_XP3_INDEX_CONTINUE not set
+        cursor = p
+    return {"base": base, "indexCompressed": bool(first_method == 1),
+            "indexContinue": first_continue, "count": len(entries),
+            "indexChains": chain, "entries": entries}
 
 
 def fixture_defs():

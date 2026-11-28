@@ -7,11 +7,23 @@
 #pragma once
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
 
 namespace galbox {
+
+// Extraction filter hook, mirrors Kirikiri2's
+// Storages.setXP3ArchiveExtractionFilter(callback). Called on each stored
+// segment immediately after reading it from disk and BEFORE zlib inflation:
+//   hash         : 'adlr' value of the containing file
+//   logicalOffset: offset of this segment inside the in-archive file
+//   buf, len     : raw stored bytes, may be modified in place
+// Games that need per-title decryption (e.g. YuzuSoft cxdec) register a
+// callback here; data.xp3 of Senren*Banka needs none (plain zlib segments).
+using XP3ExtractionFilter = std::function<void(uint32_t hash, uint64_t logicalOffset,
+                                               uint8_t* buf, size_t len)>;
 
 struct XP3Segment {
     bool compressed = false;
@@ -55,6 +67,11 @@ public:
     uint64_t baseOffset() const { return base_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
 
+    // Per-title extraction filter (see XP3ExtractionFilter). Empty by default
+    // => standard archives such as Senren*Banka data.xp3 decode with plain zlib.
+    void setExtractionFilter(XP3ExtractionFilter fn) { filter_ = std::move(fn); }
+    bool hasExtractionFilter() const { return static_cast<bool>(filter_); }
+
 private:
     bool readAt(uint64_t off, uint8_t* dst, size_t len);
     bool locateBase(std::string* err);
@@ -75,6 +92,7 @@ private:
     bool opened_ = false;
     std::vector<XP3Entry> entries_;
     std::vector<std::string> warnings_;
+    XP3ExtractionFilter filter_;
 
     bool dirMode_ = false;
     std::string dirRoot_;

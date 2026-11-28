@@ -207,6 +207,50 @@ final class GameViewController: UIViewController {
 
     // MARK: - package / script
 
+    /// 真实 Kirikiri 包的 first.ks 常是 UTF-16LE（带 BOM），自制切片可能是
+    /// UTF-8，早期游戏还有 Shift-JIS。按 BOM 优先、UTF-8 次之的顺序解码。
+    private func decodeScript(_ data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) {
+            return String(data: data, encoding: .utf16LittleEndian)
+        }
+        if data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16BigEndian)
+        }
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            return String(data: data.dropFirst(3), encoding: .utf8)
+        }
+        if let utf8 = String(data: data, encoding: .utf8), !utf8.isEmpty { return utf8 }
+        return String(data: data, encoding: .shiftJIS)
+    }
+
+    /// XP3 索引里分隔符可能是 '\' 或 '/'；先按 Kirikiri 常见启动路径精确找，
+    /// 再退化成关键字匹配，避免真实包里 sysscn\first.ks 被随便一个 .ks 抢先。
+    private func findScript(in files: [[String: Any]]) -> String? {
+        var byNormalized: [String: String] = [:]
+        for f in files {
+            guard let name = f["name"] as? String else { continue }
+            let normalized = name.replacingOccurrences(of: "\\", with: "/").lowercased()
+            byNormalized[normalized] = name
+        }
+        for preferred in ["sysscn/first.ks", "sysscn/start.ks",
+                          "scenario/first.ks", "scenario/start.ks",
+                          "first.ks", "start.ks"] {
+            if let original = byNormalized[preferred] { return original }
+        }
+        for f in files {
+            let n = f["name"] as? String ?? ""
+            if n.lowercased().hasSuffix(".ks") &&
+               (n.localizedCaseInsensitiveContains("first") ||
+                n.localizedCaseInsensitiveContains("main") ||
+                n.localizedCaseInsensitiveContains("start")) { return n }
+        }
+        for f in files {
+            let n = f["name"] as? String ?? ""
+            if n.lowercased().hasSuffix(".ks") { return n }
+        }
+        return nil
+    }
+
     private func openPackage() {
         guard GBEngineBridge.openPackage(atPath: packagePath) else {
             showError("无法打开游戏包：\(GBEngineBridge.lastError())")
@@ -277,29 +321,17 @@ final class GameViewController: UIViewController {
             }
         }
 
-        var scriptName: String?
-        for f in files {
-            let n = f["name"] as? String ?? ""
-            if n.hasSuffix(".ks") && (n.contains("first") || n.contains("main") || n.contains("start")) {
-                scriptName = n
-                break
-            }
-        }
-        if scriptName == nil {
-            for f in files {
-                let n = f["name"] as? String ?? ""
-                if n.hasSuffix(".ks") { scriptName = n; break }
-            }
-        }
-        guard let name = scriptName, let data = GBEngineBridge.data(forFile: name),
-              let text = String(data: data, encoding: .utf8) else {
+        guard let name = findScript(in: files),
+              let data = GBEngineBridge.data(forFile: name),
+              let text = decodeScript(data), !text.isEmpty else {
             if isTJS2 {
                 showError("检测到 TJS2 启动脚本（startup.tjs）。官方启动链前四段已打通：Scripts.execStorage（执行包内 .tjs）、Storages 自动路径（含 Shift-JIS 解码）、System / Debug 原生类、RegExp 正则（std::regex 实现）—— 官方 Initialize.tjs 原文能一路执行过配置检查与 createAppLock 的正则替换。随后又把官方 kag3/template/system/ 的 28 个文件按原始字节全量纳入自测，并用自写的纯脚本 Layer / Window 骨架让官方脚本类真正能实例化 —— 官方启动链现在能真实读到 15 个系统脚本，停在 MainWindow.tjs 缺 VK_* 键码常量。后面还要 AsyncTrigger 等原生类、事件循环与渲染/音频回调面（目前的骨架不渲染、不解码图片，离出画面还差很远）。商业游戏仍无法运行，包内也没有可直接播放的 .ks 剧本。")
             } else {
-                showError("包内没有可运行的 .ks 剧本")
+                showError("包内没有可运行的 .ks 剧本（编码无法识别）")
             }
             return
         }
+        toast("载入剧本：\(name)")
         guard GBEngineBridge.loadScript(text) else {
             showError("剧本解析失败：\(GBEngineBridge.lastError())")
             return

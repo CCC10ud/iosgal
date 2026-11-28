@@ -2689,6 +2689,81 @@ ok('if b"function clickskip(elm) { return 0; }" not in lay51:' in verifier,
    "M2e-56：出包核验器第 45 条要求 Layer.clickskip 且 return 0"
    "（断言整条判断语句的形态 —— 只搜字样会被检查代码自身满足，恒真）")
 
+# ---- 线 B 突破：CONTINUE 多段索引链 + ExtractionFilter 钩子 ----
+# 2026-11-28：真实游戏 千恋＊万花 data.xp3 一段占位(RAW len=0) + 二段真索引(ZLIB)，
+# 旧核验器只读第一段 ⇒ 0 条 ⇒ 曾误判「加密死结」。现在核验器/C++ 都支持 CONTINUE 链。
+ok('while chain < 64:' in xp3_tool and 'cursor = base + 11' in xp3_tool and
+   'cursor = p' in xp3_tool and 'if not (flag & 0x80):' in xp3_tool,
+   "线B：xp3_fixture.parse_xp3 用 while 循环走 CONTINUE 索引链"
+   "（断言循环语句形态，而非只搜 CONTINUE 字样）")
+ok('"indexChains": chain' in xp3_tool,
+   "线B：核验器返回索引链段数（可观测，避免只读首段仍报成功）")
+ok('uint64_t cursor = base_ + 11' in xp3_cpp and 'cursor = p;' in xp3_cpp and
+   'if (!(flag & 0x80)) return true;' in xp3_cpp,
+   "线B：C++ loadIndexChain 与核验器同构（源码对照，断言语句形态）")
+# ExtractionFilter：Kirikiroid2 setXP3ArchiveExtractionFilter 的对等钩子
+ok('using XP3ExtractionFilter = std::function<void(uint32_t hash, uint64_t logicalOffset,' in xp3_hpp and
+   'uint8_t* buf, size_t len)>;' in xp3_hpp,
+   "线B：XP3Archive.hpp 定义 ExtractionFilter 回调类型（hash/offset/buf/len 四参）")
+ok('void setExtractionFilter(XP3ExtractionFilter fn) { filter_ = std::move(fn); }' in xp3_hpp and
+   'bool hasExtractionFilter() const' in xp3_hpp and 'XP3ExtractionFilter filter_;' in xp3_hpp,
+   "线B：ExtractionFilter setter/查询/成员齐备（断言语句形态）")
+ok('if (filter_ && !stored.empty())' in xp3_cpp and
+   'filter_(e->hash, logicalOffset, stored.data(), stored.size());' in xp3_cpp and
+   'logicalOffset += seg.orgSize;' in xp3_cpp,
+   "线B：read() 在 segment 解压前调用 filter 并累加 logicalOffset"
+   "（断言调用语句本体，只搜 filter_ 字样会被注释满足）")
+# 真实游戏闭环（本机有样本才跑；CI 无样本时跳过，不制造假绿）
+_real = os.path.join(os.path.dirname(ROOT), "_game", "open", "data.xp3")
+if os.path.exists(_real) and os.path.getsize(_real) > 100 * 1024 * 1024:
+    _rp = xp3_fixture.parse_xp3(open(_real, "rb").read())
+    ok(_rp["count"] > 30000 and _rp["indexChains"] >= 2,
+       "线B：真实游戏 data.xp3 读出 >30000 条且索引链 >=2 段（地面真值）")
+    _names = set(e["name"] for e in _rp["entries"])
+    ok("sysscn\\first.ks" in _names and "image\\sys\\title_bg.png" in _names,
+       "线B：真实游戏启动脚本与背景图都在索引内")
+    _fk = [e for e in _rp["entries"] if e["name"] == "sysscn\\first.ks"]
+    ok(bool(_fk) and _fk[0]["head"].startswith("fffe"),
+       "线B：first.ks 内容解出 UTF-16LE BOM（主包内容=标准 zlib，非加密）")
+else:
+    print("  [线B真实样本未就绪，跳过 3 条地面真值断言]")
+
+# ---- 真实游戏可运行闭环：选项分支 + iOS 真实包脚本发现/解码 ----
+# 2026-11-28：切片已含真实 SCN 的中文选项与两条剧情分支，iOS 侧此前
+# 只按 UTF-8 解码 first.ks（真实包是 UTF-16LE BOM），真实包会直接打不开。
+_gv = read("ios-native/GalBoxNative/GameViewController.swift")
+ok('if data.starts(with: [0xFF, 0xFE]) {' in _gv and
+   'String(data: data, encoding: .utf16LittleEndian)' in _gv and
+   'String(data: data, encoding: .shiftJIS)' in _gv,
+   "真机：first.ks 按 BOM 识别 UTF-16LE/BE 并回退 Shift-JIS"
+   "（断言三条解码分支语句，不是只搜 utf16 字样）")
+ok('for preferred in ["sysscn/first.ks", "sysscn/start.ks",' in _gv and
+   'let normalized = name.replacingOccurrences' in _gv and
+   'byNormalized[normalized] = name' in _gv,
+   "真机：启动脚本按 Kirikiri 常见路径优先匹配并归一化 / 与反斜杠"
+   "（断言循环与归一化语句形态）")
+ok('guard let name = findScript(in: files),' in _gv and
+   'let text = decodeScript(data), !text.isEmpty else {' in _gv and
+   'toast("载入剧本：\\(name)")' in _gv,
+   "真机：openPackage 走 findScript + decodeScript 并在界面回报实际载入的脚本")
+_scn2ks = read("tools/scn2script.py")
+ok('raw_choices = (sel.get("text") if isinstance(sel.get("text"), list)' in _scn2ks and
+    'variants = c.get("language") if isinstance(c.get("language"), list) else c.get("text")' in _scn2ks and
+    'if choices:\n            steps.append({"kind": "select", "choices": choices})' in _scn2ks,
+    "SCN：平铺选项与 language 四语文案都解析，并合并成同一个 select 节点")
+_mkslice = read("tools/make_real_slice.py")
+ok('lines.append(f"[*{label}|*{target}]")' in _mkslice and
+   'lines.append("[endselect]")' in _mkslice and
+   'lines.append("[jump target=*after]")' in _mkslice,
+   "切片：用真实选项文案/标签生成 KagEngine 的 [*文案|*标签] 与收敛跳转")
+ok('ap.add_argument("--branch", action="store_true",' in _mkslice and
+   '"real-slice-branch.xp3" if args.branch' in _mkslice,
+   "切片：--branch 生成独立分支包，不覆盖原线性切片")
+_prev = read("tools/make_preview.py")
+ok('steps[-1]["options"].append({"text": text.strip(),' in _prev and
+   'else if(s.kind===\'jump\'){ go(D.labels[s.target]); }' in _prev,
+   "预览：从 XP3 内 first.ks 解析选项并按标签跳转，不另写一份假剧本")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

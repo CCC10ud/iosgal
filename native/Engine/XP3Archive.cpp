@@ -449,11 +449,18 @@ bool XP3Archive::read(const std::string& name, std::vector<uint8_t>& out,
         return fail(err, "文件过大 (>512MB)");
     out.reserve((size_t)e->orgSize);
 
+    uint64_t logicalOffset = 0;
     for (const XP3Segment& seg : e->segments) {
         std::vector<uint8_t> stored((size_t)seg.arcSize);
         if (!readAt(seg.start, stored.empty() ? nullptr : &stored[0], stored.size()))
             return fail(err, "段读取失败: " + name);
         if (e->protectedFlag) xorDecrypt(stored, e->hash);   // KRKR built-in XOR
+        // Per-title extraction filter (Kirikiroid2 setXP3ArchiveExtractionFilter).
+        // Called on raw stored bytes BEFORE inflation; logicalOffset is the
+        // offset of this segment within the in-archive file.
+        if (filter_ && !stored.empty())
+            filter_(e->hash, logicalOffset, stored.data(), stored.size());
+        logicalOffset += seg.orgSize;
         if (seg.compressed) {
             std::vector<uint8_t> plain((size_t)seg.orgSize);
             if (!zlibInflate(stored, plain, err)) return false;
