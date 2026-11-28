@@ -36,6 +36,21 @@ NS_ASSUME_NONNULL_BEGIN
 // textCount / archivePath. Empty when the package has no catalogue.
 + (NSArray<NSDictionary<NSString *, id> *> *)scnList;
 
+// Layers that make up one character pose. `standName` is the archive path of
+// the .stand file (e.g. "fgimage\\芳乃.stand"), dress/face are the values the
+// compiled scenario carries (e.g. "私服" / "04" / "04h" / "03n").
+// Every item has: path (archive path of the image), left, top, width, height.
+// Returns an empty array when the character cannot be resolved.
++ (NSArray<NSDictionary<NSString *, id> *> *)spriteLayersForStand:(NSString *)standName
+                                                             dress:(NSString *)dress
+                                                              face:(NSString *)face
+    NS_SWIFT_NAME(spriteLayers(stand:dress:face:));
+
+// Canvas size declared by the character's layer table, so the platform can
+// allocate a bitmap of the right size before blending the layers.
++ (NSDictionary<NSString *, id> *)spriteCanvasForStand:(NSString *)standName
+    NS_SWIFT_NAME(spriteCanvas(stand:));
+
 + (NSDictionary<NSString *, id> *)currentStep;
 + (NSDictionary<NSString *, id> *)advance;
 + (NSDictionary<NSString *, id> *)choose:(NSInteger)index;

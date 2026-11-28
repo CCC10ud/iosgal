@@ -2923,6 +2923,50 @@ ok('build(cc, tmp, "native/Tests/type_guard.cpp",' in _vn3 and
    '"类型守卫全部通过（%d 项断言）" % len(guard_lines)' in _vn3,
    "第三步：verify_native 编译并运行类型守卫（匹配语句形态）")
 
+# ---- 立绘合成（三表解析 + 选层 + iOS 端合成）----
+_cs_hpp = read("native/Engine/CharacterSprite.hpp")
+_cs_cpp = read("native/Engine/CharacterSprite.cpp")
+_sl_hpp = read("native/Engine/SpriteLoader.hpp")
+_sl_cpp = read("native/Engine/SpriteLoader.cpp")
+ok('struct SpriteLayer {' in _cs_hpp and
+   'struct SpriteIndexRow {' in _cs_hpp and
+   'struct SpritePiece {' in _cs_hpp and
+   'bool select(const std::string& dress, const std::string& face,' in _cs_hpp,
+   "立绘：图层/索引/待合成层三种结构与 select 接口齐备（匹配声明形态）")
+ok('bool parseSpriteLayerTable(const std::string& text' in _cs_cpp and
+   'bool parseSpriteIndex(const std::string& text' in _cs_cpp and
+   'bool parseSpriteStand(const std::string& text' in _cs_cpp and
+   'bool decodeSpriteText(const std::vector<uint8_t>& bytes' in _cs_cpp,
+   "立绘：三表解析与 UTF-16 文本解码入口齐备（匹配声明形态）")
+ok('if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {' in _cs_cpp,
+   "立绘：表文件按 UTF-16LE BOM 解码（真实游戏就是这么存的）")
+ok('std::map<std::string, std::string> buildGroupNames(const SpriteSheet& sheet)' in _cs_cpp and
+   'groupNameToId.find(groupName)' in _cs_cpp,
+   "立绘：索引里的组显示名要反查成图层表的组编号（匹配语句形态）")
+ok('bool loadSpriteSheet(XP3Archive& archive' in _sl_cpp and
+   'bool spriteLayersFor(XP3Archive& archive' in _sl_cpp and
+   'if (bn.compare(0, stemLower.size(), stemLower) != 0) continue;' in _sl_cpp,
+   "立绘：加载器在包内定位三表，且前缀必须严格匹配（匹配语句形态）")
+ok('std::string spriteParams;' in read("native/Engine/KagEngine.hpp") and
+   'pendingSprite = n.spriteParams;' in kag_cpp,
+   "立绘：KagNode/Step 携带立绘参数并在运行时透传（匹配语句形态）")
+ok('SpriteRequest sprite;' in _scn_cpp and
+   'collectSpriteRecursive(&row, req);' in _scn_cpp and
+   'n.spriteParams = sprite.encode();' in _scn_cpp,
+   "立绘：SCN 翻译时从 lines 的环境命令提取立绘并写进节点（匹配语句形态）")
+ok('+ (NSArray<NSDictionary<NSString *, id> *> *)spriteLayersForStand:' in _bridge_h and
+   '+ (NSDictionary<NSString *, id> *)spriteCanvasForStand:' in _bridge_h,
+   "立绘：桥接头暴露选层与画布尺寸两个接口（匹配声明形态）")
+ok('galbox::spriteLayersFor(gArchive, ToStd(standName)' in _bridge_mm and
+   'galbox::loadSpriteSheet(gArchive, ToStd(standName), sheet, &err)' in _bridge_mm,
+   "立绘：桥接层调用 C++ 选层与表加载（匹配调用语句）")
+ok('private func composeSprite(_ params: String) -> UIImage?' in _gv3 and
+   'GBEngineBridge.spriteLayers(stand: parts[0], dress: parts[1], face: parts[2])' in _gv3 and
+   'let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height)' in _gv3 and
+   'return renderer.image { ctx in' in _gv3 and
+   'img.draw(in: rect)' in _gv3,
+   "立绘：iOS 侧按画布尺寸用 CoreGraphics 叠层并真正绘制每一层（匹配调用语句）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

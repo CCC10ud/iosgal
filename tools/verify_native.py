@@ -120,6 +120,8 @@ def build(cc, tmp, main_src="native/Tests/engine_cli.cpp", out_name=None):
         os.path.join(ROOT, "native/Engine/XP3Archive.cpp"),
         os.path.join(ROOT, "native/Engine/KagEngine.cpp"),
         os.path.join(ROOT, "native/Engine/ScnEngine.cpp"),
+        os.path.join(ROOT, "native/Engine/CharacterSprite.cpp"),
+        os.path.join(ROOT, "native/Engine/SpriteLoader.cpp"),
         os.path.join(ROOT, main_src),
     ]
     env = None

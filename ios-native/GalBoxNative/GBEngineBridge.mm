@@ -2,6 +2,7 @@
 #include "XP3Archive.hpp"
 #include "KagEngine.hpp"
 #include "ScnEngine.hpp"
+#include "SpriteLoader.hpp"
 #include <vector>
 #include <string>
 
@@ -47,6 +48,7 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         @"text": ToNS(s.text),
         @"bg": ToNS(s.storage),
         @"image": ToNS(s.imageStorage),
+        @"sprite": ToNS(s.spriteParams),
         @"layer": ToNS(s.layer),
         @"message": ToNS(s.message),
         @"visited": @(s.visited),
@@ -232,6 +234,40 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         }];
     }
     return out;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)spriteLayersForStand:(NSString *)standName
+                                                             dress:(NSString *)dress
+                                                              face:(NSString *)face {
+    if (!gPackageOpen) return @[];
+    std::vector<galbox::SpritePiece> pieces;
+    std::string err;
+    if (!galbox::spriteLayersFor(gArchive, ToStd(standName), ToStd(dress), ToStd(face),
+                                 pieces, &err)) {
+        NSLog(@"[GalBox][Sprite] 选层失败: %s", err.c_str());
+        return @[];
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (const auto &p : pieces) {
+        [out addObject:@{
+            @"path": ToNS(p.archivePath),
+            @"left": @(p.left),
+            @"top": @(p.top),
+            @"width": @(p.width),
+            @"height": @(p.height),
+            @"layerId": @(p.layerId),
+            @"name": ToNS(p.layerName)
+        }];
+    }
+    return out;
+}
+
++ (NSDictionary<NSString *, id> *)spriteCanvasForStand:(NSString *)standName {
+    if (!gPackageOpen) return @{};
+    galbox::SpriteSheet sheet;
+    std::string err;
+    if (!galbox::loadSpriteSheet(gArchive, ToStd(standName), sheet, &err)) return @{};
+    return @{ @"width": @(sheet.canvasWidth), @"height": @(sheet.canvasHeight) };
 }
 
 + (NSDictionary<NSString *, id> *)currentStep {

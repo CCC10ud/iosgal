@@ -14,6 +14,8 @@
 		B10000000000000000000005 /* XP3Archive.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* XP3Archive.cpp */; };
 		B10000000000000000000006 /* KagEngine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* KagEngine.cpp */; };
 		B1000000000000000000000B /* ScnEngine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* ScnEngine.cpp */; };
+		B1000000000000000000000C /* CharacterSprite.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* CharacterSprite.cpp */; };
+		B1000000000000000000000D /* SpriteLoader.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* SpriteLoader.cpp */; };
 		B10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* Assets.xcassets */; };
 		B10000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* PrivacyInfo.xcprivacy */; };
 		B10000000000000000000009 /* demo-game.xp3 in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* demo-game.xp3 */; };
@@ -40,6 +42,10 @@
 		A10000000000000000000011 /* ByteUtils.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ByteUtils.hpp; sourceTree = "<group>"; };
 		A10000000000000000000012 /* ScnEngine.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ScnEngine.hpp; sourceTree = "<group>"; };
 		A10000000000000000000013 /* ScnEngine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ScnEngine.cpp; sourceTree = "<group>"; };
+		A10000000000000000000014 /* CharacterSprite.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = CharacterSprite.hpp; sourceTree = "<group>"; };
+		A10000000000000000000015 /* CharacterSprite.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = CharacterSprite.cpp; sourceTree = "<group>"; };
+		A10000000000000000000016 /* SpriteLoader.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = SpriteLoader.hpp; sourceTree = "<group>"; };
+		A10000000000000000000017 /* SpriteLoader.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SpriteLoader.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -91,6 +97,10 @@
 				A10000000000000000000010 /* KagEngine.cpp */,
 				A10000000000000000000012 /* ScnEngine.hpp */,
 				A10000000000000000000013 /* ScnEngine.cpp */,
+				A10000000000000000000014 /* CharacterSprite.hpp */,
+				A10000000000000000000015 /* CharacterSprite.cpp */,
+				A10000000000000000000016 /* SpriteLoader.hpp */,
+				A10000000000000000000017 /* SpriteLoader.cpp */,
 			);
 			path = "../native/Engine";
 			sourceTree = "<group>";
@@ -188,6 +198,8 @@
 				B10000000000000000000005 /* XP3Archive.cpp in Sources */,
 				B10000000000000000000006 /* KagEngine.cpp in Sources */,
 				B1000000000000000000000B /* ScnEngine.cpp in Sources */,
+				B1000000000000000000000C /* CharacterSprite.cpp in Sources */,
+				B1000000000000000000000D /* SpriteLoader.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

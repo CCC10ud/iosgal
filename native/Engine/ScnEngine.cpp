@@ -281,6 +281,69 @@ void envCues(const PsbValue* env, std::string& bg, std::string& bgm, std::string
     }
 }
 
+// A character sprite request found in a compiled scenario.
+struct SpriteRequest {
+    std::string file;    // "芳乃.stand"
+    std::string dress;   // "私服"
+    std::string face;    // "04"
+    std::string pose;    // "1"
+    bool valid() const { return !file.empty(); }
+    std::string encode() const {
+        if (!valid()) return std::string();
+        return file + "|" + dress + "|" + face + "|" + pose;
+    }
+};
+
+// Pull the character sprite request out of a compiled scenario row.
+//
+// Environment changes appear in two shapes:
+//   * a statement row [number, { env snapshot } , ...] whose snapshot has a
+//     "data" array of [name, class, state] triples;
+//   * an "envupdate" / "delayrun" command row whose payload is a list of
+//     [verb, name, state] triples.
+// Both nest arbitrarily deep, so the row is searched recursively and the
+// last character entry wins (later commands override earlier ones).
+void collectSpriteFromState(const PsbValue* state, SpriteRequest& req) {
+    if (!state || !state->isObject()) return;
+    const PsbValue* cls = state->get("class");
+    if (cls && cls->isString() &&
+        (cls->s == "character" || cls->s == "ch")) {
+        const PsbValue* redraw = state->get("redraw");
+        if (redraw && redraw->isObject()) {
+            const PsbValue* image = redraw->get("imageFile");
+            if (image && image->isObject()) {
+                SpriteRequest found;
+                const PsbValue* file = image->get("file");
+                if (file && file->isString()) found.file = file->s;
+                const PsbValue* opts = image->get("options");
+                if (opts && opts->isObject()) {
+                    const PsbValue* d = opts->get("dress");
+                    const PsbValue* f = opts->get("face");
+                    const PsbValue* p = opts->get("pose");
+                    if (d && d->isString()) found.dress = d->s;
+                    if (f && f->isString()) found.face = f->s;
+                    if (p && p->isString()) found.pose = p->s;
+                }
+                if (found.valid()) req = found;
+            }
+        }
+    }
+}
+
+void collectSpriteRecursive(const PsbValue* v, SpriteRequest& req) {
+    if (!v) return;
+    if (v->isArray()) {
+        // A [verb, name, state] triple: the state object is the third item.
+        if (v->size() >= 3) collectSpriteFromState(v->at(2), req);
+        for (const auto& child : v->arr) collectSpriteRecursive(&child, req);
+        return;
+    }
+    if (!v->isObject()) return;
+    // The object itself may be a state ({ class: "character", redraw: {...} }).
+    collectSpriteFromState(v, req);
+    for (const auto& kv : v->obj) collectSpriteRecursive(&kv.second, req);
+}
+
 std::string stripStar(const std::string& s) {
     return (!s.empty() && s[0] == '*') ? s.substr(1) : s;
 }
@@ -347,6 +410,45 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
         }
 
         if (hasTexts) {
+            // The compiled "lines" array carries the environment changes in
+            // order. Every statement row is [number, ...] and the ones that
+            // correspond to a dialogue line carry a non-null column 5 whose
+            // value equals that dialogue's line number. Walking the rows in
+            // order therefore lines up with the texts array one by one, and
+            // the character sprite in effect at that moment is known.
+            std::vector<SpriteRequest> spritePerText;
+            {
+                const PsbValue* lines = scene.get("lines");
+                if (lines && lines->isArray()) {
+                    SpriteRequest current;
+                    size_t textIndex = 0;
+                    for (const auto& row : lines->arr) {
+                        if (!row.isArray() || row.size() == 0) continue;
+                        const PsbValue* head = row.at(0);
+                        if (head && head->kind == PsbValue::Kind::Int) {
+                            // A statement row: it maps to the next dialogue.
+                            const PsbValue* marker = (row.size() > 5) ? row.at(5) : nullptr;
+                            if (marker && marker->kind == PsbValue::Kind::Int) {
+                                while (spritePerText.size() < textIndex) spritePerText.push_back(current);
+                                spritePerText.push_back(current);
+                                ++textIndex;
+                            }
+                            continue;
+                        }
+                        // A command row: "envupdate" / "delayrun" carry a new
+                        // environment. Any character entry inside updates the
+                        // sprite in effect.
+                        if (head && head->isString() &&
+                            (head->s == "envupdate" || head->s == "delayrun")) {
+                            SpriteRequest req;
+                            collectSpriteRecursive(&row, req);
+                            if (req.valid()) current = req;
+                        }
+                    }
+                }
+            }
+
+            size_t textIndex = 0;
             for (const auto& text : texts->arr) {
                 if (!text.isArray() || text.size() < 3) continue;
                 std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
@@ -370,7 +472,17 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     KagNode n; n.type = KagType::Meta; n.text = "[playbgm storage=\"" + bgm + "\"]";
                     sc.nodes.push_back(n);
                 }
-                if (!face.empty()) {
+                // The character sprite in effect for this line.
+                SpriteRequest sprite;
+                if (textIndex < spritePerText.size()) sprite = spritePerText[textIndex];
+                ++textIndex;
+                if (sprite.valid()) {
+                    KagNode n; n.type = KagType::Image;
+                    n.storage = sprite.file; n.layer = "0";
+                    n.spriteParams = sprite.encode();
+                    sc.nodes.push_back(n);
+                }
+                if (!face.empty() && !sprite.valid()) {
                     KagNode n; n.type = KagType::Image; n.storage = face; n.layer = "0";
                     sc.nodes.push_back(n);
                 }

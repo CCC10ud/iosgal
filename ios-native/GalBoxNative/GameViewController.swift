@@ -365,7 +365,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
 
         if (raw["clearPage"] as? Bool) == true { textLabel.text = "" }
         if let bg = raw["bg"] as? String, !bg.isEmpty { applyBackground(bg) }
-        if let img = raw["image"] as? String, !img.isEmpty { applyCharacter(img) }
+        if let img = raw["image"] as? String, !img.isEmpty {
+            applyCharacter(img, sprite: raw["sprite"] as? String ?? "")
+        }
 
         if type == "Error" {
             showError(raw["message"] as? String ?? "未知引擎错误")
@@ -396,12 +398,59 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
-    private func applyCharacter(_ name: String) {
+    /// Draws a character sprite.
+    ///
+    /// Kirikiri splits a sprite into layers: the outfit, the hair and one or
+    /// more face layers selected by the scenario's (dress, face) pair. The
+    /// engine reports the layer list, this method blends them on the canvas
+    /// the character's layer table declares.
+    private func applyCharacter(_ name: String, sprite: String) {
+        if !sprite.isEmpty, let img = composeSprite(sprite) {
+            fgView.image = img
+            return
+        }
         if let d = GBEngineBridge.data(forFile: name), let img = UIImage(data: d) {
             fgView.image = img
         } else {
             fgView.image = UIImage(systemName: "person.fill")?
                 .withTintColor(.white.withAlphaComponent(0.35), renderingMode: .alwaysOriginal)
+        }
+    }
+
+    /// Blends the sprite layers named by "file|dress|face|pose".
+    private func composeSprite(_ params: String) -> UIImage? {
+        let parts = params.split(separator: "|", maxSplits: 3).map(String.init)
+        guard parts.count == 4 else { return nil }
+        let layers = GBEngineBridge.spriteLayers(stand: parts[0], dress: parts[1], face: parts[2])
+        guard !layers.isEmpty else { return nil }
+
+        let canvas = GBEngineBridge.spriteCanvas(stand: parts[0])
+        let width = (canvas["width"] as? Int) ?? 0
+        let height = (canvas["height"] as? Int) ?? 0
+        guard width > 0, height > 0 else { return nil }
+
+        // Decode every layer first; a missing one means the sprite is broken.
+        var images: [(UIImage, CGRect)] = []
+        for layer in layers {
+            guard let path = layer["path"] as? String,
+                  let data = GBEngineBridge.data(forFile: path),
+                  let img = UIImage(data: data) else { return nil }
+            let left = CGFloat(layer["left"] as? Int ?? 0)
+            let top = CGFloat(layer["top"] as? Int ?? 0)
+            let w = CGFloat(layer["width"] as? Int ?? Int(img.size.width))
+            let h = CGFloat(layer["height"] as? Int ?? Int(img.size.height))
+            images.append((img, CGRect(x: left, y: top, width: w, height: h)))
+        }
+
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height),
+                                              format: format)
+        return renderer.image { ctx in
+            for (img, rect) in images {
+                img.draw(in: rect)
+            }
         }
     }
 

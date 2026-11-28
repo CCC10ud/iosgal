@@ -43,6 +43,10 @@ struct KagNode {
     std::vector<KagRun> runs; // rich-text runs for dialogue nodes
     std::string storage;    // bg / image file
     std::string layer;      // image layer
+    // Character sprite request, encoded as "file|dress|face|pose" where file
+    // is a .stand name ("芳乃.stand"), dress/face/pose come from the
+    // compiled scenario's envupdate command. Empty when no sprite applies.
+    std::string spriteParams;
     std::string target;     // jump / true branch (label name)
     std::string callStorage;// [jump]/[call] cross-file storage
     std::string elseTarget; // false branch (CondJump)
@@ -82,6 +86,7 @@ struct Step {
     std::string storage;      // pending background change
     std::string imageStorage; // pending character image
     std::string layer;        // character layer id
+    std::string spriteParams; // pending character sprite: "file|dress|face|pose"
     std::string message;
     bool visited = false;
     bool clearPage = false;
