@@ -14,19 +14,20 @@ namespace {
 constexpr int kSeSlots = 4;
 
 float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-
-// CI 用这个字符串证明音频层真的被链进了 app 二进制，而不是「编译过但被
-// dead_strip 整个丢掉」——只查 bmg 有没有声音之前，先证明代码在包里。
-const char kAudioLinkedMarker[] = "GBAUDIO_V1_LIBOPUS_STB";
 }  // namespace
+
+// CI（以及真机 Console）用这个标记确认音频层真的进了二进制。
+// 不要写成「const char + volatile 读一下」：常量会被编译器折叠，符号随后被
+// -dead_strip 丢掉，CI 就会误报「没链接」。这里导出一个外部 C 符号，由桥接层
+// 在打开游戏包时真的打进设备日志，字符串因此必然存在。
+extern "C" const char* galbox_audio_build_tag(void) {
+    return "GBAUDIO_V1_LIBOPUS_STB";
+}
 
 AudioSystem::AudioSystem() { se_.resize(kSeSlots); }
 
 AudioSystem& AudioSystem::instance() {
     static AudioSystem sys;
-    // 触碰一下标记，防止链接器把整个音频层判为无用代码。
-    volatile char touch = kAudioLinkedMarker[0];
-    (void)touch;
     return sys;
 }
 

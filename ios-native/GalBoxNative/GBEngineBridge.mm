@@ -13,6 +13,8 @@
 // 保证不跑这个脚本也能出包（与 TJS2 的 GALBOX_HAS_TJS2 同一套约定）。
 #if defined(GALBOX_HAS_AUDIO)
 #include "Audio/AudioSystem.hpp"
+// 由 AudioSystem.cpp 导出的构建标记（见该文件注释）；CI 与真机日志都用它。
+extern "C" const char *galbox_audio_build_tag(void);
 #endif
 
 // M1c: 只有 build_native.sh 检测到 iOS 静态库并定义 GALBOX_HAS_TJS2 时，
@@ -478,6 +480,9 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
 
 + (void)attachAudioToPackage {
     galbox::AudioSystem &audio = galbox::AudioSystem::instance();
+    // 打一行设备日志：既方便真机排查，也让 CI 能在二进制里用 strings 找到
+    // GBAUDIO_V1_LIBOPUS_STB（证明音频层不是「编过但被 dead_strip 丢掉」）。
+    NSLog(@"[GalBox][audio] audio layer attached: %s", galbox_audio_build_tag());
     // The loader reads straight out of the open archive; when no package is
     // open it reports failure so playback degrades to silence instead of
     // reading a half-initialised archive.

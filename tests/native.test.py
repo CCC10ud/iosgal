@@ -3020,8 +3020,10 @@ ok('DEMO_SOURCES="src/opus_compare.c src/opus_demo.c src/repacketizer_demo.c cel
    "音频：iOS 编译跳过 4 个 demo 源并对静态库做 demo 对象二次校验（匹配语句形态）")
 ok(not any(line.strip().startswith("silk/fixed/") for line in _opm.splitlines() if line.strip()),
    "音频：opus_sources.txt 不含 silk/fixed/*（浮点构建编它必链接失败）")
-ok('GBAUDIO_V1_LIBOPUS_STB' in _asys and 'volatile char touch = kAudioLinkedMarker[0];' in _asys,
-   "音频：混音器里有存活标记，供 CI 证明音频层真被链进二进制（匹配语句形态）")
+ok('extern "C" const char* galbox_audio_build_tag(void) {' in _asys and
+   'return "GBAUDIO_V1_LIBOPUS_STB";' in _asys and
+   'NSLog(@"[GalBox][audio] audio layer attached: %s", galbox_audio_build_tag());' in _bridge_mm,
+   "音频：音频层导出构建标记并由桥接层打进设备日志（CI 才能证明它没被 dead_strip 丢掉）")
 _wf_au = read(".github/workflows/build-native-ipa.yml")
 ok('run: bash tools/build_opus_ios.sh' in _wf_au and
    'GBAUDIO_V1_LIBOPUS_STB' in _wf_au and
