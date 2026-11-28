@@ -151,7 +151,10 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     std::string err;
     if (!gArchive.read(ToStd(scnName), bytes, &err)) { SetError(err); return NO; }
 
-    galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex);
+    // 资源名解析：SCN 里的裸名（"空_青空"）→ 包内真实路径
+    // （"bgimage\空_青空.png"），让渲染层能直接从包里取到字节。
+    galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex,
+        [](const std::string &bare) { return gArchive.resolveResource(bare); });
     if (!res.ok) { SetError(res.error); return NO; }
 
     gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;

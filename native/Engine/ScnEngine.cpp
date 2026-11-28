@@ -291,7 +291,8 @@ bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err)
     return parsePsbImpl(data, out, err);
 }
 
-ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex) {
+ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
+                         const ScnResourceResolver& resolver) {
     ScnResult res;
     PsbValue root;
     if (!parsePsbImpl(data, root, &res.error)) return res;
@@ -329,6 +330,12 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex) {
 
                 std::string bg, bgm, face;
                 envCues(text.size() > 5 ? text.at(5) : nullptr, bg, bgm, face);
+                // Bare stems become real archive paths when a resolver is given.
+                if (resolver) {
+                    if (!bg.empty()) { std::string r = resolver(bg); if (!r.empty()) bg = r; }
+                    if (!bgm.empty()) { std::string r = resolver(bgm); if (!r.empty()) bgm = r; }
+                    if (!face.empty()) { std::string r = resolver(face); if (!r.empty()) face = r; }
+                }
                 if (!bg.empty()) {
                     KagNode n; n.type = KagType::Bg; n.storage = bg; sc.nodes.push_back(n);
                 }

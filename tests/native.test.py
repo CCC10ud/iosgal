@@ -2776,7 +2776,7 @@ _scn_cpp = read("native/Engine/ScnEngine.cpp")
 _cli = read("native/Tests/engine_cli.cpp")
 _vn = read("tools/verify_native.py")
 _mkscn = read("tools/make_scn_fixture.py")
-ok('ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2);'
+ok('ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2,'
    in _scn_hpp and 'bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);'
    in _scn_hpp,
    "完整引擎：ScnEngine 头文件声明解析与翻译两个入口（匹配声明形态）")
@@ -2816,7 +2816,7 @@ ok('+ (BOOL)loadScnFromPackageWithLang:(NSInteger)langIndex' in _bridge_h and
    'NS_SWIFT_NAME(loadScnFromPackage(lang:))' in _bridge_h,
    "第二步：桥接头声明 loadScnFromPackage 并映射到 Swift 简洁名（匹配声明形态）")
 ok('#include "ScnEngine.hpp"' in _bridge_mm and
-   'galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex);' in _bridge_mm and
+   'galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex,' in _bridge_mm and
    'gRuntime.load(res.script, &err)' in _bridge_mm,
    "第二步：桥接层引入 ScnEngine 并把翻译结果喂给 KagRuntime.load（匹配三条语句）")
 ok('if ([low hasSuffix:@".ks.scn"] || [low hasSuffix:@".scn"])' in _bridge_mm and
@@ -2829,6 +2829,46 @@ ok('A10000000000000000000013 /* ScnEngine.cpp */ = {isa = PBXFileReference' in _
    'B1000000000000000000000B /* ScnEngine.cpp in Sources */ = {isa = PBXBuildFile' in _pbx and
    'B1000000000000000000000B /* ScnEngine.cpp in Sources */,' in _pbx,
    "第二步：xcodeproj 加入 ScnEngine.cpp 的 FileReference/BuildFile/Sources 三处（匹配引用形态）")
+
+# ---- 第三步：包内资源名解析（裸名 → 真实归档路径）----
+_xp3_hpp2 = read("native/Engine/XP3Archive.hpp")
+_xp3_cpp2 = read("native/Engine/XP3Archive.cpp")
+_scn_hpp2 = read("native/Engine/ScnEngine.hpp")
+_scn_cpp2 = read("native/Engine/ScnEngine.cpp")
+ok('std::string resolveResource(const std::string& bareName) const;' in _xp3_hpp2 and
+   'static const std::vector<std::string>& resourceDirPriority();' in _xp3_hpp2,
+   "第三步：XP3Archive 声明 resolveResource 与资源目录优先级（匹配声明形态）")
+ok('std::string XP3Archive::resolveResource(const std::string& bareName) const {' in _xp3_cpp2 and
+   'if (it != dirStemIndex_.end()) return it->second;' in _xp3_cpp2 and
+   'auto sit = stemIndex_.find(stem);' in _xp3_cpp2,
+   "第三步：解析器按目录优先级查 (dir/stem) 索引并回退全局 stem（匹配语句形态）")
+ok('"bgimage", "evimage", "fgimage", "image", "bgm", "sound"' in _xp3_cpp2 and
+   'std::string pairKey = dirKey + "/" + stem;' in _xp3_cpp2,
+   "第三步：目录优先级为 bgimage 先，且索引用 dir/stem 组合键（匹配语句形态）")
+ok('using ScnResourceResolver = std::function<std::string(const std::string&)>;' in _scn_hpp2 and
+   'const ScnResourceResolver& resolver = nullptr);' in _scn_hpp2,
+   "第三步：ScnEngine 接受可选资源解析回调（匹配声明形态）")
+ok('if (resolver) {' in _scn_cpp2 and
+   'std::string r = resolver(bg); if (!r.empty()) bg = r;' in _scn_cpp2,
+   "第三步：翻译时用 resolver 把背景/BGM/立绘裸名换成归档路径（匹配语句形态）")
+ok('galbox::scnToKagScript(bytes, (int)langIndex,' in _bridge_mm and
+   'gArchive.resolveResource(bare)' in _bridge_mm,
+   "第三步：桥接层传入 gArchive.resolveResource 解析资源名（匹配调用语句）")
+
+# ---- 第三步：ImageIO 能否解 Kirikiri 的扩展 WebP（VP8X+ALPH）----
+_wprobe = read("native/Tests/webp_probe.mm")
+_wfix = read("tools/make_webp_fixture.py")
+_wf = read(".github/workflows/build-native-ipa.yml")
+ok('CGImageSourceCreateWithData(data, NULL)' in _wprobe and
+   'CGImageSourceCreateImageAtIndex(src, 0, NULL)' in _wprobe and
+   'kCGImageAlphaPremultipliedLast' in _wprobe,
+   "第三步：WebP 探针用 ImageIO 真实解码并检查 alpha（匹配调用语句）")
+ok('"VP8X" not in names or "ALPH" not in names' in _wfix and
+   'wrote {out} ({len(data)} bytes) chunks={names}' in _wfix,
+   "第三步：WebP 夹具生成器强制 VP8X+ALPH 结构并自检（匹配语句形态）")
+ok('native/Tests/webp_probe.mm -o /tmp/webp_probe' in _wf and
+   '/tmp/webp_probe dist/fixtures/webp-alpha-sample.webp' in _wf,
+   "第三步：CI macOS job 真编译并运行 WebP 解码探针（匹配命令语句）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

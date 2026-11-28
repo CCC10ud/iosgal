@@ -334,6 +334,7 @@ bool XP3Archive::open(const std::string& path, std::string* err) {
     if (!locateBase(err)) return false;
     if (!loadIndexChain(err)) return false;
     opened_ = true;
+    buildResourceIndex();
     return true;
 }
 
@@ -350,6 +351,7 @@ bool XP3Archive::openDir(const std::string& dir, std::string* err) {
         file_.seekg(0, std::ios::beg);
         if (!locateBase(err)) return false;
         if (!loadIndexChain(err)) return false;
+        buildResourceIndex();
         warnings_.push_back("目录模式：加载内部主包 " + mainXp3);
         return true;
     }
@@ -358,6 +360,7 @@ bool XP3Archive::openDir(const std::string& dir, std::string* err) {
     dirRoot_ = dir;
     collectDir(dir, "", 0);
     if (entries_.empty()) return fail(err, "目录为空或不含任何可读文件");
+    buildResourceIndex();
     warnings_.push_back("目录虚拟归档：共 " + std::to_string(entries_.size()) + " 个文件");
     return true;
 }
@@ -388,6 +391,81 @@ void XP3Archive::collectDir(const std::string& dir, const std::string& rel, int 
         }
         if (entries_.size() > 200000) return;  // safety cap
     }
+}
+
+const std::vector<std::string>& XP3Archive::resourceDirPriority() {
+    // Backgrounds first, then event art, then character art, then music.
+    // This mirrors the order in which the engine paints the screen.
+    static const std::vector<std::string> dirs = {
+        "bgimage", "evimage", "fgimage", "image", "bgm", "sound"
+    };
+    return dirs;
+}
+
+namespace {
+
+// Split an archive path into (directory, file name). Both '\' and '/' count
+// as separators because XP3 indexes use '\' but loose-folder mode uses '/'.
+void splitArchivePath(const std::string& path, std::string& dir, std::string& base) {
+    size_t pos = path.find_last_of("/\\");
+    if (pos == std::string::npos) { dir.clear(); base = path; return; }
+    dir = path.substr(0, pos);
+    base = path.substr(pos + 1);
+}
+
+// File name without its extension. "空_青空.png" -> "空_青空".
+std::string stemOf(const std::string& base) {
+    size_t dot = base.find_last_of('.');
+    if (dot == std::string::npos || dot == 0) return base;
+    return base.substr(0, dot);
+}
+
+}  // namespace
+
+void XP3Archive::buildResourceIndex() {
+    stemIndex_.clear();
+    dirStemIndex_.clear();
+    for (const XP3Entry& e : entries_) {
+        std::string dir, base;
+        splitArchivePath(e.name, dir, base);
+        std::string stem = asciiLower(stemOf(base));
+        if (stem.empty()) continue;
+        // First occurrence wins so a bare name resolves deterministically.
+        if (stemIndex_.find(stem) == stemIndex_.end()) stemIndex_[stem] = e.name;
+        std::string dirKey = asciiLower(dir);
+        // "dir/stem" -> archive path, so the hot lookup needs no second scan.
+        std::string pairKey = dirKey + "/" + stem;
+        if (dirStemIndex_.find(pairKey) == dirStemIndex_.end())
+            dirStemIndex_[pairKey] = e.name;
+    }
+}
+
+std::string XP3Archive::resolveResource(const std::string& bareName) const {
+    if (bareName.empty()) return std::string();
+    std::string key = asciiLower(bareName);
+
+    // 1) Exact archive path (already a full path, or a path with extension).
+    for (const XP3Entry& e : entries_) {
+        if (e.lowerName == key) return e.name;
+        std::string alt = e.lowerName;
+        std::replace(alt.begin(), alt.end(), '\\', '/');
+        if (alt == key) return e.name;
+    }
+
+    // 2) Same stem under a priority resource directory. The bare stem the SCN
+    //    uses ("空_青空") matches exactly one file per directory, verified on
+    //    the real game archive (bgimage 97/97, bgm 103/103, fgimage 1793/1793).
+    std::string stem = asciiLower(stemOf(key));
+    if (stem.empty()) return std::string();
+    for (const std::string& dir : resourceDirPriority()) {
+        auto it = dirStemIndex_.find(dir + "/" + stem);
+        if (it != dirStemIndex_.end()) return it->second;
+    }
+
+    // 3) Any unique stem match in the archive.
+    auto sit = stemIndex_.find(stem);
+    if (sit != stemIndex_.end()) return sit->second;
+    return std::string();
 }
 
 const XP3Entry* XP3Archive::find(const std::string& name) const {

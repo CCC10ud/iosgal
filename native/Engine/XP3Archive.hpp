@@ -63,6 +63,19 @@ public:
     bool read(const std::string& name, std::vector<uint8_t>& out, std::string* err);
     bool readAsText(const std::string& name, std::string& out, std::string* err);
 
+    // Resolve a bare resource name to the real in-archive path.
+    //
+    // Compiled scenarios (SCN) reference art by its bare stem only, e.g.
+    // "空_青空" or "bgm10", while the archive stores "bgimage\空_青空.png"
+    // and "bgm\BGM10.opus". The lookup is case-insensitive and tries, in
+    // order: an exact path match, then the same stem under each resource
+    // directory (kResourceDirPriority), then any unique stem match.
+    // Returns an empty string when nothing matches.
+    std::string resolveResource(const std::string& bareName) const;
+
+    // Directory priority used by resolveResource (backgrounds first).
+    static const std::vector<std::string>& resourceDirPriority();
+
     const std::string& path() const { return path_; }
     uint64_t baseOffset() const { return base_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
@@ -98,6 +111,14 @@ private:
     std::string dirRoot_;
     std::map<std::string, std::string> dirFiles_;   // lowerName -> absolute path
     std::map<std::string, std::string> dirBase_;     // lower basename -> absolute path
+
+    // Resource stem index: lowercased stem (file name without extension) ->
+    // archive path. Used by resolveResource() to map a bare SCN reference
+    // such as "空_青空" onto "bgimage\空_青空.png".
+    std::map<std::string, std::string> stemIndex_;
+    // "lowercased dir/stem" -> archive path, for directory-priority lookups.
+    std::map<std::string, std::string> dirStemIndex_;
+    void buildResourceIndex();
 };
 
 }  // namespace galbox

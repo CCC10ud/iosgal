@@ -8,6 +8,7 @@
 // showed texts/selects/nexts carry everything a vertical-slice player needs.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,11 @@ struct PsbValue {
     size_t size() const;
 };
 
+// Resolves a bare resource name from a compiled scenario ("空_青空", "bgm10")
+// to the real archive path ("bgimage\空_青空.png"). Returns an empty string
+// when the resource cannot be found. Mirrors XP3Archive::resolveResource.
+using ScnResourceResolver = std::function<std::string(const std::string&)>;
+
 struct ScnResult {
     bool ok = false;
     std::string error;
@@ -47,7 +53,10 @@ struct ScnResult {
 
 // Parse a raw PSB/SCN blob and translate it into an executable KagScript.
 // languageIndex selects the dialogue variant (0=JP, 1=EN, 2=zh-CN, 3=zh-TW).
-ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2);
+// When `resolver` is given, background / character / music names are mapped
+// through it so the resulting nodes carry archive paths instead of bare stems.
+ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2,
+                         const ScnResourceResolver& resolver = nullptr);
 
 // Parse only (for diagnostics): returns the root PsbValue on success.
 bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);
