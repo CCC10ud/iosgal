@@ -5,6 +5,15 @@
 #include "SpriteLoader.hpp"
 #include <vector>
 #include <string>
+#include <cmath>
+
+// 音频层（libopus + stb_vorbis + 引擎混音）由 tools/build_opus_ios.sh 打成
+// native/ThirdParty/opus/build/libgalbox_audio_ios.a，build_native.sh 用
+// -force_load 链进来并定义 GALBOX_HAS_AUDIO。库缺失时降级为静音 stub，
+// 保证不跑这个脚本也能出包（与 TJS2 的 GALBOX_HAS_TJS2 同一套约定）。
+#if defined(GALBOX_HAS_AUDIO)
+#include "Audio/AudioSystem.hpp"
+#endif
 
 // M1c: 只有 build_native.sh 检测到 iOS 静态库并定义 GALBOX_HAS_TJS2 时，
 // app 才引用 HostBridge 的 C 符号；否则仍可按原配置降级出包。
@@ -77,6 +86,8 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         SetError("TJS2 宿主安装失败（.ks 路径仍可用）");
     }
 #endif
+    // Now that the archive answers read(), arm the mixer against it.
+    [self attachAudioToPackage];
     return YES;
 }
 
@@ -88,6 +99,7 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
 #endif
     gArchive.close();
     gPackageOpen = NO;
+    [self stopAllAudio];
     [self closeScript];
 }
 
@@ -159,6 +171,9 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         [](const std::string &bare) { return gArchive.resolveResource(bare); });
     if (!res.ok) { SetError(res.error); return NO; }
 
+    // A new scene starts with fresh audio: otherwise the previous chapter's
+    // BGM keeps playing whenever the new scene opens without a bgm snapshot.
+    [self stopAllAudio];
     gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;
     if (!gScriptLoaded) { SetError(err); return NO; }
     gLastError = @"";
@@ -177,6 +192,9 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         [](const std::string &bare) { return gArchive.resolveResource(bare); });
     if (!res.ok) { SetError(res.error); return NO; }
 
+    // A new scene starts with fresh audio: otherwise the previous chapter's
+    // BGM keeps playing whenever the new scene opens without a bgm snapshot.
+    [self stopAllAudio];
     gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;
     if (!gScriptLoaded) { SetError(err); return NO; }
 
@@ -427,5 +445,117 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     return @{@"ok": @NO, @"reason": @"本包未链接 iOS TJS2（GALBOX_HAS_TJS2 未定义）"};
 #endif
 }
+
+#pragma mark - Audio
+
+#if defined(GALBOX_HAS_AUDIO)
+
+// One place where a KAG audio verb becomes a mixer call. Volume in the game
+// data is 0..100; the mixer wants 0..1, so it is scaled here and never assumed
+// to be 1.0 when the tag omitted it (keep current level instead).
+static void HandleAudioCue(const std::string &verb, const std::string &storage,
+                           double volume, bool loop, int fadeMs) {
+    galbox::AudioSystem &audio = galbox::AudioSystem::instance();
+    const float v = (volume >= 0.0) ? (float)(volume / 100.0) : 1.0f;
+    if (verb == "playbgm" || verb == "fadeinbgm") {
+        audio.playBgm(storage, loop, v, fadeMs > 0 ? fadeMs : 0);
+    } else if (verb == "bgmvolume") {
+        audio.setBgmVolume(v);
+    } else if (verb == "stopbgm") {
+        audio.stopBgm(fadeMs);
+    } else if (verb == "fadeoutbgm") {
+        audio.stopBgm(fadeMs > 0 ? fadeMs : 1000);
+    } else if (verb == "playvoice") {
+        audio.playVoice(storage, v);
+    } else if (verb == "stopvoice") {
+        audio.stopVoice(fadeMs);
+    } else if (verb == "playse" || verb == "wave") {
+        audio.playSe(storage, v);
+    } else if (verb == "stopse") {
+        audio.stopSe(fadeMs);
+    }
+}
+
++ (void)attachAudioToPackage {
+    galbox::AudioSystem &audio = galbox::AudioSystem::instance();
+    // The loader reads straight out of the open archive; when no package is
+    // open it reports failure so playback degrades to silence instead of
+    // reading a half-initialised archive.
+    audio.setResourceLoader([](const std::string &name, std::vector<uint8_t> &out) -> bool {
+        if (!gPackageOpen) return false;
+        // Accept bare stems too ("bgm10"), which is what a script may emit
+        // before the resolver ran.
+        std::string path = gArchive.resolveResource(name);
+        if (path.empty()) path = name;
+        std::string err;
+        return gArchive.read(path, out, &err);
+    });
+    gRuntime.setAudioSink(&HandleAudioCue);
+}
+
++ (NSInteger)renderAudio:(float *)buffer frames:(NSInteger)frames {
+    if (!buffer || frames <= 0) return 0;
+    int n = (int)frames;
+    if (n > galbox::AudioSystem::kMaxRenderFrames)
+        n = galbox::AudioSystem::kMaxRenderFrames;
+    galbox::AudioSystem::instance().render(buffer, n);
+    return (NSInteger)n;
+}
+
++ (NSDictionary<NSString *, id> *)audioStatus {
+    galbox::AudioSystem::Snapshot s = galbox::AudioSystem::instance().snapshot();
+    return @{
+        @"bgm": @(s.bgm),
+        @"voice": @(s.voice),
+        @"se": @(s.se),
+        @"bgmName": ToNS(s.bgmName),
+        @"voiceName": ToNS(s.voiceName),
+        @"bgmSeconds": @(s.bgmSeconds),
+        @"bgmLength": @(s.bgmLength),
+        @"lastError": ToNS(s.lastError),
+        @"master": @(galbox::AudioSystem::instance().masterVolume())
+    };
+}
+
++ (BOOL)playAudioStorage:(NSString *)storage volume:(double)volume loop:(BOOL)loop {
+    if (!gPackageOpen) { SetError("尚未打开游戏包"); return NO; }
+    std::string path = gArchive.resolveResource(ToStd(storage));
+    if (path.empty()) path = ToStd(storage);
+    float v = (float)(volume <= 0.0 ? 1.0 : volume);
+    return galbox::AudioSystem::instance().playBgm(path, loop != NO, v, 0) ? YES : NO;
+}
+
++ (void)stopAllAudio {
+    galbox::AudioSystem::instance().stopAll();
+}
+
++ (void)setMasterVolume:(double)volume {
+    galbox::AudioSystem::instance().setMasterVolume((float)volume);
+}
+
++ (double)masterVolume {
+    return (double)galbox::AudioSystem::instance().masterVolume();
+}
+
+#else  // GALBOX_HAS_AUDIO not defined: silent stubs, app still builds.
+
++ (void)attachAudioToPackage {}
++ (NSInteger)renderAudio:(float *)buffer frames:(NSInteger)frames { return 0; }
++ (NSDictionary<NSString *, id> *)audioStatus {
+    return @{@"bgm": @NO, @"voice": @NO, @"se": @0,
+             @"bgmName": @"", @"voiceName": @"",
+             @"bgmSeconds": @0, @"bgmLength": @0,
+             @"lastError": @"本包未链接音频层（GALBOX_HAS_AUDIO 未定义，"
+                           @"请跑 tools/build_opus_ios.sh）",
+             @"master": @1};
+}
++ (BOOL)playAudioStorage:(NSString *)storage volume:(double)volume loop:(BOOL)loop {
+    return NO;
+}
++ (void)stopAllAudio {}
++ (void)setMasterVolume:(double)volume {}
++ (double)masterVolume { return 1.0; }
+
+#endif
 
 @end

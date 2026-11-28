@@ -64,6 +64,12 @@ class Builder:
         raw = v.to_bytes((v.bit_length() + 8) // 8 or 1, "little", signed=False)
         return bytes([0x04 + len(raw)]) + raw       # 0x05..0x0C
 
+    def enc_float(self, v: float) -> bytes:
+        # Marker 0x1D: 4 bytes of IEEE754 float32, little-endian. The real
+        # game stores `volume` this way, so the fixture exercises the Double
+        # branch of the decoder rather than the integer one.
+        return b"\x1d" + struct.pack("<f", v)
+
     def enc_array(self, items: list[bytes]) -> bytes:
         # list: 0x20, offsets ArrayN, then payload; offsets are relative to
         # the start of the concatenated payload block.
@@ -163,6 +169,9 @@ def build() -> bytes:
         "scenes", "label", "texts", "nexts", "selects", "name",
         "language", "text", "target", "storage", "title", "firstLine",
         "spCount", "lines", "postevals", "render", "selidx", "tag",
+        # Audio (mirrors the real game's environment snapshot shape)
+        "data", "bgm", "replay", "filename", "loop", "volume", "update",
+        "state", "voice",
     ]
     names_blob, _trie_ids = build_names(key_names)
     # Dict keys reference names by their INDEX in the decoded name list,
@@ -177,19 +186,46 @@ def build() -> bytes:
             slots.append(b.enc_array([b"\x01", b.enc_string(t)]))
         return b.enc_array(slots)
 
-    def text_entry(speaker: str | None, jp: str, en: str, zh: str, tw: str) -> bytes:
+    def env_with_bgm(bgm_name: str, loop: bool, volume: float) -> bytes:
+        """Environment snapshot carrying one BGM entry, as the real game does.
+
+        Shape: {data:[["bgm","bgm",{replay:{filename,loop,volume},update:{state:1}}]]}
+        """
+        state = b.enc_dict([
+            ("replay", b.enc_dict([
+                ("filename", b.enc_string(bgm_name)),
+                ("loop", b.enc_int(1 if loop else 0)),
+                ("volume", b.enc_float(volume)),
+            ], name_index)),
+            ("update", b.enc_dict([("state", b.enc_int(1))], name_index)),
+        ], name_index)
+        entry = b.enc_array([b.enc_string("bgm"), b.enc_string("bgm"), state])
+        return b.enc_dict([("data", b.enc_array([entry]))], name_index)
+
+    def voice_field(voice_id: str | None) -> bytes:
+        """texts[i][3] is [{voice:"id"}] in the real game, null when silent."""
+        if not voice_id:
+            return b"\x01"
+        return b.enc_array([b.enc_dict([("voice", b.enc_string(voice_id))], name_index)])
+
+    def text_entry(speaker: str | None, jp: str, en: str, zh: str, tw: str,
+                   voice_id: str | None = None, env: bytes | None = None) -> bytes:
         who = b.enc_string(speaker) if speaker else b"\x01"
         voice = b"\x01"
         variants = lang(jp, en, zh, tw)
-        unused = b"\x01"
+        voices = voice_field(voice_id)
         line_no = b.enc_int(1)
-        env = b"\x01"
-        return b.enc_array([who, voice, variants, unused, line_no, env])
+        environment = env if env is not None else b"\x01"
+        return b.enc_array([who, voice, variants, voices, line_no, environment])
 
+    bgm_env = env_with_bgm("fixture_bgm", True, 100.0)
+    # Both lines snapshot the same track: the translator must emit ONE
+    # [playbgm], not one per line, or the music would restart on every click.
     t1 = text_entry("芳乃", "桜が咲いた。", "Cherry blossoms bloomed.",
-                    "樱花开了。", "櫻花開了。")
+                    "樱花开了。", "櫻花開了。",
+                    voice_id="fixture_voice_001", env=bgm_env)
     t2 = text_entry(None, "今日はいい天気だ。", "What a nice day.",
-                    "今天天气真好。", "今天天氣真好。")
+                    "今天天气真好。", "今天天氣真好。", env=bgm_env)
 
     # Choice: flat dict with language[] + target, like 507.scn.
     def choice(label: str, target: str) -> bytes:

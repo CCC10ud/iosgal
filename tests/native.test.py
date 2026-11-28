@@ -2842,15 +2842,17 @@ ok('std::string XP3Archive::resolveResource(const std::string& bareName) const {
    'if (it != dirStemIndex_.end()) return it->second;' in _xp3_cpp2 and
    'auto sit = stemIndex_.find(stem);' in _xp3_cpp2,
    "第三步：解析器按目录优先级查 (dir/stem) 索引并回退全局 stem（匹配语句形态）")
-ok('"bgimage", "evimage", "fgimage", "image", "bgm", "sound"' in _xp3_cpp2 and
+ok('"bgimage", "evimage", "fgimage", "image", "voice", "bgm", "sound"' in _xp3_cpp2 and
    'std::string pairKey = dirKey + "/" + stem;' in _xp3_cpp2,
-   "第三步：目录优先级为 bgimage 先，且索引用 dir/stem 组合键（匹配语句形态）")
+   "第三步：目录优先级 bgimage 先且含 voice（语音裸 id 才能落到 voice 目录），"
+   "索引用 dir/stem 组合键（匹配语句形态）")
 ok('using ScnResourceResolver = std::function<std::string(const std::string&)>;' in _scn_hpp2 and
    'const ScnResourceResolver& resolver = nullptr);' in _scn_hpp2,
    "第三步：ScnEngine 接受可选资源解析回调（匹配声明形态）")
 ok('if (resolver) {' in _scn_cpp2 and
-   'std::string r = resolver(bg); if (!r.empty()) bg = r;' in _scn_cpp2,
-   "第三步：翻译时用 resolver 把背景/BGM/立绘裸名换成归档路径（匹配语句形态）")
+   'std::string r = resolver(cues.bg); if (!r.empty()) cues.bg = r;' in _scn_cpp2 and
+   'std::string r = resolver(voice);' in _scn_cpp2,
+   "第三步：翻译时用 resolver 把背景/BGM/立绘/语音裸名换成归档路径（匹配语句形态）")
 ok('galbox::scnToKagScript(bytes, (int)langIndex,' in _bridge_mm and
    'gArchive.resolveResource(bare)' in _bridge_mm,
    "第三步：桥接层传入 gArchive.resolveResource 解析资源名（匹配调用语句）")
@@ -2966,6 +2968,59 @@ ok('private func composeSprite(_ params: String) -> UIImage?' in _gv3 and
    'return renderer.image { ctx in' in _gv3 and
    'img.draw(in: rect)' in _gv3,
    "立绘：iOS 侧按画布尺寸用 CoreGraphics 叠层并真正绘制每一层（匹配调用语句）")
+
+# ---- 音频（BGM / 语音 / 音效）----
+# iOS 15 不解 Ogg 容器，AudioToolbox 的 Opus 编解码要到 iOS 17，Vorbis 从来没有。
+# 所以解码器是自带的：本地能真编译真解码，iOS 侧这几处（.mm / .swift / .sh）
+# 本机编不了，只能靠静态断言守住「结构没被改回去」。
+_bh_au = _bridge_h
+_sw_au = _gv3
+_bn_au = read("tools/build_native.sh")
+_bo_au = read("tools/build_opus_ios.sh")
+_opm = read("native/ThirdParty/opus/opus_sources.txt")
+_asys = read("native/Engine/Audio/AudioSystem.cpp")
+ok('+ (void)attachAudioToPackage;' in _bh_au and
+   '+ (NSInteger)renderAudio:(float *)buffer frames:(NSInteger)frames' in _bh_au and
+   '+ (NSDictionary<NSString *, id> *)audioStatus;' in _bh_au,
+   "音频：桥接头暴露混音器接线 / PCM 拉取 / 状态查询（匹配声明形态）")
+ok('#if defined(GALBOX_HAS_AUDIO)\n#include "Audio/AudioSystem.hpp"' in _bridge_mm and
+   'gRuntime.setAudioSink(&HandleAudioCue);' in _bridge_mm and
+   '#else  // GALBOX_HAS_AUDIO not defined: silent stubs, app still builds.' in _bridge_mm,
+   "音频：桥接层按 GALBOX_HAS_AUDIO 条件链接，缺失时降级为静音 stub（匹配语句形态）")
+ok('audio.playBgm(storage, loop, v, fadeMs > 0 ? fadeMs : 0);' in _bridge_mm and
+   'const float v = (volume >= 0.0) ? (float)(volume / 100.0) : 1.0f;' in _bridge_mm,
+   "音频：KAG 的 0..100 音量在桥接层换算成混音器的 0..1（匹配语句形态）")
+_kag_au = read("native/Engine/KagEngine.cpp")
+ok('"playse", "stopse", "playvoice", "stopvoice", "wave", "bgmvolume",' in _kag_au and
+   'if (!n.audioVerb.empty() && audioSink_)' in _kag_au and
+   'audioSink_(n.audioVerb, n.audioStorage, n.audioVolume, n.audioLoop,' in _kag_au,
+   "音频：KAG 解析音频标签并在运行时派发到 AudioSink（匹配语句形态）")
+ok('if (!cues.bgm.empty() && cues.bgm != lastBgm) {' in _scn_cpp2 and
+   'const PsbValue* vol = replay->get("volume");' in _scn_cpp2 and
+   'std::string voice = voiceOfText(text.size() > 3 ? text.at(3) : nullptr);' in _scn_cpp2,
+   "音频：SCN 取 loop/volume、按曲目变化去重、并提取语音 id（匹配语句形态）")
+ok('AVAudioSourceNode(format: format)' in _sw_au and
+   'try session.setCategory(.playback, mode: .default, options: [])' in _sw_au and
+   'GBEngineBridge.renderAudio(into: scratch, frames: wanted)' in _sw_au and
+   'isSilence.pointee = ObjCBool(got <= 0)' in _sw_au,
+   "音频：iOS 侧用 AVAudioSourceNode 从混音器拉 PCM，并声明为 playback 通道"
+   "（静音拨片下也有声；匹配调用语句）")
+ok('-force_load $AUDIO_LIB' in _bn_au and 'AUDIO_DEF="GALBOX_HAS_AUDIO=1"' in _bn_au and
+   'GCC_PREPROCESSOR_DEFINITIONS="$TJS2_DEFS $AUDIO_DEF"' in _bn_au,
+   "音频：出包脚本把音频静态库 force_load 进 app 并定义 GALBOX_HAS_AUDIO（匹配语句形态）")
+ok('-DOPUS_BUILD -DHAVE_LRINT -DHAVE_LRINTF -DUSE_ALLOCA' in _bo_au and
+   'libgalbox_audio_ios.a' in _bo_au and
+   'opus_decode_float' in _bo_au,
+   "音频：iOS 交叉编译脚本带齐 libopus 必需宏并校验浮点解码器已导出（匹配语句形态）")
+ok(not any(line.strip().startswith("silk/fixed/") for line in _opm.splitlines() if line.strip()),
+   "音频：opus_sources.txt 不含 silk/fixed/*（浮点构建编它必链接失败）")
+ok('GBAUDIO_V1_LIBOPUS_STB' in _asys and 'volatile char touch = kAudioLinkedMarker[0];' in _asys,
+   "音频：混音器里有存活标记，供 CI 证明音频层真被链进二进制（匹配语句形态）")
+_wf_au = read(".github/workflows/build-native-ipa.yml")
+ok('run: bash tools/build_opus_ios.sh' in _wf_au and
+   'GBAUDIO_V1_LIBOPUS_STB' in _wf_au and
+   'stb_vorbis_open_memory' in _wf_au,
+   "音频：CI 真跑 iOS 交叉编译并核验 app 二进制含音频层（匹配命令语句）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

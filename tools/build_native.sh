@@ -86,6 +86,23 @@ else
   echo "提示: 未找到 libtjs2_ios.a，按原配置出包（跑 tools/build_tjs2_ios.sh 可启用）"
 fi
 
+# 音频：libopus + stb_vorbis + 引擎混音层打成一个静态库。iOS 15 上系统
+# 不解 Ogg/Vorbis，也不可靠地解 Opus，所以这条库是「有没有声音」的前提。
+AUDIO_LIB="$ROOT/native/ThirdParty/opus/build/libgalbox_audio_ios.a"
+AUDIO_DEF="GALBOX_NO_AUDIO=1"
+if [ ! -f "$AUDIO_LIB" ]; then
+  echo "音频静态库不存在，先尝试 tools/build_opus_ios.sh ..."
+  bash tools/build_opus_ios.sh || echo "::warning::音频库构建失败，本次出包将无声"
+fi
+if [ -f "$AUDIO_LIB" ]; then
+  AUDIO_BYTES="$(wc -c < "$AUDIO_LIB" | tr -d ' ')"
+  OTHER_LDFLAGS_VALUE="$OTHER_LDFLAGS_VALUE -force_load $AUDIO_LIB"
+  AUDIO_DEF="GALBOX_HAS_AUDIO=1"
+  echo "已启用音频层: libgalbox_audio_ios.a (${AUDIO_BYTES} B)"
+else
+  echo "::warning::未链接音频层，本包将无 BGM/语音（跑 tools/build_opus_ios.sh 可启用）"
+fi
+
 echo "--- xcodebuild archive (无 Apple 开发者签名) ---"
 xcodebuild \
   -project ios-native/GalBoxNative.xcodeproj \
@@ -101,7 +118,7 @@ xcodebuild \
   PROVISIONING_PROFILE_SPECIFIER="" \
   IPHONEOS_DEPLOYMENT_TARGET=15.0 \
   OTHER_LDFLAGS="$OTHER_LDFLAGS_VALUE" \
-  GCC_PREPROCESSOR_DEFINITIONS="$TJS2_DEFS" \
+  GCC_PREPROCESSOR_DEFINITIONS="$TJS2_DEFS $AUDIO_DEF" \
   clean archive 2>&1 | tee "$BUILD/xcodebuild.log"
 
 APP="$ARCHIVE/Products/Applications/GalBoxNative.app"

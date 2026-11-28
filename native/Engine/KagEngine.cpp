@@ -85,7 +85,17 @@ static bool isKagCommand(const std::string& n) {
         "endlink", "select", "endselect", "macro", "endmacro", "call", "return",
         "er", "reset", "resetvars", "wait", "waittime", "l", "r", "p", "cm",
         "ct", "s", "end", "playbgm", "stopbgm", "fadeinbgm", "fadeoutbgm",
+        "playse", "stopse", "playvoice", "stopvoice", "wave", "bgmvolume",
         "fadein", "fadeout", "trans", "iscript", "endscript", nullptr};
+    for (int i = 0; k[i]; ++i) if (n == k[i]) return true;
+    return false;
+}
+// Audio command tags: they become Meta nodes carrying the cue, and the runtime
+// forwards them to the AudioSink (the C++ engine has no platform audio code).
+static bool isAudioTag(const std::string& n) {
+    static const char* k[] = {"playbgm", "stopbgm", "fadeinbgm", "fadeoutbgm",
+                              "playse", "stopse", "playvoice", "stopvoice",
+                              "wave", "bgmvolume", nullptr};
     for (int i = 0; k[i]; ++i) if (n == k[i]) return true;
     return false;
 }
@@ -424,7 +434,22 @@ KagScript parseKag(const std::string& text) {
                 }
                 else if (lower == "return") n.type = KagType::Return;
                 else if (lower == "iscript") { /* handled by line scan; treat as no-op here */ n.type = KagType::Noop; }
-                else { n.type = KagType::Meta; n.text = "[" + body + "]"; } // audio/trans stub
+                else if (isAudioTag(lower)) {
+                    n.type = KagType::Meta;
+                    n.audioVerb = lower;
+                    n.audioStorage = a.count("storage") ? a["storage"]
+                                   : (a.count("file") ? a["file"] : "");
+                    if (a.count("volume")) n.audioVolume = std::atof(a["volume"].c_str());
+                    if (a.count("vol")) n.audioVolume = std::atof(a["vol"].c_str());
+                    n.audioLoop = true;
+                    if (a.count("loop")) {
+                        const std::string& v = a["loop"];
+                        n.audioLoop = !(v == "0" || v == "false" || v == "no");
+                    }
+                    if (a.count("time")) n.audioFadeMs = std::atoi(a["time"].c_str());
+                    if (a.count("fade")) n.audioFadeMs = std::atoi(a["fade"].c_str());
+                }
+                else { n.type = KagType::Meta; n.text = "[" + body + "]"; } // trans/iscript stub
                 push(n);
                 continue;
             }
@@ -657,7 +682,14 @@ Step KagRuntime::settle() {
                 }
                 break;
             }
-            case KagType::Meta: ++pc_; break;  // audio/trans/iscript: silent no-op
+            case KagType::Meta:
+                // Audio cues are the only Meta nodes with semantics: hand them
+                // to the host's mixer, then keep running (they never stop the
+                // script).
+                if (!n.audioVerb.empty() && audioSink_)
+                    audioSink_(n.audioVerb, n.audioStorage, n.audioVolume, n.audioLoop,
+                               n.audioFadeMs);
+                ++pc_; break;  // trans/iscript: silent no-op
             case KagType::Unknown:
                 if (warned.insert(pc_).second)
                     warnings_.push_back("跳过未支持标签: " + n.text);

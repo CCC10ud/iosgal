@@ -1,0 +1,449 @@
+// GalBox Native Engine - audio wiring test
+//
+// The decoder test (audio_test) proves the codecs agree with ffmpeg. This one
+// proves the *chain*: a script's [playbgm]/[playvoice]/[stopbgm] reaches the
+// mixer, the mixer renders audible PCM, and the commands the real game emits
+// survive translation unchanged.
+//
+//   audio_wiring_test --selftest <fixtures-dir>
+//   audio_wiring_test --package data.xp3 --scn <archive-path> [--lang N]
+//                     [--advance N] [--seconds S]
+//
+// The selftest uses only committed synthetic fixtures, so it runs in CI. The
+// --package mode is the local end-to-end check against the commercial game.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "../Engine/Audio/AudioSystem.hpp"
+#include "../Engine/KagEngine.hpp"
+#include "../Engine/ScnEngine.hpp"
+#include "../Engine/XP3Archive.hpp"
+
+using namespace galbox;
+
+namespace {
+
+int gFails = 0;
+
+void check(bool cond, const std::string& what) {
+    std::printf("%s %s\n", cond ? "PASS" : "FAIL", what.c_str());
+    if (!cond) ++gFails;
+}
+
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::vector<uint8_t> out;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return out;
+    std::fseek(f, 0, SEEK_END);
+    long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (n > 0) {
+        out.resize((size_t)n);
+        if (std::fread(out.data(), 1, out.size(), f) != out.size()) out.clear();
+    }
+    std::fclose(f);
+    return out;
+}
+
+// One audio cue as the runtime delivered it.
+struct Cue {
+    std::string verb;
+    std::string storage;
+    double volume = -1.0;
+    bool loop = false;
+    int fadeMs = 0;
+};
+
+std::vector<Cue> gCues;
+
+// The same dispatch the iOS bridge uses; kept here so the test exercises the
+// real volume convention (0..100 in the script, 0..1 in the mixer).
+void HandleCue(const std::string& verb, const std::string& storage, double volume, bool loop,
+               int fadeMs) {
+    Cue c;
+    c.verb = verb;
+    c.storage = storage;
+    c.volume = volume;
+    c.loop = loop;
+    c.fadeMs = fadeMs;
+    gCues.push_back(c);
+
+    AudioSystem& audio = AudioSystem::instance();
+    const float v = volume >= 0.0 ? (float)(volume / 100.0) : 1.0f;
+    if (verb == "playbgm" || verb == "fadeinbgm") audio.playBgm(storage, loop, v, fadeMs);
+    else if (verb == "bgmvolume") audio.setBgmVolume(v);
+    else if (verb == "stopbgm") audio.stopBgm(fadeMs);
+    else if (verb == "fadeoutbgm") audio.stopBgm(fadeMs > 0 ? fadeMs : 1000);
+    else if (verb == "playvoice") audio.playVoice(storage, v);
+    else if (verb == "stopvoice") audio.stopVoice(fadeMs);
+    else if (verb == "playse" || verb == "wave") audio.playSe(storage, v);
+    else if (verb == "stopse") audio.stopSe(fadeMs);
+}
+
+// Render `seconds` of mixed audio in mixer-sized chunks; returns RMS.
+double renderSeconds(double seconds, float* peakOut = nullptr) {
+    const int block = 512;
+    std::vector<float> buf((size_t)block * 2);
+    const int total = (int)(seconds * AudioSystem::kOutputRate);
+    double sumSq = 0.0;
+    long long counted = 0;
+    float peak = 0.0f;
+    for (int done = 0; done < total; done += block) {
+        int n = block;
+        if (done + n > total) n = total - done;
+        AudioSystem::instance().render(buf.data(), n);
+        for (int i = 0; i < n * 2; ++i) {
+            sumSq += (double)buf[i] * (double)buf[i];
+            if (std::fabs(buf[i]) > peak) peak = std::fabs(buf[i]);
+            ++counted;
+        }
+    }
+    if (peakOut) *peakOut = peak;
+    return counted ? std::sqrt(sumSq / (double)counted) : 0.0;
+}
+
+bool cueSeen(const std::string& verb) {
+    for (const Cue& c : gCues) if (c.verb == verb) return true;
+    return false;
+}
+
+const Cue* firstCue(const std::string& verb) {
+    for (const Cue& c : gCues) if (c.verb == verb) return &c;
+    return nullptr;
+}
+
+// ---- synthetic self-check ---------------------------------------------------
+
+int selftest(const std::string& fixtures) {
+    std::vector<uint8_t> opusBytes = readFile(fixtures + "/audio-tone.opus");
+    std::vector<uint8_t> oggBytes = readFile(fixtures + "/audio-tone.ogg");
+    check(!opusBytes.empty(), "夹具 audio-tone.opus 可读");
+    check(!oggBytes.empty(), "夹具 audio-tone.ogg 可读");
+    if (opusBytes.empty() || oggBytes.empty()) return 1;
+
+    // The loader mimics the bridge: it answers any storage name with the
+    // fixture of the matching extension. That keeps the test independent of
+    // archive layout while still exercising the real decode path.
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
+            out = oggBytes;
+            return true;
+        }
+        out = opusBytes;
+        return true;
+    });
+
+    // The script is written the way ScnEngine writes it: audio cues as tags,
+    // volume in the game's 0..100 units.
+    const std::string script =
+        "*start\n"
+        "[playbgm storage=\"bgm\\tone.opus\" loop=\"1\" volume=\"80\"]\n"
+        "[bg storage=\"bgimage\\stage\"]\n"
+        "第一句\n"
+        "[playvoice storage=\"voice\\tone.ogg\"]\n"
+        "第二句\n"
+        "[stopbgm time=\"0\"]\n"
+        "第三句\n";
+
+    gCues.clear();
+    KagRuntime rt;
+    rt.setAudioSink(&HandleCue);
+    std::string err;
+    if (!rt.loadText(script, &err)) {
+        check(false, "脚本装载失败: " + err);
+        return 1;
+    }
+    Step s1 = rt.advance();
+    check(s1.type == StepType::Say || s1.type == StepType::Narr, "第一句对白停在 Say");
+
+    const Cue* bgmCue = firstCue("playbgm");
+    check(bgmCue != nullptr, "[playbgm] 到达 AudioSink");
+    if (bgmCue) {
+        check(bgmCue->storage.find("tone.opus") != std::string::npos,
+              "[playbgm] storage 指向 Opus 曲目");
+        check(bgmCue->volume == 80.0, "[playbgm] volume=80 原样传下来");
+        check(bgmCue->loop, "[playbgm] loop=1 被识别为循环");
+    }
+
+    AudioSystem::Snapshot snap = AudioSystem::instance().snapshot();
+    check(snap.bgm, "混音器已开始播放 BGM");
+    check(snap.lastError.empty(), "BGM 解码无错误: " + snap.lastError);
+
+    float peak = 0.0f;
+    double rms = renderSeconds(0.5, &peak);
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "BGM 渲染 0.5s 有电平 (RMS %.3f, peak %.2f)", rms, peak);
+    check(rms > 0.02, buf);
+    check(peak <= 1.0f + 1e-6f, "输出被限幅在 ±1.0 以内");
+
+    Step s2 = rt.advance();
+    check(s2.type == StepType::Say || s2.type == StepType::Narr, "第二句对白停在 Say");
+    const Cue* voiceCue = firstCue("playvoice");
+    check(voiceCue != nullptr, "[playvoice] 到达 AudioSink");
+    if (voiceCue) {
+        check(voiceCue->storage.find("tone.ogg") != std::string::npos,
+              "[playvoice] storage 指向 Vorbis 语音");
+    }
+    check(AudioSystem::instance().snapshot().voice, "语音通道处于播放状态");
+    rms = renderSeconds(0.25);
+    std::snprintf(buf, sizeof(buf), "语音与 BGM 混音后有电平 (RMS %.3f)", rms);
+    check(rms > 0.02, buf);
+
+    rt.advance();  // crosses [stopbgm]
+    check(cueSeen("stopbgm"), "[stopbgm] 到达 AudioSink");
+    renderSeconds(0.1);
+    check(!AudioSystem::instance().snapshot().bgm, "stopbgm 之后 BGM 通道停止");
+
+    // Same track twice must not restart it: the mixer treats an identical
+    // request as a no-op, which is what keeps ScnEngine's per-line repeat
+    // from chopping the music.
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().playBgm("bgm\\tone.opus", true, 0.8f), "直接播放 BGM 成功（第一次）");
+    renderSeconds(0.2);
+    check(AudioSystem::instance().playBgm("bgm\\tone.opus", true, 0.8f), "直接播放 BGM 成功（同名）");
+    check(AudioSystem::instance().snapshot().bgmSeconds > 0.15,
+          "同名 BGM 请求没有重启曲目（播放头继续前进）");
+    AudioSystem::instance().stopAll();
+
+    std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
+    return gFails ? 1 : 0;
+}
+
+// ---- synthetic SCN fixture (CI-safe) ----------------------------------------
+
+// Same fixture tools/make_scn_fixture.py writes: two lines that snapshot one
+// BGM (loop=1, volume=100.0) and one voice id. The resolver fakes the archive
+// layout, so this checks translation + mixer without any game content. Audio
+// fixtures are expected next to the SCN file (dist/fixtures).
+int scnFixtureRun(const std::string& scnPath, int lang, const std::string& fixturesDir) {
+    std::vector<uint8_t> bytes = readFile(scnPath);
+    check(!bytes.empty(), "SCN 夹具可读: " + scnPath);
+    if (bytes.empty()) return 1;
+
+    std::vector<uint8_t> opusBytes = readFile(fixturesDir + "/audio-tone.opus");
+    std::vector<uint8_t> oggBytes = readFile(fixturesDir + "/audio-tone.ogg");
+    check(!opusBytes.empty() && !oggBytes.empty(), "音频夹具与 SCN 夹具同目录");
+    if (opusBytes.empty() || oggBytes.empty()) return 1;
+
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
+            out = oggBytes;
+            return true;
+        }
+        out = opusBytes;
+        return true;
+    });
+
+    ScnResult res = scnToKagScript(bytes, lang, [](const std::string& bare) -> std::string {
+        if (bare.find("bgm") != std::string::npos) return "bgm\\" + bare + ".opus";
+        if (bare.find("voice") != std::string::npos) return "voice\\" + bare + ".ogg";
+        return std::string();
+    });
+    check(res.ok, "SCN 夹具翻译成功（" + std::to_string(res.textCount) + " 句）");
+    if (!res.ok) return 1;
+
+    int bgmNodes = 0, voiceNodes = 0;
+    const KagNode* bgmNode = nullptr;
+    for (const KagNode& n : res.script.nodes) {
+        if (n.audioVerb == "playbgm") { ++bgmNodes; bgmNode = &n; }
+        if (n.audioVerb == "playvoice") ++voiceNodes;
+    }
+    check(bgmNodes == 1,
+          "同一曲目的两行只产生 1 条 [playbgm]（实际 " + std::to_string(bgmNodes) + "）");
+    check(voiceNodes == 1, "产生 1 条 [playvoice]（实际 " + std::to_string(voiceNodes) + "）");
+    if (bgmNode) {
+        check(bgmNode->audioStorage.find("fixture_bgm") != std::string::npos,
+              "BGM 节点指向夹具曲目: " + bgmNode->audioStorage);
+        check(bgmNode->audioLoop, "BGM 节点保留 loop=1");
+        check(bgmNode->audioVolume > 99.0 && bgmNode->audioVolume < 101.0,
+              "BGM 节点保留 volume=100.0（实际 " + std::to_string(bgmNode->audioVolume) + "）");
+    }
+
+    gCues.clear();
+    AudioSystem::instance().stopAll();
+    KagRuntime rt;
+    rt.setAudioSink(&HandleCue);
+    std::string err;
+    if (!rt.load(res.script, &err)) {
+        check(false, "SCN 夹具脚本装载失败: " + err);
+        return 1;
+    }
+    for (int i = 0; i < 8; ++i) {
+        Step s = rt.advance();
+        if (s.type == StepType::Choice || s.type == StepType::End) break;
+    }
+    check(cueSeen("playbgm"), "SCN 的 BGM 命令到达混音器");
+    check(cueSeen("playvoice"), "SCN 的语音命令到达混音器");
+    check(AudioSystem::instance().snapshot().bgm, "混音器正在播放 SCN 指定的 BGM");
+
+    double rms = renderSeconds(0.4);
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "SCN 路径渲染 0.4s 有电平 (RMS %.3f)", rms);
+    check(rms > 0.02, buf);
+
+    std::printf("%s SCN 夹具端到端 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
+    return gFails ? 1 : 0;
+}
+
+// ---- real package end-to-end ------------------------------------------------
+
+int packageRun(const std::string& packagePath, const std::string& scnName, int lang,
+               int advanceCount, double seconds) {
+    static XP3Archive archive;
+    std::string err;
+    if (!archive.open(packagePath, &err)) {
+        check(false, "打开游戏包失败: " + err);
+        return 1;
+    }
+    check(true, "游戏包已打开（" + std::to_string(archive.entries().size()) + " 条索引）");
+
+    std::string path = archive.resolveResource(scnName);
+    if (path.empty()) path = scnName;
+    std::vector<uint8_t> bytes;
+    if (!archive.read(path, bytes, &err)) {
+        check(false, "读取场景失败 " + path + ": " + err);
+        return 1;
+    }
+    check(true, "读取场景 " + path);
+
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        std::string p = archive.resolveResource(name);
+        if (p.empty()) p = name;
+        return archive.read(p, out, &err);
+    });
+
+    ScnResult res = scnToKagScript(bytes, lang, [&](const std::string& bare) -> std::string {
+        return archive.resolveResource(bare);
+    });
+    check(res.ok, "场景翻译成功（" + std::to_string(res.textCount) + " 句对白）");
+    if (!res.ok) return 1;
+
+    // Count audio nodes the translator produced.
+    int bgmNodes = 0, voiceNodes = 0;
+    for (const KagNode& n : res.script.nodes) {
+        if (n.audioVerb == "playbgm") ++bgmNodes;
+        if (n.audioVerb == "playvoice") ++voiceNodes;
+    }
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "翻译出 %d 条 BGM 节点（按曲目变化去重）", bgmNodes);
+    check(bgmNodes >= 1, buf);
+    std::snprintf(buf, sizeof(buf), "翻译出 %d 条语音节点", voiceNodes);
+    check(voiceNodes >= 1, buf);
+
+    gCues.clear();
+    AudioSystem::instance().stopAll();
+    KagRuntime rt;
+    rt.setAudioSink(&HandleCue);
+    if (!rt.load(res.script, &err)) {
+        check(false, "脚本装载失败: " + err);
+        return 1;
+    }
+
+    int says = 0;
+    for (int i = 0; i < advanceCount; ++i) {
+        Step s = rt.advance();
+        if (s.type == StepType::Say || s.type == StepType::Narr) ++says;
+        if (cueSeen("playbgm") && cueSeen("playvoice")) break;
+    }
+    std::snprintf(buf, sizeof(buf), "推进 %d 步，经过 %d 句对白后收到 BGM + 语音", advanceCount, says);
+    check(cueSeen("playbgm"), "引擎把 BGM 命令交给混音器");
+    check(cueSeen("playvoice"), "引擎把语音命令交给混音器");
+
+    const Cue* bgmCue = firstCue("playbgm");
+    if (bgmCue) {
+        check(bgmCue->storage.find(".opus") != std::string::npos,
+              "BGM 解析到真实 Opus 路径: " + bgmCue->storage);
+        check(bgmCue->volume == 100.0 || bgmCue->volume >= 0.0,
+              "BGM 带上场景里的音量值（" + std::to_string(bgmCue->volume) + "）");
+    }
+    const Cue* voiceCue = firstCue("playvoice");
+    if (voiceCue) {
+        check(voiceCue->storage.find("voice") != std::string::npos &&
+                  voiceCue->storage.find(".ogg") != std::string::npos,
+              "语音解析到真实 Vorbis 路径: " + voiceCue->storage);
+    }
+
+    AudioSystem::Snapshot snap = AudioSystem::instance().snapshot();
+    check(snap.bgm, "混音器正在播放真实 BGM: " + snap.bgmName);
+    check(snap.lastError.empty(), "真实 BGM 解码无错误: " + snap.lastError);
+    float peak = 0.0f;
+    double rms = renderSeconds(seconds, &peak);
+    std::snprintf(buf, sizeof(buf), "真实 BGM 渲染 %.1fs 有电平 (RMS %.3f, peak %.2f)", seconds, rms,
+                  peak);
+    check(rms > 0.02, buf);
+    std::snprintf(buf, sizeof(buf), "BGM 时长 %.1fs", snap.bgmLength);
+    check(snap.bgmLength > 1.0, buf);
+
+    // 语音单独出声：先停掉 BGM，剩下的电平只可能来自 voice\*.ogg。
+    AudioSystem::Snapshot v = AudioSystem::instance().snapshot();
+    check(v.voice, "语音通道正在播放真实语音: " + v.voiceName);
+    check(v.lastError.empty(), "真实语音解码无错误: " + v.lastError);
+    AudioSystem::instance().stopBgm(0);
+    float vpeak = 0.0f;
+    double vrms = renderSeconds(0.5, &vpeak);
+    std::snprintf(buf, sizeof(buf), "真实语音单独渲染 0.5s 有电平 (RMS %.3f, peak %.2f)", vrms, vpeak);
+    check(vrms > 0.01, buf);
+
+    AudioSystem::instance().stopAll();
+    std::printf("%s 真实数据端到端 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
+    return gFails ? 1 : 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 3) {
+        std::printf("usage: audio_wiring_test --selftest <fixtures-dir> | "
+                    "--scnfixture <fixture.scn> [--fixtures DIR] [--lang N] | "
+                    "--package <data.xp3> --scn <name> [--lang N] [--advance N] [--seconds S]\n");
+        return 2;
+    }
+    const std::string mode = argv[1];
+    if (mode == "--selftest") return selftest(argv[2]);
+
+    if (mode == "--scnfixture") {
+        int lang = 2;
+        std::string fixtures;
+        const std::string path = argv[2];
+        size_t slash = path.find_last_of("/\\");
+        if (slash != std::string::npos) fixtures = path.substr(0, slash);
+        for (int i = 3; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--lang") == 0 && i + 1 < argc) lang = std::atoi(argv[++i]);
+            else if (std::strcmp(argv[i], "--fixtures") == 0 && i + 1 < argc) fixtures = argv[++i];
+        }
+        if (fixtures.empty()) {
+            std::printf("FAIL --scnfixture 需要 --fixtures\n");
+            return 2;
+        }
+        return scnFixtureRun(path, lang, fixtures);
+    }
+
+    if (mode == "--package") {
+        std::string packagePath = argv[2];
+        std::string scnName;
+        int lang = 2, advanceCount = 40;
+        double seconds = 2.0;
+        for (int i = 3; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--scn") == 0 && i + 1 < argc) scnName = argv[++i];
+            else if (std::strcmp(argv[i], "--lang") == 0 && i + 1 < argc) lang = std::atoi(argv[++i]);
+            else if (std::strcmp(argv[i], "--advance") == 0 && i + 1 < argc)
+                advanceCount = std::atoi(argv[++i]);
+            else if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc)
+                seconds = std::atof(argv[++i]);
+        }
+        if (scnName.empty()) {
+            std::printf("FAIL --package 需要 --scn\n");
+            return 2;
+        }
+        return packageRun(packagePath, scnName, lang, advanceCount, seconds);
+    }
+    std::printf("未知模式 %s\n", mode.c_str());
+    return 2;
+}

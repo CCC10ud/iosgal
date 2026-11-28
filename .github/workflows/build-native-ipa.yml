@@ -111,6 +111,13 @@ jobs:
       - name: TJS2 iOS arm64 交叉编译（Milestone 1b）
         run: bash tools/build_tjs2_ios.sh
 
+      # iOS 15 上位系统既不解 Ogg 容器，也不可靠地解 Opus（AudioToolbox 的
+      # Opus 编解码要到 iOS 17）。所以 BGM/语音必须有自带解码器：这里真的
+      # 用 iphoneos clang 把 libopus 1.5.2 + stb_vorbis + 引擎混音层编成
+      # arm64 静态库，编不出 arm64 或导出不了 opus_decode_float 就直接失败。
+      - name: 音频解码器 iOS arm64 交叉编译（libopus + stb_vorbis）
+        run: bash tools/build_opus_ios.sh
+
       - name: 原生工程静态校验
         run: python3 tests/native.test.py
 
@@ -175,8 +182,33 @@ jobs:
           echo "[m1c] tTJS 符号数:       $(nm "$APP" 2>/dev/null | grep -c 'tTJS' || true)"
           nm "$APP" 2>/dev/null | grep -E "GalBoxTJS2(SmokeTest|Install)" | head -6 || true
 
-      # M2e-12b：字符串标记只能证明代码进包，证明不了「包里有脚本可跑」。
-      # 之前内置的 demo-game.xp3 只有一行注释 startup.tjs，M2e 各轮的骨架
+      # 音频：静态库编过 ≠ app 里有声音。硬判据是音频层标记必须在二进制里
+      # （AudioSystem 只有在 libopus/stb_vorbis 都链上时才可能被保留）。
+      # nm 的符号检查是加分项：Release 包可能被 strip，查不到时不算失败。
+      - name: 音频层核验 app 二进制（标记 + libopus 符号）
+        run: |
+          APP="build-native/GalBoxNative.xcarchive/Products/Applications/GalBoxNative.app/GalBoxNative"
+          if ! strings "$APP" | grep -q "GBAUDIO_V1_LIBOPUS_STB"; then
+            echo "::error::app 里没有音频层标记：libgalbox_audio_ios.a 未链接（或 -force_load 失效）"
+            exit 1
+          fi
+          echo "[audio] GBAUDIO_V1_LIBOPUS_STB present -> 音频层真实进包"
+          LIB="native/ThirdParty/opus/build/libgalbox_audio_ios.a"
+          echo "[audio] 静态库: $(wc -c < "$LIB" | tr -d ' ') bytes"
+          if nm -g "$LIB" 2>/dev/null | grep -q "opus_decode_float"; then
+            echo "[audio] libopus 浮点解码器在静态库里"
+          else
+            echo "::error::静态库里没有 opus_decode_float，可能是定点构建或源清单漏文件"
+            exit 1
+          fi
+          if nm -g "$LIB" 2>/dev/null | grep -q "stb_vorbis_open_memory"; then
+            echo "[audio] stb_vorbis 在静态库里"
+          else
+            echo "::error::静态库里没有 stb_vorbis_open_memory，Vorbis 解码没编进去"
+            exit 1
+          fi
+
+      # M2e-12b：字符串标记只能证明代码进包，证明不了「包里有脚本可跑」。      # 之前内置的 demo-game.xp3 只有一行注释 startup.tjs，M2e 各轮的骨架
       # 全部只活在自测夹具里。这里直接解包查内容（判据写在脚本里，可本地跑）。
       - name: M2e-12b 核验内置包真的含官方系统脚本与骨架
         run: |

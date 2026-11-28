@@ -254,21 +254,43 @@ std::string langText(const PsbValue* v, int index) {
     return "";
 }
 
-void envCues(const PsbValue* env, std::string& bg, std::string& bgm, std::string& face) {
+// Cues carried by a dialogue's environment snapshot. The BGM entry also
+// carries the loop flag and the volume the game set (0..100), which the
+// translated [playbgm] tag must preserve or the music plays at the wrong level.
+struct EnvCues {
+    std::string bg;
+    std::string bgm;
+    std::string face;
+    bool bgmLoop = true;
+    double bgmVolume = -1.0;   // -1 = snapshot did not say
+};
+
+void envCues(const PsbValue* env, EnvCues& out) {
     if (!env || !env->isObject()) return;
     const PsbValue* data = env->get("data");
     if (!data || !data->isArray()) return;
     for (const auto& entry : data->arr) {
         if (!entry.isArray() || entry.size() < 3) continue;
-        const std::string name = entry.at(0)->isString() ? entry.at(0)->s : "";
+        const std::string entryName = entry.at(0)->isString() ? entry.at(0)->s : std::string();
         const PsbValue* state = entry.at(2);
         if (!state || !state->isObject()) continue;
-        if (name == "bgm") {
+        if (entryName == "bgm") {
             const PsbValue* replay = state->get("replay");
             if (replay && replay->isObject()) {
                 const PsbValue* f = replay->get("filename");
-                if (f && f->isString()) bgm = f->s;
+                if (f && f->isString()) out.bgm = f->s;
+                const PsbValue* loop = replay->get("loop");
+                if (loop) {
+                    if (loop->kind == PsbValue::Kind::Int) out.bgmLoop = loop->i != 0;
+                    else if (loop->kind == PsbValue::Kind::Double) out.bgmLoop = loop->d != 0.0;
+                }
+                const PsbValue* vol = replay->get("volume");
+                if (vol) {
+                    if (vol->kind == PsbValue::Kind::Double) out.bgmVolume = vol->d;
+                    else if (vol->kind == PsbValue::Kind::Int) out.bgmVolume = (double)vol->i;
+                }
             }
+            continue;
         }
         const PsbValue* redraw = state->get("redraw");
         if (!redraw || !redraw->isObject()) continue;
@@ -276,9 +298,30 @@ void envCues(const PsbValue* env, std::string& bg, std::string& bgm, std::string
         if (!image || !image->isObject()) continue;
         const PsbValue* file = image->get("file");
         if (!file || !file->isString()) continue;
-        if (name == "stage" || name == "stage2" || name == "ev" || name == "event") bg = file->s;
-        if (name == "face" || name == "msgwin" || file->s.find("stand") != std::string::npos) face = file->s;
+        if (entryName == "stage" || entryName == "stage2" || entryName == "ev" ||
+            entryName == "event")
+            out.bg = file->s;
+        if (entryName == "face" || entryName == "msgwin" ||
+            file->s.find("stand") != std::string::npos)
+            out.face = file->s;
     }
+}
+
+// Voice id attached to a dialogue line: texts[i][3][0].voice ("yos114_001").
+// The archive stores it as voice\yos114_001.ogg.
+std::string voiceOfText(const PsbValue* field3) {
+    if (!field3) return "";
+    const PsbValue* holder = nullptr;
+    if (field3->isArray()) {
+        if (field3->size() == 0) return "";
+        holder = field3->at(0);
+    } else {
+        holder = field3;
+    }
+    if (!holder || !holder->isObject()) return "";
+    const PsbValue* v = holder->get("voice");
+    if (v && v->isString()) return v->s;
+    return "";
 }
 
 // A character sprite request found in a compiled scenario.
@@ -449,6 +492,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             }
 
             size_t textIndex = 0;
+            std::string lastBgm;        // dedupe: one [playbgm] per track change
+            double lastBgmVolume = -1.0;
             for (const auto& text : texts->arr) {
                 if (!text.isArray() || text.size() < 3) continue;
                 std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
@@ -457,19 +502,50 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                 if (zh.empty()) zh = langText(text.at(2), 0);
                 if (zh.empty()) continue;
 
-                std::string bg, bgm, face;
-                envCues(text.size() > 5 ? text.at(5) : nullptr, bg, bgm, face);
+                EnvCues cues;
+                envCues(text.size() > 5 ? text.at(5) : nullptr, cues);
                 // Bare stems become real archive paths when a resolver is given.
                 if (resolver) {
-                    if (!bg.empty()) { std::string r = resolver(bg); if (!r.empty()) bg = r; }
-                    if (!bgm.empty()) { std::string r = resolver(bgm); if (!r.empty()) bgm = r; }
-                    if (!face.empty()) { std::string r = resolver(face); if (!r.empty()) face = r; }
+                    if (!cues.bg.empty()) { std::string r = resolver(cues.bg); if (!r.empty()) cues.bg = r; }
+                    if (!cues.bgm.empty()) { std::string r = resolver(cues.bgm); if (!r.empty()) cues.bgm = r; }
+                    if (!cues.face.empty()) { std::string r = resolver(cues.face); if (!r.empty()) cues.face = r; }
                 }
-                if (!bg.empty()) {
-                    KagNode n; n.type = KagType::Bg; n.storage = bg; sc.nodes.push_back(n);
+                if (!cues.bg.empty()) {
+                    KagNode n; n.type = KagType::Bg; n.storage = cues.bg; sc.nodes.push_back(n);
                 }
-                if (!bgm.empty()) {
-                    KagNode n; n.type = KagType::Meta; n.text = "[playbgm storage=\"" + bgm + "\"]";
+                // Music: the snapshot repeats the current track on every line,
+                // so only emit when it actually changes (otherwise the track
+                // would restart on each click). Loop and volume come straight
+                // from the snapshot instead of being assumed.
+                if (!cues.bgm.empty() && cues.bgm != lastBgm) {
+                    KagNode n; n.type = KagType::Meta;
+                    n.audioVerb = "playbgm";
+                    n.audioStorage = cues.bgm;
+                    n.audioLoop = cues.bgmLoop;
+                    n.audioVolume = cues.bgmVolume;
+                    sc.nodes.push_back(n);
+                    lastBgm = cues.bgm;
+                    lastBgmVolume = cues.bgmVolume;
+                } else if (!cues.bgm.empty() && cues.bgmVolume >= 0.0 &&
+                           cues.bgmVolume != lastBgmVolume) {
+                    KagNode n; n.type = KagType::Meta;
+                    n.audioVerb = "bgmvolume";
+                    n.audioVolume = cues.bgmVolume;
+                    sc.nodes.push_back(n);
+                    lastBgmVolume = cues.bgmVolume;
+                }
+                // Voice: the line's voice id is a bare stem; the archive keeps
+                // it under voice\*.ogg, so resolve then emit a [playvoice].
+                std::string voice = voiceOfText(text.size() > 3 ? text.at(3) : nullptr);
+                if (!voice.empty()) {
+                    std::string path = voice;
+                    if (resolver) {
+                        std::string r = resolver(voice);
+                        if (!r.empty()) path = r;
+                    }
+                    KagNode n; n.type = KagType::Meta;
+                    n.audioVerb = "playvoice";
+                    n.audioStorage = path;
                     sc.nodes.push_back(n);
                 }
                 // The character sprite in effect for this line.
@@ -482,8 +558,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     n.spriteParams = sprite.encode();
                     sc.nodes.push_back(n);
                 }
-                if (!face.empty() && !sprite.valid()) {
-                    KagNode n; n.type = KagType::Image; n.storage = face; n.layer = "0";
+                if (!cues.face.empty() && !sprite.valid()) {
+                    KagNode n; n.type = KagType::Image; n.storage = cues.face; n.layer = "0";
                     sc.nodes.push_back(n);
                 }
 

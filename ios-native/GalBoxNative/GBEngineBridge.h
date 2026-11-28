@@ -79,6 +79,38 @@ NS_ASSUME_NONNULL_BEGIN
 // Returns ok / entry / hostReadDelta / execStorageCalls / error.
 + (NSDictionary<NSString *, id> *)tjs2ExecStartup NS_SWIFT_NAME(tjs2ExecStartup());
 
+#pragma mark - Audio (milestone: sound)
+
+// Wires the mixer to the open package: every track the script asks for is read
+// out of the archive. Called automatically by openPackage; kept public so the
+// diagnostics screen can re-arm it after a package change.
++ (void)attachAudioToPackage;
+
+// Pulls the mixed PCM for the given number of 48 kHz stereo frames into
+// `buffer` (interleaved float32, `frames * 2` values). Called from the audio
+// render thread; cheap and lock-protected. Returns the number of frames
+// actually filled (never more than requested, never negative).
++ (NSInteger)renderAudio:(float *)buffer frames:(NSInteger)frames
+    NS_SWIFT_NAME(renderAudio(into:frames:));
+
+// Playback state for the debug HUD: bgm / voice / se names, playhead seconds,
+// track lengths, last decode error, whether the mixer has a resource loader.
++ (NSDictionary<NSString *, id> *)audioStatus;
+
+// Plays one track straight from the package, bypassing the script. Storage may
+// be a bare stem ("bgm10") or an archive path. Diagnostic entry point for
+// verifying that a track is audible on device.
++ (BOOL)playAudioStorage:(NSString *)storage
+                   volume:(double)volume
+                     loop:(BOOL)loop
+    NS_SWIFT_NAME(playAudio(storage:volume:loop:));
+
++ (void)stopAllAudio;
++ (void)setMasterVolume:(double)volume NS_SWIFT_NAME(setMasterVolume(_:));
+
+// Current master volume, 0..1.
++ (double)masterVolume;
+
 @end
 
 NS_ASSUME_NONNULL_END

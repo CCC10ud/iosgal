@@ -329,6 +329,58 @@ def main():
         else:
             ok(False, "类型守卫编译失败")
 
+        # 音频：iOS 既不解 Ogg 容器也不解 Vorbis，所以引擎自带 libopus +
+        # stb_vorbis。这里真编译这两个第三方解码器，再真解一遍合成夹具，
+        # 断言时长 / 包数 / 电平 —— 不让「音频没声」等到真机才发现。
+        log("\n[8] 音频解码（libopus + stb_vorbis）真编译真解码")
+        try:
+            import audio_build
+        except Exception as ex:
+            audio_build = None
+            log("  音频构建模块不可用: " + str(ex))
+        if audio_build:
+            subprocess.check_call([sys.executable,
+                                   os.path.join(ROOT, "tools/make_audio_fixture.py")],
+                                  stdout=subprocess.DEVNULL)
+            audio_exe = audio_build.build(cc, tmp, log=lambda m: log("  " + m), win=WIN)
+            opus_fix = os.path.join(FIX, "audio-tone.opus")
+            vorbis_fix = os.path.join(FIX, "audio-tone.ogg")
+            if audio_exe and os.path.isfile(opus_fix) and os.path.isfile(vorbis_fix):
+                rc, out, err = run(audio_exe, "--selftest", opus_fix, vorbis_fix)
+                for line in out.splitlines():
+                    log("  " + line)
+                fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+                ok(rc == 0 and not fails, "音频自检无失败项")
+                ok(any(l.startswith("PASS Opus fixture") for l in out.splitlines()),
+                   "Opus（BGM）夹具真解码出 PCM")
+                ok(any(l.startswith("PASS Vorbis fixture") for l in out.splitlines()),
+                   "Vorbis（语音/音效）夹具真解码出 PCM")
+            else:
+                ok(False, "音频测试程序或夹具缺失")
+
+            # 接线：脚本 → 引擎 → 混音器 → PCM。解码对只能证明 codec 正确，
+            # 这里证明 [playbgm]/[playvoice] 真能走到播放并出声。
+            wiring = audio_build.build_wiring(cc, tmp, log=lambda m: log("  " + m), win=WIN)
+            if wiring:
+                rc, out, err = run(wiring, "--selftest", FIX)
+                for line in out.splitlines():
+                    log("  " + line)
+                fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+                ok(rc == 0 and not fails, "音频接线自检（脚本→混音器→PCM）无失败项")
+
+                scn_fix = os.path.join(FIX, "scn-fixture.scn")
+                rc, out, err = run(wiring, "--scnfixture", scn_fix, "--fixtures", FIX)
+                for line in out.splitlines():
+                    log("  " + line)
+                fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+                ok(rc == 0 and not fails, "场景音频端到端（.scn→BGM/语音→混音）无失败项")
+                ok(any("只产生 1 条 [playbgm]" in l and l.startswith("PASS")
+                       for l in out.splitlines()), "重复快照不重复触发 BGM")
+            else:
+                ok(False, "音频接线测试程序编译失败")
+        else:
+            ok(False, "音频构建模块缺失")
+
     log("\n========================================")
     log("真编译运行校验: %d PASS / %d FAIL" % (passed, failed))
     return 0 if failed == 0 else 1

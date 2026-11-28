@@ -47,6 +47,14 @@ struct KagNode {
     // is a .stand name ("芳乃.stand"), dress/face/pose come from the
     // compiled scenario's envupdate command. Empty when no sprite applies.
     std::string spriteParams;
+    // Audio cue carried by a [playbgm]/[playse]/[playvoice] tag. The runtime
+    // forwards these to the AudioSink instead of acting on them itself, so the
+    // C++ engine stays free of platform audio code.
+    std::string audioVerb;      // playbgm / stopbgm / playse / stopse / playvoice ...
+    std::string audioStorage;   // archive path of the track
+    double audioVolume = -1.0;  // -1 = tag did not specify (keep current)
+    bool audioLoop = false;
+    int audioFadeMs = 0;
     std::string target;     // jump / true branch (label name)
     std::string callStorage;// [jump]/[call] cross-file storage
     std::string elseTarget; // false branch (CondJump)
@@ -104,6 +112,15 @@ struct HistoryItem {
 // empty string if not found. Enables cross-file [jump storage=...]/[call].
 using ScenarioLoader = std::function<std::string(const std::string&)>;
 
+// Receives audio cues while the script runs:
+//   verb    : playbgm / stopbgm / fadeoutbgm / playse / stopse / playvoice ...
+//   storage : archive path ("bgm\\BGM10.opus"); empty for stop verbs
+//   volume  : 0..100 as written in the tag, -1 when the tag omitted it
+//   loop    : [playbgm] loop attribute
+//   fadeMs  : [fadeoutbgm time=...] / [fadeinbgm time=...]
+using AudioSink = std::function<void(const std::string& verb, const std::string& storage,
+                                     double volume, bool loop, int fadeMs)>;
+
 class KagRuntime {
 public:
     bool load(const KagScript& script, std::string* err);
@@ -122,6 +139,10 @@ public:
     bool addScenario(const std::string& storage, const std::string& text,
                      std::string* err);
     void setScenarioLoader(ScenarioLoader f) { loader_ = std::move(f); }
+    // Audio cues ([playbgm]/[playse]/[playvoice]) are delivered here as the
+    // script advances; the host wires this to the mixer.
+    void setAudioSink(AudioSink f) { audioSink_ = std::move(f); }
+    bool hasAudioSink() const { return static_cast<bool>(audioSink_); }
     const std::vector<HistoryItem>& history() const { return history_; }
     const std::map<std::string, long long>& vars() const { return vars_; }
     const KagScript& script() const { return script_; }
@@ -149,6 +170,7 @@ private:
     std::vector<int> callStack_;
     std::set<std::string> loadedStorages_;   // scenario files already merged
     ScenarioLoader loader_;
+    AudioSink audioSink_;
     int pc_ = 0;
 };
 

@@ -1,10 +1,18 @@
 import UIKit
+import AVFoundation
 
 /// Pure UIKit renderer backed by the C++ engine; no web runtime of any kind.
 final class GameViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
 
     private let packagePath: String
     private let gameTitle: String
+
+    // Audio sink. The C++ engine decodes and mixes; this only owns the
+    // AVAudioEngine that pulls the PCM.
+    private let audioOut = GameAudioOutput()
+    private var muted = false
+    private var restoreVolume: Float = 1.0
+    private let muteButton = UIButton(type: .system)
 
     private let bgView = UIImageView()
     private let fgView = UIImageView()
@@ -46,13 +54,72 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         view.backgroundColor = UIColor(red: 0.04, green: 0.05, blue: 0.09, alpha: 1)
         navigationController?.setNavigationBarHidden(true, animated: false)
         buildUI()
+        audioOut.start()
+        if let err = audioOut.lastError { toast(err) }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(onAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification, object: nil)
         openPackage()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopAllTimers()
+        audioOut.stop()
         navigationController?.setNavigationBarHidden(false, animated: animated)
+    }
+
+    // MARK: - audio
+
+    @objc private func onAudioInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        audioOut.handleInterruption(type == .began)
+    }
+
+    private func updateMuteIcon() {
+        let name = muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+        let img = UIImage(systemName: name)?
+            .withTintColor(.white.withAlphaComponent(0.9), renderingMode: .alwaysOriginal)
+        muteButton.setImage(img, for: .normal)
+    }
+
+    @objc private func onToggleMute() {
+        muted.toggle()
+        if muted {
+            restoreVolume = Float(GBEngineBridge.masterVolume())
+            GBEngineBridge.setMasterVolume(0.0)
+        } else {
+            GBEngineBridge.setMasterVolume(Double(restoreVolume > 0 ? restoreVolume : 1.0))
+        }
+        updateMuteIcon()
+        toast(muted ? "已静音" : "声音已开启")
+    }
+
+    @objc private func onAudioInfoPress(_ g: UILongPressGestureRecognizer) {
+        if g.state == .began { onAudioInfo() }
+    }
+
+    /// Long-press the speaker icon to see what the mixer is actually doing —
+    /// the fastest way to tell "no audio because the track failed to decode"
+    /// from "no audio because this scene has no BGM".
+    @objc private func onAudioInfo() {
+        let s = GBEngineBridge.audioStatus()
+        let bgm = (s["bgmName"] as? String) ?? ""
+        let secs = (s["bgmSeconds"] as? Double) ?? 0
+        let len = (s["bgmLength"] as? Double) ?? 0
+        let voice = (s["voiceName"] as? String) ?? ""
+        let err = (s["lastError"] as? String) ?? ""
+        var parts: [String] = []
+        if (s["bgm"] as? Bool) == true {
+            parts.append(String(format: "BGM %@ %.0f/%.0fs", bgm, secs, len))
+        } else {
+            parts.append("BGM 未播放")
+        }
+        if (s["voice"] as? Bool) == true { parts.append("语音 \(voice)") }
+        parts.append("音量 \(Int(GBEngineBridge.masterVolume() * 100))%")
+        if !err.isEmpty { parts.append(err) }
+        toast(parts.joined(separator: " | "))
     }
 
     // MARK: - UI
@@ -79,6 +146,15 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         clockLabel.textAlignment = .center
         clockLabel.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(clockLabel)
+
+        muteButton.translatesAutoresizingMaskIntoConstraints = false
+        muteButton.addTarget(self, action: #selector(onToggleMute), for: .touchUpInside)
+        muteButton.isExclusiveTouch = true
+        updateMuteIcon()
+        topBar.addSubview(muteButton)
+        let infoPress = UILongPressGestureRecognizer(target: self, action: #selector(onAudioInfoPress(_:)))
+        infoPress.minimumPressDuration = 0.7
+        muteButton.addGestureRecognizer(infoPress)
 
         textBox.backgroundColor = UIColor.black.withAlphaComponent(0.62)
         textBox.layer.cornerRadius = 16
@@ -173,6 +249,11 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             clockLabel.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             clockLabel.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             clockLabel.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -4),
+
+            muteButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -10),
+            muteButton.centerYAnchor.constraint(equalTo: clockLabel.centerYAnchor),
+            muteButton.widthAnchor.constraint(equalToConstant: 36),
+            muteButton.heightAnchor.constraint(equalToConstant: 30),
 
             toolBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 10),
             toolBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -10),
@@ -773,3 +854,129 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         render(GBEngineBridge.currentStep())
     }
 }
+
+/// Pulls mixed 48 kHz stereo PCM from the C++ mixer and plays it.
+///
+/// The engine decodes Ogg Opus and Ogg Vorbis itself (see native/Engine/Audio),
+/// so all this class does is own an AVAudioEngine and feed it a source node
+/// that calls back into `AudioSystem::render`. Keeping the codec work on the
+/// C++ side is what lets the audio be verified on Windows against ffmpeg
+/// references instead of only on device.
+///
+/// Lives in this file on purpose: the Xcode project lists its sources
+/// explicitly, and a new file would mean editing project.pbxproj for a class
+/// that is 120 lines and belongs to this screen.
+final class GameAudioOutput {
+
+    private let engine = AVAudioEngine()
+    private var source: AVAudioSourceNode?
+    private var scratch: UnsafeMutablePointer<Float>?
+    private let maxFrames = 8192
+    private(set) var lastError: String?
+    private(set) var running = false
+
+    deinit {
+        stop()
+        // Deliberately *not* deallocating `scratch`: the render block may still
+        // be in flight on the realtime thread for a few frames after stop(),
+        // and a use-after-free there is a crash, while leaking 64 KB once when
+        // this screen goes away costs nothing (the process owns it anyway).
+    }
+
+    /// Starts playback. Safe to call more than once; the second call is a no-op
+    /// while the engine is already running.
+    func start() {
+        guard !running else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // .playback keeps game audio audible even with the ring/silent
+            // switch on — a galgame with silent BGM reads as a broken port.
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+        } catch {
+            lastError = "AVAudioSession 设置失败: \(error.localizedDescription)"
+        }
+
+        if scratch == nil {
+            let p = UnsafeMutablePointer<Float>.allocate(capacity: maxFrames * 2)
+            p.initialize(repeating: 0, count: maxFrames * 2)
+            scratch = p
+        }
+        guard let scratch else { return }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                         sampleRate: Double(48000),
+                                         channels: 2,
+                                         interleaved: false) else {
+            lastError = "无法创建 48 kHz 立体声格式"
+            return
+        }
+
+        // Careful with the render block: it runs on a realtime thread and must
+        // never allocate, lock a Swift object or touch UIKit. Only the scratch
+        // buffer and the C++ mixer (which has its own short lock) are touched.
+        let node = AVAudioSourceNode(format: format) { isSilence, _, frameCount, ablPtr in
+            let wanted = min(Int(frameCount), 8192)
+            let got = Int(GBEngineBridge.renderAudio(into: scratch, frames: wanted))
+            isSilence.pointee = ObjCBool(got <= 0)
+            let abl = UnsafeMutableAudioBufferListPointer(ablPtr)
+            let n = max(got, 0)
+            if abl.count >= 2 {
+                for ch in 0..<2 {
+                    guard let dst = abl[ch].mData?.assumingMemoryBound(to: Float.self) else { continue }
+                    if n > 0 {
+                        for i in 0..<n { dst[i] = scratch[i * 2 + ch] }
+                    }
+                    if n < wanted {
+                        for i in n..<wanted { dst[i] = 0 }
+                    }
+                }
+            } else if let dst = abl.first?.mData?.assumingMemoryBound(to: Float.self) {
+                // Interleaved fallback (some routes hand back one buffer).
+                let total = wanted * 2
+                for i in 0..<min(n * 2, total) { dst[i] = scratch[i] }
+                if n * 2 < total {
+                    for i in (n * 2)..<total { dst[i] = 0 }
+                }
+            }
+            return noErr
+        }
+
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.outputVolume = 1.0
+        do {
+            try engine.start()
+            source = node
+            running = true
+            lastError = nil
+        } catch {
+            lastError = "AVAudioEngine 启动失败: \(error.localizedDescription)"
+            engine.detach(node)
+        }
+    }
+
+    func stop() {
+        guard running || source != nil else { return }
+        engine.stop()
+        if let source {
+            engine.detach(source)
+            self.source = nil
+        }
+        running = false
+        try? AVAudioSession.sharedInstance().setActive(false,
+                                                        options: .notifyOthersOnDeactivation)
+    }
+
+    /// Called when a phone call or another app interrupts playback; without
+    /// this the game stays silent after the call ends.
+    func handleInterruption(_ began: Bool) {
+        if began {
+            engine.pause()
+        } else if running {
+            do { try engine.start() } catch {
+                lastError = "音频恢复失败: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+

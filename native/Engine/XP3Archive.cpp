@@ -394,10 +394,12 @@ void XP3Archive::collectDir(const std::string& dir, const std::string& rel, int 
 }
 
 const std::vector<std::string>& XP3Archive::resourceDirPriority() {
-    // Backgrounds first, then event art, then character art, then music.
-    // This mirrors the order in which the engine paints the screen.
+    // Backgrounds first, then event art, then character art, then audio.
+    // This mirrors the order in which the engine paints the screen. "voice"
+    // sits next to "bgm"/"sound": a bare voice id ("yos114_001") must land on
+    // voice\yos114_001.ogg, not on some same-stem file elsewhere.
     static const std::vector<std::string> dirs = {
-        "bgimage", "evimage", "fgimage", "image", "bgm", "sound"
+        "bgimage", "evimage", "fgimage", "image", "voice", "bgm", "sound"
     };
     return dirs;
 }
