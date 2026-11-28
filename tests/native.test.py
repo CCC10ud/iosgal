@@ -3012,6 +3012,12 @@ ok('-DOPUS_BUILD -DHAVE_LRINT -DHAVE_LRINTF -DUSE_ALLOCA' in _bo_au and
    'libgalbox_audio_ios.a' in _bo_au and
    'opus_decode_float' in _bo_au,
    "音频：iOS 交叉编译脚本带齐 libopus 必需宏并校验浮点解码器已导出（匹配语句形态）")
+# 血的教训：opus_sources.txt 里有 4 个带 main() 的 demo，一旦编进 static lib，
+# AppDelegate.o 与 opus_custom_demo.o 的 _main 会撞成 duplicate symbol，
+# 且错误发生在最终链接，日志看着像 app 的锅。必须显式跳过并二次校验。
+ok('DEMO_SOURCES="src/opus_compare.c src/opus_demo.c src/repacketizer_demo.c celt/opus_custom_demo.c"' in _bo_au and
+   'if ar t "$OUT/libopus_ios.a" | grep -q "demo"; then' in _bo_au,
+   "音频：iOS 编译跳过 4 个 demo 源并对静态库做 demo 对象二次校验（匹配语句形态）")
 ok(not any(line.strip().startswith("silk/fixed/") for line in _opm.splitlines() if line.strip()),
    "音频：opus_sources.txt 不含 silk/fixed/*（浮点构建编它必链接失败）")
 ok('GBAUDIO_V1_LIBOPUS_STB' in _asys and 'volatile char touch = kAudioLinkedMarker[0];' in _asys,

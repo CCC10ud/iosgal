@@ -47,11 +47,22 @@ CFLAGS=(-std=c99 -O2 -w
         -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK"
         -I"$OPUS" -I"$OPUS/include" -I"$OPUS/celt" -I"$OPUS/silk" -I"$OPUS/silk/float")
 
+# 造命令行工具的源，各带一个 main()，绝不能进 app 静态库（否则和 AppDelegate
+# 的 _main 撞成 dump symbol）。与 tools/audio_build.py 的 DEMO_SOURCES 同源。
+DEMO_SOURCES="src/opus_compare.c src/opus_demo.c src/repacketizer_demo.c celt/opus_custom_demo.c"
+
 ERR=0
 OBJS=()
 COUNT=0
+SKIPPED=0
 while IFS= read -r line; do
   case "$line" in ''|'#'*) continue ;; esac
+  is_demo=0
+  for d in $DEMO_SOURCES; do [ "$line" = "$d" ] && is_demo=1; done
+  if [ "$is_demo" -eq 1 ]; then
+    SKIPPED=$((SKIPPED + 1))
+    continue
+  fi
   f="$OPUS/${line}"
   if [ ! -f "$f" ]; then
     echo "[opus-ios] 清单里的源文件不存在: $line"; ERR=1; continue
@@ -65,9 +76,20 @@ while IFS= read -r line; do
   fi
 done < "$MANIFEST"
 [ $ERR -ne 0 ] && { echo "[opus-ios] libopus 编译存在错误"; exit 1; }
+echo "[opus-ios] 编译 $COUNT 个源，跳过 $SKIPPED 个 demo"
+if [ "$SKIPPED" -ne 4 ]; then
+  echo "[opus-ios] 应该恰好跳过 4 个 demo 源，实际 $SKIPPED —— 清单被改过了，先核对"
+  exit 1
+fi
 
 ar rcs "$OUT/libopus_ios.a" "${OBJS[@]}"
 echo "[opus-ios] libopus_ios.a: $(wc -c < "$OUT/libopus_ios.a" | tr -d ' ') bytes, $COUNT objs"
+
+# 再防一次：库里绝不允许出现 demo 的对象（_main 会在链接期撞车）。
+if ar t "$OUT/libopus_ios.a" | grep -q "demo"; then
+  echo "[opus-ios] 静态库里混进了 demo 对象: $(ar t "$OUT/libopus_ios.a" | grep demo | tr '\n' ' ')"
+  exit 1
+fi
 
 if ! xcrun --sdk iphoneos clang "${CFLAGS[@]}" -c "$STB" -o "$OUT/stb_vorbis_ios.o" \
       2>"$OUT/stb_vorbis_ios.log"; then
