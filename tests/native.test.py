@@ -2714,8 +2714,14 @@ ok('if (filter_ && !stored.empty())' in xp3_cpp and
    "线B：read() 在 segment 解压前调用 filter 并累加 logicalOffset"
    "（断言调用语句本体，只搜 filter_ 字样会被注释满足）")
 # 真实游戏闭环（本机有样本才跑；CI 无样本时跳过，不制造假绿）
-_real = os.path.join(os.path.dirname(ROOT), "_game", "open", "data.xp3")
-if os.path.exists(_real) and os.path.getsize(_real) > 100 * 1024 * 1024:
+# 样本位置：仓库父目录 _game/open/data.xp3（旧），或独立项目目录
+# game-assets/open/data.xp3（D:\galbox 迁移后）。
+_real_candidates = [
+    os.path.join(os.path.dirname(ROOT), "_game", "open", "data.xp3"),
+    os.path.join(os.path.dirname(ROOT), "game-assets", "open", "data.xp3"),
+]
+_real = next((p for p in _real_candidates if os.path.exists(p) and os.path.getsize(p) > 100 * 1024 * 1024), "")
+if _real:
     _rp = xp3_fixture.parse_xp3(open(_real, "rb").read())
     ok(_rp["count"] > 30000 and _rp["indexChains"] >= 2,
        "线B：真实游戏 data.xp3 读出 >30000 条且索引链 >=2 段（地面真值）")
@@ -2801,6 +2807,28 @@ ok('key_names = [' in _mkscn and
    'name_index = {k: i for i, k in enumerate(key_names)}' in _mkscn and
    'name_ids[name] = base_last   # terminal child id (char 0)' in _mkscn,
    "完整引擎：合成夹具用 key 序号映射字典、terminal 存 name_indexes（匹配语句形态）")
+
+# ---- 完整引擎执行第二步：ScnEngine 接进 iOS 桥接层 ----
+_bridge_h = read("ios-native/GalBoxNative/GBEngineBridge.h")
+_bridge_mm = read("ios-native/GalBoxNative/GBEngineBridge.mm")
+_pbx = read("ios-native/GalBoxNative.xcodeproj/project.pbxproj")
+ok('+ (BOOL)loadScnFromPackageWithLang:(NSInteger)langIndex' in _bridge_h and
+   'NS_SWIFT_NAME(loadScnFromPackage(lang:))' in _bridge_h,
+   "第二步：桥接头声明 loadScnFromPackage 并映射到 Swift 简洁名（匹配声明形态）")
+ok('#include "ScnEngine.hpp"' in _bridge_mm and
+   'galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex);' in _bridge_mm and
+   'gRuntime.load(res.script, &err)' in _bridge_mm,
+   "第二步：桥接层引入 ScnEngine 并把翻译结果喂给 KagRuntime.load（匹配三条语句）")
+ok('if ([low hasSuffix:@".ks.scn"] || [low hasSuffix:@".scn"])' in _bridge_mm and
+   'SetError("包内没有可运行的 .scn 编译场景")' in _bridge_mm,
+   "第二步：包内找不到 .ks 时按 .ks.scn/.scn 后缀找编译场景并回报缺失（匹配语句形态）")
+ok('if GBEngineBridge.loadScnFromPackage(lang: 2)' in _gv and
+   'toast("载入编译场景（.scn → 引擎直读）")' in _gv,
+   "第二步：GameViewController 在无 .ks 时回退 loadScnFromPackage(lang:2)（匹配调用语句）")
+ok('A10000000000000000000013 /* ScnEngine.cpp */ = {isa = PBXFileReference' in _pbx and
+   'B1000000000000000000000B /* ScnEngine.cpp in Sources */ = {isa = PBXBuildFile' in _pbx and
+   'B1000000000000000000000B /* ScnEngine.cpp in Sources */,' in _pbx,
+   "第二步：xcodeproj 加入 ScnEngine.cpp 的 FileReference/BuildFile/Sources 三处（匹配引用形态）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

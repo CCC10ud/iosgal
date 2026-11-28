@@ -1,6 +1,7 @@
 #import "GBEngineBridge.h"
 #include "XP3Archive.hpp"
 #include "KagEngine.hpp"
+#include "ScnEngine.hpp"
 #include <vector>
 #include <string>
 
@@ -119,6 +120,41 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
 + (BOOL)loadScript:(NSString *)ksText {
     std::string err;
     gScriptLoaded = gRuntime.loadText(ToStd(ksText), &err) ? YES : NO;
+    if (!gScriptLoaded) { SetError(err); return NO; }
+    gLastError = @"";
+    return YES;
+}
+
++ (BOOL)loadScnFromPackageWithLang:(NSInteger)langIndex {
+    if (!gPackageOpen) { SetError("尚未打开游戏包"); return NO; }
+    // 找包内第一个编译场景：优先 scenario 目录下的 *.ks.scn，否则任意 *.scn。
+    NSString *scnName = nil;
+    for (const auto &e : gArchive.entries()) {
+        NSString *n = ToNS(e.name);
+        NSString *low = [n lowercaseString];
+        if ([low hasSuffix:@".ks.scn"] &&
+            ([low containsString:@"scenario/"] || [low containsString:@"scn/"])) {
+            scnName = n; break;
+        }
+    }
+    if (!scnName) {
+        for (const auto &e : gArchive.entries()) {
+            NSString *low = [ToNS(e.name) lowercaseString];
+            if ([low hasSuffix:@".ks.scn"] || [low hasSuffix:@".scn"]) {
+                scnName = ToNS(e.name); break;
+            }
+        }
+    }
+    if (!scnName) { SetError("包内没有可运行的 .scn 编译场景"); return NO; }
+
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!gArchive.read(ToStd(scnName), bytes, &err)) { SetError(err); return NO; }
+
+    galbox::ScnResult res = galbox::scnToKagScript(bytes, (int)langIndex);
+    if (!res.ok) { SetError(res.error); return NO; }
+
+    gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;
     if (!gScriptLoaded) { SetError(err); return NO; }
     gLastError = @"";
     return YES;

@@ -13,6 +13,7 @@
 		B10000000000000000000004 /* GBEngineBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* GBEngineBridge.mm */; };
 		B10000000000000000000005 /* XP3Archive.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* XP3Archive.cpp */; };
 		B10000000000000000000006 /* KagEngine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* KagEngine.cpp */; };
+		B1000000000000000000000B /* ScnEngine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* ScnEngine.cpp */; };
 		B10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* Assets.xcassets */; };
 		B10000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* PrivacyInfo.xcprivacy */; };
 		B10000000000000000000009 /* demo-game.xp3 in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* demo-game.xp3 */; };
@@ -37,6 +38,8 @@
 		A1000000000000000000000F /* KagEngine.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = KagEngine.hpp; sourceTree = "<group>"; };
 		A10000000000000000000010 /* KagEngine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = KagEngine.cpp; sourceTree = "<group>"; };
 		A10000000000000000000011 /* ByteUtils.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ByteUtils.hpp; sourceTree = "<group>"; };
+		A10000000000000000000012 /* ScnEngine.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ScnEngine.hpp; sourceTree = "<group>"; };
+		A10000000000000000000013 /* ScnEngine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ScnEngine.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -86,6 +89,8 @@
 				A1000000000000000000000E /* XP3Archive.cpp */,
 				A1000000000000000000000F /* KagEngine.hpp */,
 				A10000000000000000000010 /* KagEngine.cpp */,
+				A10000000000000000000012 /* ScnEngine.hpp */,
+				A10000000000000000000013 /* ScnEngine.cpp */,
 			);
 			path = "../native/Engine";
 			sourceTree = "<group>";
@@ -182,6 +187,7 @@
 				B10000000000000000000004 /* GBEngineBridge.mm in Sources */,
 				B10000000000000000000005 /* XP3Archive.cpp in Sources */,
 				B10000000000000000000006 /* KagEngine.cpp in Sources */,
+				B1000000000000000000000B /* ScnEngine.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

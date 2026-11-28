@@ -15,6 +15,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSData *)dataForFile:(NSString *)name NS_SWIFT_NAME(data(forFile:));
 
 + (BOOL)loadScript:(NSString *)ksText;
+
+// 完整引擎执行第二步：从已打开的游戏包里找一个编译场景 (.scn)，
+// 用 C++ ScnEngine 解析并翻译成 KagScript 后载入 gRuntime。langIndex
+// 选择对白语言（0=日文 1=英文 2=简中 3=繁中）。找不到 .scn 返回 NO。
++ (BOOL)loadScnFromPackageWithLang:(NSInteger)langIndex
+    NS_SWIFT_NAME(loadScnFromPackage(lang:));
+
 + (NSDictionary<NSString *, id> *)currentStep;
 + (NSDictionary<NSString *, id> *)advance;
 + (NSDictionary<NSString *, id> *)choose:(NSInteger)index;
