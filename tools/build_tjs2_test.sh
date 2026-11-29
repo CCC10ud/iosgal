@@ -228,7 +228,7 @@ fi
 # ---- Milestone 1b：场景图渲染数据面（纯 Swift，macOS 上真跑） ---------------
 # VisualScene.swift 刻意不 import UIKit，所以能在 CI 上直接 swiftc 编译运行；
 # UIKit 那一半（VisualSceneView）只能由 Xcode 编译，由静态断言守。
-if command -v swiftc >/dev/null 2>&1 \
+if [ "$(uname -s)" = "Darwin" ] && command -v swiftc >/dev/null 2>&1 \
    && [ -f "$ROOT/ios-native/GalBoxNative/VisualScene.swift" ] \
    && [ -f "$ROOT/tools/visual_scene_test.swift" ]; then
   echo "[tjs2] M1b: 编译并运行场景图数据面 Swift 自测"
