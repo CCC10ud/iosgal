@@ -327,9 +327,8 @@ class Layer
 
 	function finalize()
 	{
+		// BREAK: 故意不注销场景图，验证 m1v 的 finalize 判据会红
 		if (GalBoxVisual === void) return;
-		if (_gid < 0) return;
-		GalBoxVisual.removeLayer(_gid);
 		_gid = -1;
 	}
 

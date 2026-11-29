@@ -1190,7 +1190,7 @@ public:
             auto it = gVisual.layers.find(id);
             if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
             VisualLayer &L = it->second;
-            L.parent = (int)param[1]->AsInteger();
+            L.parent = (int)param[1]->AsInteger() - 1;  // BREAK: 父层编号故意错位
             L.left = (double)param[2]->AsReal();
             L.top = (double)param[3]->AsReal();
             L.width = (double)param[4]->AsReal();
