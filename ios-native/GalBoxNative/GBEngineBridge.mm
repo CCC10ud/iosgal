@@ -1,4 +1,5 @@
 #import "GBEngineBridge.h"
+#import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
 #include "XP3Archive.hpp"
 #include "KagEngine.hpp"
