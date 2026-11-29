@@ -3216,8 +3216,29 @@ static int RunCaseNoLVoid(const char *nolvoid, const char *storage) {
             return Fail("NOLVOID fixture must have the M2E51 section removed", NULL);
         // 翻转有效性：drop 后 void-return 必须不在、死代码 return -1; 必须
         // 在（否则翻转没发生，对照不是同一变量的复现）。
-        if (body.find("return;") != std::string::npos)
-            return Fail("NOLVOID fixture still carries the void return", NULL);
+        // 注意判据形态：M1 起骨架里有 `if (GalBoxVisual === void) return;`
+        // 这类守卫，子串匹配会把它们误当成 loadImages 的 void return。
+        // 只认**整行裸 return**（去掉行首空白后与 "return;" 完全相等）。
+        {
+            bool bareVoidReturn = false;
+            size_t pos = 0;
+            while (pos <= body.size()) {
+                const size_t eol = body.find('\n', pos);
+                const std::string line = body.substr(
+                    pos, (eol == std::string::npos ? body.size() : eol) - pos);
+                size_t b = line.find_first_not_of(" \t\r");
+                size_t e = line.find_last_not_of(" \t\r");
+                if (b != std::string::npos &&
+                    line.substr(b, e - b + 1) == "return;") {
+                    bareVoidReturn = true;
+                    break;
+                }
+                if (eol == std::string::npos) break;
+                pos = eol + 1;
+            }
+            if (bareVoidReturn)
+                return Fail("NOLVOID fixture still carries the void return", NULL);
+        }
         if (body.find("return -1;") == std::string::npos)
             return Fail("NOLVOID fixture lost the legacy return -1 (the flip "
                         "did not expose the historical behavior)", NULL);

@@ -2442,11 +2442,11 @@ ok("RunCaseNoLVoid" in m2h_test and
    'if (fatal.find("Cannot convert") == std::string::npos)\n'
    '        return Fail("NOLVOID control did not reproduce the int-to-Object ' in m2h_test,
    "M2e-51：NOLVOID 翻转对照用 fatal 精确复现判据（判断语句 + Fail 连续文本）")
-ok('if (body.find("return;") != std::string::npos)\n'
-   '            return Fail("NOLVOID fixture still carries the void return' in m2h_test and
+ok('bareVoidReturn' in m2h_test and
+   'line.substr(b, e - b + 1) == "return;"' in m2h_test and
    'if (body.find("return -1;") == std::string::npos)\n'
    '            return Fail("NOLVOID fixture lost the legacy return -1' in m2h_test,
-   "M2e-51：C++ 侧校验翻转有效性（void 不在 + 死代码 -1 在，判断语句形态）")
+   "M2e-51：C++ 侧校验翻转有效性（整行裸 return 不在 + 死代码 -1 在）")
 ok('M2H_NOLVOID="$OUT/m2h_nolvoid"' in test_sh and
    'drop_marked "$M2H_NOLVOID/system/GalBoxLayer.tjs" M2E51_BEGIN M2E51_END' in test_sh,
    "M2e-51：构建脚本生成 NOLVOID 夹具（drop_marked M2E51 段）")
@@ -3362,6 +3362,10 @@ ok('grep -qE "^[[:space:]]*return;[[:space:]]*$"' in _tjs_build,
 ok("try {" in _layer_tjs and "if (!visible) vis = 0;" in _layer_tjs and
    "} catch (e) {" in _layer_tjs,
    "M1：读 visible 包 try —— 官方 AnimationLayer 的 super.visible 缺口不许顶死启动链")
+_m2h_cpp = read("native/Host/test_m2h.cpp")
+ok("bareVoidReturn" in _m2h_cpp and '"return;"' in _m2h_cpp and
+   'body.find("return;")' not in _m2h_cpp,
+   "M1：NOLVOID 的运行期判据也按整行裸 return，子串版已被移除")
 ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
    "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
 ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and
