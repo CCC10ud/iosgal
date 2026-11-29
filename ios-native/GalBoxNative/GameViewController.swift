@@ -508,7 +508,8 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             if autoLines % 25 == 0 { saveQuiet(autoSlot) }
         }
 
-        let opts = raw["options"] as? [String] ?? []        if type == "Choice" && !opts.isEmpty { showChoices(opts) } else { hideChoices() }
+        let opts = raw["options"] as? [String] ?? []
+        if type == "Choice" && !opts.isEmpty { showChoices(opts) } else { hideChoices() }
         if type == "End" {
             endLabel.text = "— 剧情结束 —\n" + (text.isEmpty ? gameTitle : text)
             endPanel.isHidden = false
