@@ -191,6 +191,40 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1c.cpp" ]; then
   fi
 fi
 
+# ---- Milestone 1（⑧ 第 1 步）：Window / Layer 数据面 ----------------------
+KAG="$ROOT/native/KAG"
+# 目标不是「渲染出画面」，而是先证明：脚本里建窗口、排列图层、填色、写字，
+# 会被宿主收成一张**结构化场景图**（JSON），平台侧以后照它建视图。
+# 判据全落在快照 JSON 上，不看「函数被调用」这种自证式计数。
+if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1_visual.cpp" ] \
+   && [ -f "$KAG/src/m1v_probe_startup.tjs" ]; then
+  M1V_GAME="$OUT/m1v_game"
+  rm -rf "$M1V_GAME"
+  mkdir -p "$M1V_GAME/system"
+  cp "$KAG/src/m1v_probe_startup.tjs" "$M1V_GAME/startup.tjs"
+  for shim in "$KAG"/src/system/GalBox*.tjs; do
+    [ -f "$shim" ] && cp "$shim" "$M1V_GAME/system/"
+  done
+
+  echo "[tjs2] M1v: 编译并运行 Window/Layer 场景图自测"
+  if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
+        -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
+        "$HOST/test_m1_visual.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" \
+        "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
+        -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m1v" 2>"$OUT/link_m1v.log"; then
+    OUTPUT_M1V=$("$OUT/tjs2test_m1v" "$M1V_GAME" "$OUT" 2>&1)
+    diag_crash "M1v" "$?" "$OUT/tjs2test_m1v" "$M1V_GAME" "$OUT"
+    echo "$OUTPUT_M1V" | sed 's/^/[tjs2]   /'
+    if echo "$OUTPUT_M1V" | grep -q "M1V_RESULT=OK"; then
+      echo "[tjs2] M1v 自测通过（脚本建窗/排层/填色/写字 → 宿主场景图 JSON）"
+    else
+      echo "[tjs2] M1v 自测未通过"; exit 1
+    fi
+  else
+    echo "[tjs2] M1v 自测链接失败:"; cat "$OUT/link_m1v.log"; exit 1
+  fi
+fi
+
 # ---- Milestone 2a: 官方 KAG3 系统脚本经 Scripts.execStorage 真跑 ----------
 # 用「目录模式归档」造一个最小游戏：startup.tjs 调 Scripts.execStorage，
 # 被加载的 system/Utils.tjs 是官方 KAG3 原文（日文注释 / property / <->）。

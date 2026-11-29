@@ -1213,8 +1213,10 @@ _face_blk = layer_shim.split("M2E16_FACE_BEGIN", 1)[-1].split("M2E16_FACE_END", 
 _fr_blk = layer_shim.split("M2E16_FILLRECT_BEGIN", 1)[-1].split("M2E16_FILLRECT_END", 1)[0]
 ok("var face = dfAuto;" in _face_blk,
    "M2e-16：Layer 骨架声明 face，初值取官方常量 dfAuto（不是裸数字）")
-ok("function fillRect(l, t, w, h, color, mode) {}" in _fr_blk,
-   "M2e-16：Layer 骨架提供 fillRect 空实现，参数名照官方签名")
+ok("function fillRect(l, t, w, h, color, mode)" in _fr_blk,
+   "M2e-16：Layer 骨架提供 fillRect，参数名照官方签名（M1 起转交宿主记指令）")
+ok("GalBoxVisual.fillRect(_gid" in _fr_blk,
+   "M2e-16：fillRect 在宿主存在时把填色指令交给场景图（无宿主仍可跑）")
 # 两个成员各自独立成段：NODRAWFACE 只删 face，NOFILLRECT 只删 fillRect ——
 # 若两者写在同一段里，"只删一个"的对照就做不出来，证明不了第二个成员必要。
 ok(layer_shim.count("M2E16_FACE_BEGIN") == 1 and
@@ -1430,8 +1432,9 @@ ok('setSize' in _closed_block and 'imageModified' in _closed_block,
 
 # ---- M2e-22：Layer 颜色矩形填充 colorRect（MessageLayer.tjs:587）--------
 _cr_blk = layer_shim.split("M2E22_BEGIN", 1)[-1].split("M2E22_END", 1)[0]
-ok("function colorRect(l, t, w, h, color, mode) {}" in _cr_blk,
-   "M2e-22：Layer 骨架声明 colorRect（带完整参数列表，M3 前先空壳）")
+ok("function colorRect(l, t, w, h, color, mode)" in _cr_blk and
+   "GalBoxVisual.fillRect(_gid" in _cr_blk,
+   "M2e-22：Layer 骨架声明 colorRect 并把叠色指令交给场景图")
 # 全库 33 处调用无声明 ⇒ 原生成员；587 的 mode 省略 ⇒ 允许 5 参调用。
 _ml587 = raw("native/KAG/src/original/system/MessageLayer.tjs")
 ok(b"var colorRect" not in _ml587 and
@@ -3321,6 +3324,48 @@ ok("tjs2_runtime_test.cpp" in _tjs_build and "TJS2Runtime.cpp" in _tjs_build and
    "M0：Linux/macOS 自测脚本真编译并运行封装测试")
 ok("TJS2Runtime.cpp" in _tjs_ios and "TJS2Runtime_ios.o" in _tjs_ios,
    "M0：iOS 交叉编译也把封装编成 arm64 目标文件")
+
+# --- M1（⑧ 第 1 步）：Window / Layer 数据面 --------------------------------
+_hb_cpp = read("native/Host/HostBridge.cpp")
+_hb_h = read("native/Host/HostBridge.h")
+_layer_tjs = read("native/KAG/src/system/GalBoxLayer.tjs")
+_window_tjs = read("native/KAG/src/system/GalBoxWindow.tjs")
+_m1v_test = read("native/Host/test_m1_visual.cpp")
+
+ok('TJS_W("GalBoxVisual")' in _hb_cpp and
+   "RegisterGalBoxVisualClass(engine);" in _hb_cpp,
+   "M1：宿主注册 GalBoxVisual 原生类（与 Scripts/Storages 同一注册序列）")
+ok(all(k in _hb_cpp for k in ("TJS_BEGIN_NATIVE_METHOD_DECL(allocLayer)",
+                              "TJS_BEGIN_NATIVE_METHOD_DECL(setLayer)",
+                              "TJS_BEGIN_NATIVE_METHOD_DECL(removeLayer)",
+                              "TJS_BEGIN_NATIVE_METHOD_DECL(fillRect)",
+                              "TJS_BEGIN_NATIVE_METHOD_DECL(drawText)",
+                              "TJS_BEGIN_NATIVE_METHOD_DECL(setWindow)")),
+   "M1：图层 id 分配/几何同步/销毁/填色/写字/窗口根六件套齐全")
+ok("GalBoxTJS2VisualSnapshot" in _hb_h and "GalBoxTJS2VisualClear" in _hb_h and
+   "GalBoxTJS2VisualSnapshot(void) {" in _hb_cpp,
+   "M1：场景图快照与清空有 C 边界（iOS 侧 M1b 照它建视图）")
+ok("if (GalBoxVisual === void) return;" in _layer_tjs and
+   "GalBoxVisual.setLayer(_gid, _parId," in _layer_tjs and
+   "GalBoxVisual.allocLayer()" in _layer_tjs,
+   "M1：Layer 骨架在宿主缺省时仍可跑，有宿主才登记场景图")
+ok("GalBoxVisual.drawText(_gid, x, y, text, color);" in _layer_tjs and
+   "GalBoxVisual.fillRect(_gid, l, t, w, h, color, 255);" in _layer_tjs,
+   "M1：fillRect/colorRect 与 drawText 真的把指令交给宿主")
+ok("GalBoxVisual.removeLayer(_gid);" in _layer_tjs and
+   "GalBoxVisual.setWindow(0, 0, 1);" in _window_tjs,
+   "M1：Layer.finalize 注销自身，Window 构造登记窗口根")
+ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
+   "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
+ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and
+   "m1v_probe_startup.tjs" in _tjs_build,
+   "M1：数据面自测在 Linux/macOS 脚本里真编译并运行")
+ok(all(k in _m1v_test for k in ("window root is not the host screen size",
+                                "msg layer parent is not base(1)",
+                                "colorRect did not become a fillRect op",
+                                "drawText did not carry text/color",
+                                "finalized layer still in the snapshot")),
+   "M1：自测覆盖窗口根/父子关系/几何/绘制指令/finalize 五类判据")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

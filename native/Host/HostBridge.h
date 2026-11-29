@@ -54,6 +54,14 @@ void GalBoxTJS2SetEvalStorageEnabled(int enabled);
    复现「标签永远挂起」的历史行为。默认开启；app 侧不要调用。 */
 void GalBoxTJS2SetIdlePumpEnabled(int enabled);
 
+/* M1（⑧ 第 1 步）：Window / Layer 的可视化场景图，JSON（malloc，调用方 Free）。
+   每个图层带 id/parent/几何/透明度/可见性，以及 fillRect / drawText 指令队列；
+   平台侧按 seq 叠放。脚本未创建任何图层时返回 window 段与空 layers。 */
+char *GalBoxTJS2VisualSnapshot(void);
+
+/* 清空场景图（换游戏包或重新开始一局时调用）。 */
+void GalBoxTJS2VisualClear(void);
+
 void GalBoxTJS2Free(char *p);
 
 /* 供 UI 判断本包是否真的链接了 TJS2（无库时降级出包会返回 0）。 */

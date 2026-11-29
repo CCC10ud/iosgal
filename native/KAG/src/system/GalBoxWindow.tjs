@@ -72,6 +72,10 @@ class Window
 		// KAGWindow_createMenus() 直接写 `menu.add(...)`，不会自己 new Menu。
 		// 骨架里补上这一句，才能让菜单脚本继续往下走。
 		menu = new Menu(this);
+		// M1：把窗口根登记进场景图。这里宽高传 0 ⇒ 宿主用自己的屏幕尺寸
+		// （骨架的 width/height 是 640x480 占位值，KAGWindow 之后才覆盖成
+		// scWidth/scHeight，构造那一刻还没有真值）。
+		if (GalBoxVisual !== void) GalBoxVisual.setWindow(0, 0, 1);
 	}
 
 	function finalize() {}

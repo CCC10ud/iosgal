@@ -1,0 +1,27 @@
+// m1v_probe_startup.tjs —— M1（⑧ 第 1 步）数据面自测的入口脚本
+//
+// 只做脚本作者会做的事：建窗口、建三层、设几何、画底色与一行字，
+// 再销毁一个层。宿主侧 test_m1_visual.cpp 用快照 JSON 校验结果。
+//
+// 刻意不调用任何宿主专用 API：脚本里出现的 GalBoxVisual 全部由
+// GalBoxLayer.tjs / GalBoxWindow.tjs 骨架内部挂钩，这样测的才是
+// 「真实脚本路径会不会把画面变成可消费的数据」，而不是「原生类能否被直接调」。
+
+var win = new Window();
+
+var base = new Layer(win);
+base.setSize(1280, 720);
+
+var msg = new Layer(win, base);
+msg.setPos(40, 500, 1200, 180);
+msg.colorRect(0, 0, 1200, 180, 0x000000, 0);
+msg.drawText(10, 20, "hello GalBox", 0xffffff);
+
+var hide = new Layer(win, msg);
+hide.visible = false;
+hide.setPos(0, 0, 100, 100);
+
+// finalize 后该层必须从场景图消失。分配顺序是 base(1)/msg(2)/hide(3)/gone(4)。
+var gone = new Layer(win);
+gone.setPos(1, 2, 3, 4);
+gone.finalize();

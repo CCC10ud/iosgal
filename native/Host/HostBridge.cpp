@@ -54,6 +54,7 @@
 #include "XP3Archive.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1105,6 +1106,188 @@ private:
 };
 tjs_uint32 tTJSNC_Debug::ClassID = (tjs_uint32)-1;
 
+// ---- M1（⑧ 第 1 步，数据面）：Window / Layer 的可视化场景图 ---------------
+// 官方 Window/Layer 是绑死 Windows tp_stub 的原生类；我们的 Layer/Window 骨架
+// 现在只是纯 TJS 状态（能跑脚本，但不产出任何可画的东西）。这一层做的是
+// **把脚本里的窗口与图层变成一张平台可消费的场景图**：
+//   · 每个 Layer 实例分配一个稳定 id（骨架在构造里取，finalize 里释放）；
+//   · 每次几何/可见性变化同步一次（骨架调 setLayer）；
+//   · fillRect / drawText 记录成绘制指令（带上限，防止脚本死循环撑爆内存）；
+//   · snapshot() 输出 JSON，iOS 侧 M1b 直接照它建 CALayer/UILabel。
+// 这一层**不做像素合成**，也不解码图片（loadImages 仍是骨架的空实现）。
+namespace {
+
+struct VisualOp {
+    int kind = 0;             // 0 = fillRect, 1 = drawText
+    double x = 0, y = 0, w = 0, h = 0;
+    int color = 0;            // 0xRRGGBB
+    int opacity = 255;
+    std::string text;         // drawText 正文（UTF-8）
+};
+
+struct VisualLayer {
+    int id = 0;
+    int parent = -1;          // -1 = 挂在窗口根上
+    double left = 0, top = 0, width = 0, height = 0;
+    int opacity = 255;
+    bool visible = true;
+    int seq = 0;              // 创建顺序 = 叠放顺序（后建的在上面）
+    std::vector<VisualOp> ops;
+};
+
+struct VisualScene {
+    double width = 1280, height = 720;
+    bool visible = true;
+    int nextId = 1;
+    int seq = 0;
+    int droppedOps = 0;       // 超过单层上限时丢掉的指令数（诊断用）
+    std::map<int, VisualLayer> layers;
+};
+
+VisualScene gVisual;
+
+std::string JsonEscape(const std::string &s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out += c;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+class tTJSNC_GalBoxVisual : public tTJSNativeClass {
+public:
+    tTJSNC_GalBoxVisual() : tTJSNativeClass(TJS_W("GalBoxVisual")) {
+        TJS_BEGIN_NATIVE_MEMBERS(GalBoxVisual)
+        TJS_DECL_EMPTY_FINALIZE_METHOD
+
+        // 分配一个图层 id。骨架在 Layer 构造里调，所以 id 与脚本对象一一对应。
+        TJS_BEGIN_NATIVE_METHOD_DECL(allocLayer)
+        {
+            const int id = gVisual.nextId++;
+            gVisual.layers[id] = VisualLayer();
+            gVisual.layers[id].id = id;
+            gVisual.layers[id].seq = ++gVisual.seq;
+            if (result) *result = tTJSVariant((tjs_int)id);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(allocLayer)
+
+        // 几何/可见性同步。参数顺序与骨架 _syncVisual() 固定对应。
+        TJS_BEGIN_NATIVE_METHOD_DECL(setLayer)
+        {
+            if (numparams < 8) return TJS_E_BADPARAMCOUNT;
+            const int id = (int)param[0]->AsInteger();
+            auto it = gVisual.layers.find(id);
+            if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
+            VisualLayer &L = it->second;
+            L.parent = (int)param[1]->AsInteger();
+            L.left = (double)param[2]->AsReal();
+            L.top = (double)param[3]->AsReal();
+            L.width = (double)param[4]->AsReal();
+            L.height = (double)param[5]->AsReal();
+            L.opacity = (int)param[6]->AsInteger();
+            L.visible = param[7]->AsInteger() != 0;
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(setLayer)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(removeLayer)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            gVisual.layers.erase((int)param[0]->AsInteger());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(removeLayer)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(fillRect)
+        {
+            if (numparams < 7) return TJS_E_BADPARAMCOUNT;
+            const int id = (int)param[0]->AsInteger();
+            auto it = gVisual.layers.find(id);
+            if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
+            // 单层指令上限：KAG 的转场/逐帧重绘会大量调用，不设上限会吃满内存。
+            if (it->second.ops.size() >= 64) { ++gVisual.droppedOps; return TJS_S_OK; }
+            VisualOp op;
+            op.kind = 0;
+            op.x = (double)param[1]->AsReal();
+            op.y = (double)param[2]->AsReal();
+            op.w = (double)param[3]->AsReal();
+            op.h = (double)param[4]->AsReal();
+            op.color = (int)param[5]->AsInteger();
+            op.opacity = (int)param[6]->AsInteger();
+            it->second.ops.push_back(op);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(fillRect)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(drawText)
+        {
+            if (numparams < 5) return TJS_E_BADPARAMCOUNT;
+            const int id = (int)param[0]->AsInteger();
+            auto it = gVisual.layers.find(id);
+            if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
+            if (it->second.ops.size() >= 64) { ++gVisual.droppedOps; return TJS_S_OK; }
+            VisualOp op;
+            op.kind = 1;
+            op.x = (double)param[1]->AsReal();
+            op.y = (double)param[2]->AsReal();
+            ttstr text(*param[3]);
+            op.text = WideToUtf8(text.c_str());
+            op.color = (int)param[4]->AsInteger();
+            it->second.ops.push_back(op);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(drawText)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(setWindow)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            // 传 0 表示「用宿主当前屏幕尺寸」：骨架里的 width/height 会被
+            // KAGWindow.tjs 覆盖成 scWidth/scHeight，构造那一刻还没有值。
+            const double w = (double)param[0]->AsReal();
+            const double h = (double)param[1]->AsReal();
+            gVisual.width = w > 0 ? w : (double)gScreenWidth;
+            gVisual.height = h > 0 ? h : (double)gScreenHeight;
+            if (numparams >= 3) gVisual.visible = param[2]->AsInteger() != 0;
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(setWindow)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(clear)
+        {
+            gVisual.layers.clear();
+            gVisual.droppedOps = 0;
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(clear)
+
+        TJS_END_NATIVE_MEMBERS
+    }
+    static tjs_uint32 ClassID;
+};
+
+tjs_uint32 tTJSNC_GalBoxVisual::ClassID = (tjs_uint32)-1;
+
+void RegisterGalBoxVisualClass(tTJS *engine) {
+    iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
+    if (!global) return;
+    iTJSDispatch2 *dsp = new tTJSNC_GalBoxVisual();
+    tTJSVariant val;
+    val = tTJSVariant(dsp, NULL);
+    dsp->Release();
+    global->PropSet(TJS_MEMBERENSURE, TJS_W("GalBoxVisual"), NULL, &val, global);
+}
+
 void RegisterScriptsClass(tTJS *engine) {
     iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
     if (!global) return;
@@ -1275,6 +1458,55 @@ extern "C" int GalBoxTJS2Install(void *archive, const char *storageRoot,
 
 extern "C" void GalBoxTJS2Uninstall(void) { galbox::host::Uninstall(); }
 
+extern "C" char *GalBoxTJS2VisualSnapshot(void) {
+    std::vector<const VisualLayer *> list;
+    list.reserve(gVisual.layers.size());
+    for (const auto &kv : gVisual.layers) list.push_back(&kv.second);
+    std::sort(list.begin(), list.end(),
+              [](const VisualLayer *a, const VisualLayer *b) { return a->seq < b->seq; });
+
+    std::ostringstream js;
+    js.setf(std::ios::fixed);
+    js.precision(2);
+    js << "{\"window\":{\"width\":" << gVisual.width
+       << ",\"height\":" << gVisual.height
+       << ",\"visible\":" << (gVisual.visible ? "true" : "false") << "}"
+       << ",\"droppedOps\":" << gVisual.droppedOps
+       << ",\"layers\":[";
+    for (size_t i = 0; i < list.size(); ++i) {
+        const VisualLayer &L = *list[i];
+        if (i) js << ",";
+        js << "{\"id\":" << L.id << ",\"parent\":" << L.parent
+           << ",\"left\":" << L.left << ",\"top\":" << L.top
+           << ",\"width\":" << L.width << ",\"height\":" << L.height
+           << ",\"opacity\":" << L.opacity
+           << ",\"visible\":" << (L.visible ? "true" : "false")
+           << ",\"seq\":" << L.seq << ",\"ops\":[";
+        for (size_t k = 0; k < L.ops.size(); ++k) {
+            const VisualOp &op = L.ops[k];
+            if (k) js << ",";
+            if (op.kind == 1) {
+                js << "{\"kind\":\"drawText\",\"x\":" << op.x << ",\"y\":" << op.y
+                   << ",\"color\":" << op.color
+                   << ",\"text\":\"" << JsonEscape(op.text) << "\"}";
+            } else {
+                js << "{\"kind\":\"fillRect\",\"x\":" << op.x << ",\"y\":" << op.y
+                   << ",\"w\":" << op.w << ",\"h\":" << op.h
+                   << ",\"color\":" << op.color << ",\"opacity\":" << op.opacity << "}";
+            }
+        }
+        js << "]}";
+    }
+    js << "]}";
+    return DupString(js.str());
+}
+
+extern "C" void GalBoxTJS2VisualClear(void) {
+    gVisual.layers.clear();
+    gVisual.droppedOps = 0;
+    gVisual.visible = true;
+}
+
 // M2c：让上层把真实屏幕尺寸告诉 TJS2（System.screenWidth / desktopWidth）。
 // 未调用时用 1280x720，UI 侧接上 UIScreen 后以实际值覆盖。
 extern "C" void GalBoxTJS2SetScreenSize(int width, int height) {
@@ -1403,6 +1635,7 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         RegisterStoragesClass(engine);
         RegisterSystemClass(engine);
         RegisterDebugClass(engine);
+        RegisterGalBoxVisualClass(engine);
         // M2e-2：先装上 GalBox 的 Layer 骨架（若游戏包里带了），再跑入口脚本。
         // 商业游戏通常自带官方原生 Layer 语义，这里只是过渡兜底。
         LoadEngineShim(engine);
