@@ -671,8 +671,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         v.contentMode = .scaleAspectFill
         v.clipsToBounds = true
         v.translatesAutoresizingMaskIntoConstraints = false
-        // Same geometry as fgView, but kept under the UI chrome.
-        view.insertSubview(v, belowSubview: topBar)
+        // Same geometry as fgView, but kept under the dialogue UI (above the
+        // background layers and below the chrome that is added later).
+        view.insertSubview(v, aboveSubview: bgNextView)
         NSLayoutConstraint.activate([
             v.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             v.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.78),

@@ -3201,7 +3201,7 @@ ok('for (const auto& kv : want) {' in _scn_cpp and
    "多角色：只在设备形象变化时发 Image 节点，离场设备发 hide")
 ok('private var charLayers: [String: UIImageView] = [:]' in _gvc and
    'private func characterLayer(_ device: String) -> UIImageView {' in _gvc and
-   'view.insertSubview(v, belowSubview: topBar)' in _gvc and
+   'view.insertSubview(v, aboveSubview: bgNextView)' in _gvc and
    'private var charAnimState: [String: [String: Double]] = [:]' in _gvc,
    "多角色：Swift 按设备建图层池，各自带一套动画状态")
 ok('let view = (layer.isEmpty || layer == "0") ? fgView : characterLayer(layer)' in _gvc and
