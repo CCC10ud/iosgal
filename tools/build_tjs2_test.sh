@@ -1394,7 +1394,10 @@ PYEOF
     echo "[tjs2] M2e-51 NOLVOID 夹具里 M2E51 段还在"
     exit 1
   fi
-  if grep -q "return;" "$M2H_NOLVOID/system/GalBoxLayer.tjs"; then
+  # 判「void return 已消失」必须按**整行裸 return**判：M1 起骨架里多了
+  # `if (GalBoxVisual === void) return;` 这类守卫，子串 grep 会把它们误当成
+  # loadImages 的 void return（M1 首轮就是这么假红的）。
+  if grep -qE "^[[:space:]]*return;[[:space:]]*$" "$M2H_NOLVOID/system/GalBoxLayer.tjs"; then
     echo "[tjs2] M2e-51 NOLVOID 夹具里 void return 还在（翻转未发生）"
     exit 1
   fi

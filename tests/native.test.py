@@ -2450,9 +2450,9 @@ ok('if (body.find("return;") != std::string::npos)\n'
 ok('M2H_NOLVOID="$OUT/m2h_nolvoid"' in test_sh and
    'drop_marked "$M2H_NOLVOID/system/GalBoxLayer.tjs" M2E51_BEGIN M2E51_END' in test_sh,
    "M2e-51：构建脚本生成 NOLVOID 夹具（drop_marked M2E51 段）")
-ok('if grep -q "return;" "$M2H_NOLVOID' in test_sh and
+ok('grep -qE "^[[:space:]]*return;[[:space:]]*$" "$M2H_NOLVOID' in test_sh and
    '! grep -q "return -1;" "$M2H_NOLVOID' in test_sh,
-   "M2e-51：NOLVOID 夹具检查真的在查翻转（void 不在 + -1 在，检查语句形态）")
+   "M2e-51：NOLVOID 夹具检查真的在查翻转（整行裸 void return 不在 + -1 在）")
 ok('"$M2H_NOTAG49" "$M2H_NOLVOID"' in test_sh,
    "M2e-51：m2h 调用参数加了 $M2H_NOLVOID")
 ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA" in test_sh,
@@ -3357,6 +3357,8 @@ ok("GalBoxVisual.removeLayer(_gid);" in _layer_tjs and
    "M1：Layer.finalize 注销自身，Window 构造登记窗口根")
 ok("par !== null" in _layer_tjs and "new Layer(null, null)" in read("native/KAG/src/m1v_probe_startup.tjs"),
    "M1：父层为 null 的无窗口实例（官方 KAGLayer(null,null) 写法）不会取空成员崩溃")
+ok('grep -qE "^[[:space:]]*return;[[:space:]]*$"' in _tjs_build,
+   "M1：NOLVOID 夹具按整行裸 return 判翻转，不被新增的空守卫假红")
 ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
    "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
 ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and
