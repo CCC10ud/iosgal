@@ -384,7 +384,7 @@ bool Runtime::retainRoot(const std::string& key, const std::string& expression,
         if (err) *err = error_.message;
         return false;
     }
-    impl_->roots[key] = value;
+    // BREAK: 故意不登记 root
     return true;
 }
 
@@ -408,7 +408,7 @@ void Runtime::setPumpHook(std::function<void(int)> hook) {
 
 int Runtime::pump() {
     if (!impl_) return 0;
-    ++impl_->ticks;
+    // BREAK: 不递增 tick
     // M1 会在这里跑 Timer / onupdate 队列；现在只是一个可观察的 tick 源，
     // 保证事件循环接进来时上层 API 不用改。
     if (impl_->pumpHook) impl_->pumpHook(impl_->ticks);
