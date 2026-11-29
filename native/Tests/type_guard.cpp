@@ -213,6 +213,23 @@ int main() {
     ar.open("nonexistent.xp3", &aerr);
     expect(ar.resolveResource("bg").empty(), "resolveResource returns std::string");
 
+    // Transition plumbing: the platform layer reads these two off Step, and the
+    // Bg node carries them out of the compiled scenario.
+    galbox::Step st;
+    st.transMethod = "crossfade";
+    st.transMs = 300;
+    expect(st.transMethod == "crossfade" && st.transMs == 300,
+           "Step keeps transition method + duration");
+    galbox::KagNode node;
+    node.transMethod = "universal";
+    node.transMs = 1000;
+    expect(node.transMethod == "universal" && node.transMs == 1000,
+           "KagNode keeps transition method + duration");
+    galbox::ScnResult sr;
+    sr.transCues = 3;
+    sr.seCues = sr.lseCues = 0;
+    expect(sr.transCues == 3, "ScnResult counts transition cues as int");
+
     std::printf("type guard: %s\n", g_fail == 0 ? "ALL PASS" : "HAS FAILURES");
     return g_fail == 0 ? 0 : 1;
 }

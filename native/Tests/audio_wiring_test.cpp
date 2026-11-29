@@ -384,6 +384,33 @@ int selftest(const std::string& fixtures) {
         check(peek.peekNextVoice().empty(), "最后一句之后没有可预解码的语音");
     }
 
+    // Transition propagation: `trans.method` / `trans.time` must survive from
+    // the Bg node to the Step the platform reads. Dropping them here is exactly
+    // what made every picture change a hard cut.
+    {
+        KagScript sc;
+        KagNode b1;
+        b1.type = KagType::Bg; b1.storage = "bg\\a.png";
+        b1.transMethod = "crossfade"; b1.transMs = 300;
+        KagNode say;
+        say.type = KagType::Say; say.who = "x"; say.text = "一句";
+        KagNode b2;
+        b2.type = KagType::Bg; b2.storage = "bg\\b.png";   // no transition: hard cut
+        sc.nodes = {b1, say, b2};
+
+        KagRuntime rt;
+        std::string terr;
+        check(rt.load(sc, &terr), "转场夹具脚本载入: " + terr);
+        const Step first = rt.current();
+        std::snprintf(buf, sizeof(buf), "第一帧带转场：%s / %d ms",
+                      first.transMethod.c_str(), first.transMs);
+        check(first.transMethod == "crossfade" && first.transMs == 300, buf);
+        const Step second = rt.advance();
+        std::snprintf(buf, sizeof(buf), "第二帧无转场（硬切）：%s / %d ms",
+                      second.transMethod.c_str(), second.transMs);
+        check(second.transMethod.empty() && second.transMs == 0, buf);
+    }
+
     std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
     return gFails ? 1 : 0;
 }
@@ -650,6 +677,16 @@ int fixRun(const std::string& packagePath) {
                           "真实 .scn 的音频命令：一次性音效 %d 条、环境循环起停 %d 条",
                           res.seCues, res.lseCues);
             check(res.seCues > 0 && res.lseCues > 0, buf);
+            int bgNodes = 0, transNodes = 0;
+            for (const KagNode& n : res.script.nodes) {
+                if (n.type != KagType::Bg) continue;
+                ++bgNodes;
+                if (!n.transMethod.empty() && n.transMs > 0) ++transNodes;
+            }
+            std::snprintf(buf, sizeof(buf),
+                          "真实 .scn 的背景：%d 个节点（%d 句对白，已按图像去重），其中 %d 个带转场",
+                          bgNodes, res.textCount, transNodes);
+            check(transNodes > 0 && bgNodes < res.textCount, buf);
 
             gCues.clear();
             KagRuntime rt;

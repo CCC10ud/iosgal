@@ -598,6 +598,8 @@ int KagRuntime::resolveLabel(const std::string& label, const std::string& storag
 Step KagRuntime::settle() {
     Step s;
     std::string pendingBg, pendingImg, pendingLayer, pendingSprite;
+    std::string pendingTrans;
+    int pendingTransMs = 0;
     bool pendingClear = false;
     std::set<int> warned;
     int guard = 0;
@@ -611,6 +613,7 @@ Step KagRuntime::settle() {
         auto fillEffects = [&]() {
             s.storage = pendingBg; s.imageStorage = pendingImg; s.layer = pendingLayer;
             s.spriteParams = pendingSprite;
+            s.transMethod = pendingTrans; s.transMs = pendingTransMs;
             s.clearPage = pendingClear; s.pc = pc_; ensureVisited();
             s.visited = visited_[pc_] != 0;
         };
@@ -632,7 +635,11 @@ Step KagRuntime::settle() {
                 fillEffects();
                 return s;
             }
-            case KagType::Bg: pendingBg = n.storage; ++pc_; break;
+            case KagType::Bg:
+                pendingBg = n.storage;
+                pendingTrans = n.transMethod;
+                pendingTransMs = n.transMs;
+                ++pc_; break;
             case KagType::Image:
                 pendingImg = n.storage; pendingLayer = n.layer;
                 if (!n.spriteParams.empty()) pendingSprite = n.spriteParams;

@@ -61,6 +61,8 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         @"image": ToNS(s.imageStorage),
         @"sprite": ToNS(s.spriteParams),
         @"layer": ToNS(s.layer),
+        @"trans": ToNS(s.transMethod),
+        @"transMs": @(s.transMs),
         @"message": ToNS(s.message),
         @"visited": @(s.visited),
         @"clearPage": @(s.clearPage),

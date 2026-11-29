@@ -15,6 +15,11 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
     private let muteButton = UIButton(type: .system)
 
     private let bgView = UIImageView()
+    /// Second background layer: the incoming picture fades in over this one, so
+    /// a `crossfade` transition never shows a single frame of blank/old frame.
+    private let bgNextView = UIImageView()
+    private var bgCurrentName = ""
+    private var bgImageCache: [String: UIImage] = [:]
     private let fgView = UIImageView()
     private let clockLabel = UILabel()
     private let nameLabel = UILabel()
@@ -131,6 +136,12 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         bgView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bgView)
 
+        bgNextView.contentMode = .scaleAspectFill
+        bgNextView.clipsToBounds = true
+        bgNextView.alpha = 0
+        bgNextView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bgNextView)
+
         fgView.contentMode = .scaleAspectFit
         fgView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(fgView)
@@ -236,6 +247,11 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             bgView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bgView.topAnchor.constraint(equalTo: view.topAnchor),
             bgView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            bgNextView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bgNextView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bgNextView.topAnchor.constraint(equalTo: view.topAnchor),
+            bgNextView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             fgView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             fgView.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.78),
@@ -347,6 +363,10 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             showError("无法打开游戏包：\(GBEngineBridge.lastError())")
             return
         }
+        // A new package means new pictures: the cache and the "already shown"
+        // marker belong to the old one.
+        bgImageCache.removeAll()
+        bgCurrentName = ""
         let files = GBEngineBridge.fileList()
         let isTJS2 = GBEngineBridge.hasTJS2Startup()
         toast("包内 \(files.count) 个文件 · Kirikiri XP3")
@@ -445,7 +465,10 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         endPanel.isHidden = true
 
         if (raw["clearPage"] as? Bool) == true { textLabel.text = "" }
-        if let bg = raw["bg"] as? String, !bg.isEmpty { applyBackground(bg) }
+        if let bg = raw["bg"] as? String, !bg.isEmpty {
+            applyBackground(bg, trans: raw["trans"] as? String ?? "",
+                            ms: raw["transMs"] as? Int ?? 0)
+        }
         if let img = raw["image"] as? String, !img.isEmpty {
             applyCharacter(img, sprite: raw["sprite"] as? String ?? "")
         }
@@ -468,15 +491,58 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
-    private func applyBackground(_ name: String) {
-        if let d = GBEngineBridge.data(forFile: name), let img = UIImage(data: d) {
-            bgView.image = img
-        } else {
+    /// Shows a background picture.
+    ///
+    /// `trans` is the transition the compiled scenario asked for ("crossfade",
+    /// "universal", "mosaic", "ripple"). Only its duration matters to us: a
+    /// non-zero `ms` fades the new picture in over the old one, which is the
+    /// difference between a hard cut and the 300 ms breathing of the original.
+    private func applyBackground(_ name: String, trans: String, ms: Int) {
+        // The snapshot repeats the same picture on every line, so 45 188 lines
+        // would otherwise decode the same 1080p image 45 188 times.
+        guard name != bgCurrentName else { return }
+
+        guard let img = backgroundImage(name) else {
             // Sample packages carry placeholder bytes; keep a visible, stable
             // colour instead of a blank screen when a real PNG is unavailable.
-            bgView.image = nil
-            bgView.backgroundColor = colorFor(name)
+            bgCurrentName = name
+            UIView.performWithoutAnimation {
+                self.bgNextView.alpha = 0
+                self.bgView.image = nil
+                self.bgView.backgroundColor = self.colorFor(name)
+            }
+            return
         }
+
+        bgCurrentName = name
+        let duration = (ms > 0 && !trans.isEmpty) ? Double(ms) / 1000.0 : 0.0
+        if duration <= 0 {
+            UIView.performWithoutAnimation { self.bgNextView.alpha = 0 }
+            bgView.image = img
+            return
+        }
+        bgNextView.image = img
+        bgNextView.alpha = 0
+        UIView.animate(withDuration: duration, delay: 0,
+                       options: [.curveEaseInOut, .beginFromCurrentState]) {
+            self.bgNextView.alpha = 1
+        } completion: { _ in
+            self.bgView.image = img
+            self.bgNextView.image = nil
+            self.bgNextView.alpha = 0
+        }
+    }
+
+    /// Background decode cache. Eight full-screen images is a few tens of MB on
+    /// a phone, and it removes every repeat decode from the tap path.
+    private func backgroundImage(_ name: String) -> UIImage? {
+        if let hit = bgImageCache[name] { return hit }
+        guard let d = GBEngineBridge.data(forFile: name), let img = UIImage(data: d) else { return nil }
+        if bgImageCache.count >= 8, let stale = bgImageCache.keys.first(where: { $0 != bgCurrentName }) {
+            bgImageCache.removeValue(forKey: stale)
+        }
+        bgImageCache[name] = img
+        return img
     }
 
     /// Draws a character sprite.
@@ -775,6 +841,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             let url = try saveDir().appendingPathComponent("slot\(i).txt")
             let s = try String(contentsOf: url, encoding: .utf8)
             if GBEngineBridge.restoreState(s) {
+                // A load jumps to an arbitrary line; the "already shown" marker
+                // must not make the restored background a no-op.
+                bgCurrentName = ""
                 render(GBEngineBridge.currentStep())
                 toast("已读取槽位 \(i + 1)")
             } else { toast("读档失败：\(GBEngineBridge.lastError())") }

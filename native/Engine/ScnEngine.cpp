@@ -263,6 +263,8 @@ struct EnvCues {
     std::string face;
     bool bgmLoop = true;
     double bgmVolume = -1.0;   // -1 = snapshot did not say
+    std::string transMethod;   // "crossfade" / "universal" / "" when the snapshot has none
+    int transMs = 0;
 };
 
 void envCues(const PsbValue* env, EnvCues& out) {
@@ -299,8 +301,21 @@ void envCues(const PsbValue* env, EnvCues& out) {
         const PsbValue* file = image->get("file");
         if (!file || !file->isString()) continue;
         if (entryName == "stage" || entryName == "stage2" || entryName == "ev" ||
-            entryName == "event")
+            entryName == "event") {
             out.bg = file->s;
+            // The transition sits next to the image it introduces. Without it
+            // the picture swaps in one frame instead of over trans.time.
+            const PsbValue* trans = state->get("trans");
+            if (trans && trans->isObject()) {
+                const PsbValue* method = trans->get("method");
+                if (method && method->isString()) out.transMethod = method->s;
+                const PsbValue* t = trans->get("time");
+                if (t) {
+                    if (t->kind == PsbValue::Kind::Double) out.transMs = (int)t->d;
+                    else if (t->kind == PsbValue::Kind::Int) out.transMs = (int)t->i;
+                }
+            }
+        }
         if (entryName == "face" || entryName == "msgwin" ||
             file->s.find("stand") != std::string::npos)
             out.face = file->s;
@@ -385,6 +400,49 @@ void collectSpriteRecursive(const PsbValue* v, SpriteRequest& req) {
     // The object itself may be a state ({ class: "character", redraw: {...} }).
     collectSpriteFromState(v, req);
     for (const auto& kv : v->obj) collectSpriteRecursive(&kv.second, req);
+}
+
+// Transition attached to a picture change. In the compiled scenario it lives
+// next to the image being introduced inside an `envupdate` payload, so the
+// per-line snapshot alone does not always carry it.
+struct BgTrans {
+    std::string method;
+    int ms = 0;
+};
+
+void collectBgTransFromState(const PsbValue* state, BgTrans* out) {
+    if (!state || !state->isObject() || !out) return;
+    const PsbValue* name = state->get("name");
+    if (!name || !name->isString()) return;
+    if (name->s != "stage" && name->s != "stage2" && name->s != "ev" && name->s != "event") return;
+    const PsbValue* redraw = state->get("redraw");
+    if (!redraw || !redraw->isObject()) return;
+    const PsbValue* image = redraw->get("imageFile");
+    if (!image || !image->isObject()) return;
+    const PsbValue* file = image->get("file");
+    if (!file || !file->isString()) return;
+    const PsbValue* trans = state->get("trans");
+    if (!trans || !trans->isObject()) return;
+    const PsbValue* method = trans->get("method");
+    if (!method || !method->isString() || method->s.empty()) return;
+    out->method = method->s;
+    const PsbValue* t = trans->get("time");
+    if (t) {
+        if (t->kind == PsbValue::Kind::Double) out->ms = (int)t->d;
+        else if (t->kind == PsbValue::Kind::Int) out->ms = (int)t->i;
+    }
+}
+
+void collectBgTransRecursive(const PsbValue* v, BgTrans* out) {
+    if (!v) return;
+    if (v->isArray()) {
+        if (v->size() >= 3) collectBgTransFromState(v->at(2), out);
+        for (const auto& child : v->arr) collectBgTransRecursive(&child, out);
+        return;
+    }
+    if (!v->isObject()) return;
+    collectBgTransFromState(v, out);
+    for (const auto& kv : v->obj) collectBgTransRecursive(&kv.second, out);
 }
 
 // A one-shot sound effect requested by a command row. The compiled scenario
@@ -514,6 +572,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             // the character sprite in effect at that moment is known.
             std::vector<SpriteRequest> spritePerText;
             std::map<size_t, std::vector<SeCue>> sePerText;
+            std::map<size_t, BgTrans> transPerText;
             {
                 const PsbValue* lines = scene.get("lines");
                 if (lines && lines->isArray()) {
@@ -547,6 +606,9 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                                 auto& bucket = sePerText[textIndex];
                                 for (const SeCue& c : cues) bucket.push_back(c);
                             }
+                            BgTrans tr;
+                            collectBgTransRecursive(&row, &tr);
+                            if (!tr.method.empty()) transPerText[textIndex] = tr;
                         }
                     }
                 }
@@ -555,8 +617,9 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             size_t textIndex = 0;
             std::string lastBgm;        // dedupe: one [playbgm] per track change
             double lastBgmVolume = -1.0;
+            std::string lastBg;         // dedupe: one Bg node per picture change
             std::map<std::string, std::string> lastLse;   // device -> current loop
-            int seCount = 0, lseCount = 0;
+            int seCount = 0, lseCount = 0, transCount = 0;
             for (const auto& text : texts->arr) {
                 if (!text.isArray() || text.size() < 3) continue;
                 std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
@@ -574,8 +637,17 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     if (!cues.bgm.empty()) { std::string r = resolver(cues.bgm); if (!r.empty()) cues.bgm = r; }
                     if (!cues.face.empty()) { std::string r = resolver(cues.face); if (!r.empty()) cues.face = r; }
                 }
-                if (!cues.bg.empty()) {
-                    KagNode n; n.type = KagType::Bg; n.storage = cues.bg; sc.nodes.push_back(n);
+                if (!cues.bg.empty() && cues.bg != lastBg) {
+                    BgTrans tr;
+                    tr.method = cues.transMethod;
+                    tr.ms = cues.transMs;
+                    auto it = transPerText.find(textIndex);
+                    if (it != transPerText.end()) tr = it->second;
+                    KagNode n; n.type = KagType::Bg; n.storage = cues.bg;
+                    n.transMethod = tr.method; n.transMs = tr.ms;
+                    sc.nodes.push_back(n);
+                    lastBg = cues.bg;
+                    if (!tr.method.empty() && tr.ms > 0) ++transCount;
                 }
                 // Music: the snapshot repeats the current track on every line,
                 // so only emit when it actually changes (otherwise the track
@@ -709,6 +781,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             }
             res.seCues += seCount;
             res.lseCues += lseCount;
+            res.transCues += transCount;
         }
 
         if (hasSelects) {

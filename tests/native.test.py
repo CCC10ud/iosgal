@@ -3120,6 +3120,35 @@ ok('audio.playSeLoop(verb.substr(4), storage, v);' in _bridge_mm and
    'audio.stopSeLoop(verb.substr(4), fadeMs > 0 ? fadeMs : 250);' in _bridge_mm,
    "lse：桥接层把 playlse/playlse2/stoplse 路由到设备通道")
 
+# ---- 转场：70 730 次 crossfade/universal/mosaic/ripple 不能再是硬切 ----
+ok('std::string transMethod;' in read("native/Engine/KagEngine.hpp") and
+   'int transMs = 0;' in read("native/Engine/KagEngine.hpp") and
+   'pendingTrans = n.transMethod;' in _kag_peek and
+   'pendingTransMs = n.transMs;' in _kag_peek and
+   's.transMethod = pendingTrans; s.transMs = pendingTransMs;' in _kag_peek,
+   "转场：节点上的 method/time 经 settle 传给 Bg 节点，再由 Step 带出")
+ok('struct BgTrans {' in _scn_cpp and
+   'void collectBgTransFromState(const PsbValue* state, BgTrans* out) {' in _scn_cpp and
+   'if (!tr.method.empty()) transPerText[textIndex] = tr;' in _scn_cpp and
+   'if (!cues.bg.empty() && cues.bg != lastBg) {' in _scn_cpp and
+   'res.transCues += transCount;' in _scn_cpp,
+   "转场：envupdate 里采 trans，按行记录，且背景同图不再重复发 Bg 节点")
+ok('@"trans": ToNS(s.transMethod),' in _bridge_mm and
+   '@"transMs": @(s.transMs)' in _bridge_mm,
+   "转场：桥接把 trans/transMs 交给平台层")
+_gvc = read("ios-native/GalBoxNative/GameViewController.swift")
+ok('private let bgNextView = UIImageView()' in _gvc and
+   'private func applyBackground(_ name: String, trans: String, ms: Int) {' in _gvc and
+   'guard name != bgCurrentName else { return }' in _gvc and
+   'UIView.animate(withDuration: duration, delay: 0,' in _gvc and
+   'self.bgView.image = img\n            self.bgNextView.image = nil' in _gvc,
+   "转场：Swift 侧双缓冲交叉淡变，同图直接返回，结束后回写底层")
+ok('private var bgImageCache: [String: UIImage] = [:]' in _gvc and
+   'if let hit = bgImageCache[name] { return hit }' in _gvc,
+   "转场：背景图带缓存，避免每次切图重新解码 1080p")
+ok('applyBackground(bg, trans: raw["trans"] as? String ?? "",' in _gvc,
+   "转场：每行渲染把引擎给的 trans 传进背景层")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
