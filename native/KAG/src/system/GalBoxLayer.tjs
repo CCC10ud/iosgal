@@ -50,8 +50,18 @@ class Layer
 	{
 		if (GalBoxVisual === void) return;
 		if (_gid < 0) return;
-		GalBoxVisual.setLayer(_gid, _parId, left, top, width, height, opacity,
-			visible ? 1 : 0);
+		// visible 的读必须包 try：官方 AnimationLayer.tjs:1206 用
+		// `property visible { getter(){ return super.visible; } }` 覆写了它，
+		// 而脚本类的 super 代理取不到父类用 `var` 声明的成员（M2e-33 同型的
+		// 已知缺口）。M1 这一层只是记录数据，不能因为「读一眼可见性」就把
+		// 整条官方启动链顶死（首轮 CI 46262643941 就是这么红的）。
+		var vis = 1;
+		try {
+			if (!visible) vis = 0;
+		} catch (e) {
+			vis = 1;
+		}
+		GalBoxVisual.setLayer(_gid, _parId, left, top, width, height, opacity, vis);
 	}
 
 	// M2E14_BEGIN —— M2e-14 负向对照（NOHITTYPE）按此标记整段删除

@@ -3359,6 +3359,9 @@ ok("par !== null" in _layer_tjs and "new Layer(null, null)" in read("native/KAG/
    "M1：父层为 null 的无窗口实例（官方 KAGLayer(null,null) 写法）不会取空成员崩溃")
 ok('grep -qE "^[[:space:]]*return;[[:space:]]*$"' in _tjs_build,
    "M1：NOLVOID 夹具按整行裸 return 判翻转，不被新增的空守卫假红")
+ok("try {" in _layer_tjs and "if (!visible) vis = 0;" in _layer_tjs and
+   "} catch (e) {" in _layer_tjs,
+   "M1：读 visible 包 try —— 官方 AnimationLayer 的 super.visible 缺口不许顶死启动链")
 ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
    "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
 ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and
