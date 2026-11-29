@@ -126,13 +126,16 @@ int main(int argc, char **argv) {
     if (!demo) return Fail("visual demo returned NULL", NULL);
     if (!Has(demo, "\"droppedOps\":0")) return Fail("demo dropped ops", demo);
     if (Count(demo, "\"seq\":") != 3) return Fail("demo should build exactly 3 layers", demo);
-    if (!Has(demo, "\"id\":2,\"parent\":1,\"left\":160.00,\"top\":120.00,\"width\":960.00,\"height\":480.00"))
-        return Fail("demo box geometry/parent wrong", demo);
+    // 图层 id 是**进程内递增**的（本场景前面已经分配过 4 个），判据不能写死 2/3，
+    // 只能按几何与父子关系核对：子层 160,120,960,480、页脚 620 处 opacity 200。
+    if (!Has(demo, "\"left\":160.00,\"top\":120.00,\"width\":960.00,\"height\":480.00"))
+        return Fail("demo box geometry wrong", demo);
+    if (!Has(demo, "\"left\":0.00,\"top\":620.00,\"width\":1280.00,\"height\":100.00,\"opacity\":200,"))
+        return Fail("demo footer geometry/opacity lost", demo);
+    // 子层必须挂在某个已存在图层上（parent >= 0），页脚挂在窗口根（-1）。
+    if (Count(demo, "\"parent\":-1") != 2) return Fail("demo root layers wrong", demo);
     if (!Has(demo, "\"kind\":\"drawText\",\"x\":40.00,\"y\":40.00,\"color\":16777215,\"text\":\"GalBox M1b "))
         return Fail("demo text op missing", demo);
-    // 半透明页脚：opacity 200 必须原样送出去（渲染层要按 alpha 合成）
-    if (!Has(demo, "\"id\":3,\"parent\":-1,\"left\":0.00,\"top\":620.00,\"width\":1280.00,\"height\":100.00,\"opacity\":200,"))
-        return Fail("demo footer opacity lost", demo);
     GalBoxTJS2Free(demo);
 
     GalBoxTJS2Uninstall();
