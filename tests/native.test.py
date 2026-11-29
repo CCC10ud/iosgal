@@ -3306,7 +3306,8 @@ ok("error_.block = WideToUtf8(e.GetBlockName());" in _tjs_rt_cpp and
    "error_.message = \"script not found: \" + path;" in _tjs_rt_cpp,
    "M0：缺脚本按失败返回并报路径，不静默当空脚本执行")
 ok("impl_->roots.clear();" in _tjs_rt_cpp and
-   _tjs_rt_cpp.index("impl_->roots.clear();") < _tjs_rt_cpp.index("delete impl_->engine;"),
+   "impl_->engine->Release();" in _tjs_rt_cpp and
+   _tjs_rt_cpp.index("impl_->roots.clear();") < _tjs_rt_cpp.index("impl_->engine->Release();"),
    "M0：root 先于引擎释放，避免悬空引用计数")
 ok("MemoryStream : public tTJSBinaryStream" in _tjs_rt_cpp and
    "CompileScript" in _tjs_rt_cpp and "LoadByteCode" in _tjs_rt_cpp,
