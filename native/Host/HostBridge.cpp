@@ -1521,7 +1521,7 @@ static const char *kVisualDemoUTF8 =
     "GalBoxVisual.fillRect(box, 0, 0, 960, 480, 0x2A4A6A, 255);\n"
     "GalBoxVisual.drawText(box, 40, 40, \"GalBox M1b 场景图\", 0xFFFFFF);\n"
     "var foot = GalBoxVisual.allocLayer();\n"
-    "GalBoxVisual.setLayer(foot, -1, 0, 620, 1280, 100, 255, 1);\n"  // BREAK: 透明页脚改成不透明
+    "GalBoxVisual.setLayer(foot, -1, 0, 620, 1280, 100, 200, 1);\n"
     "GalBoxVisual.fillRect(foot, 0, 0, 1280, 100, 0x000000, 255);\n";
 
 extern "C" char *GalBoxTJS2RunVisualDemo(void) {
