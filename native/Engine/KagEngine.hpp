@@ -18,7 +18,7 @@ namespace galbox {
 enum class KagType {
     Say, Narr, Label, Choice, Jump, CondJump, Bg, Image,
     Wait, PageClear, ClearText, SetVar, End, Noop, Unknown,
-    Select, MacroDef, Call, Return, Erase, ResetVars, Meta
+    Select, MacroDef, Call, Return, Erase, ResetVars, Meta, Anim
 };
 
 // Inline text formatting runs (KAG [font]/[color]/[ruby]/[size]/[b]/[i]/[u]).
@@ -49,6 +49,13 @@ struct KagNode {
     // is why every background change used to be an instant cut.
     std::string transMethod;
     int transMs = 0;
+    // Keyframe animation for this line, encoded as
+    //   "prop,from,to,ms,kind,amp" (';' between entries).
+    // The compiled scenario animates sprite/bg properties over time (14 327
+    // MoveAction tracks); without this the layer only ever jumps to the last
+    // value of the track.
+    std::string animSprite;     // character layer: xpos/ypos/zoomx/zoomy/fade
+    std::string animBg;         // background layer: zoomx/zoomy/visvalue
     // Character sprite request, encoded as "file|dress|face|pose" where file
     // is a .stand name ("芳乃.stand"), dress/face/pose come from the
     // compiled scenario's envupdate command. Empty when no sprite applies.
@@ -102,6 +109,8 @@ struct Step {
     std::string layer;        // character layer id
     std::string transMethod;  // transition for the picture above, "" = hard cut
     int transMs = 0;
+    std::string animSprite;   // keyframe animation for the character layer
+    std::string animBg;       // keyframe animation for the background layer
     std::string spriteParams; // pending character sprite: "file|dress|face|pose"
     std::string message;
     bool visited = false;

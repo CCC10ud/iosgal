@@ -3149,6 +3149,45 @@ ok('private var bgImageCache: [String: UIImage] = [:]' in _gvc and
 ok('applyBackground(bg, trans: raw["trans"] as? String ?? "",' in _gvc,
    "转场：每行渲染把引擎给的 trans 传进背景层")
 
+# ---- 关键帧动画：14 327 条 MoveAction 不能再变成瞬移 ----
+_kag_hpp = read("native/Engine/KagEngine.hpp")
+ok('Meta, Anim' in _kag_hpp and
+   'std::string animSprite;' in _kag_hpp and
+   'std::string animBg;' in _kag_hpp,
+   "动画：KagNode/Step 各带 sprite/bg 两条动画载荷，节点类型新增 Anim")
+ok('case KagType::Anim:' in _kag_peek and
+   'if (n.layer == "bg") pendingAnimBg = n.text;' in _kag_peek and
+   's.animSprite = pendingAnimSprite; s.animBg = pendingAnimBg;' in _kag_peek,
+   "动画：Anim 节点按层分流，并经 fillEffects 交给 Step")
+ok('void collectAnimFromAction(const PsbValue* action,' in _scn_cpp and
+   'double numOf(const PsbValue* v, bool* ok) {' in _scn_cpp and
+   'if (prop != "xpos" && prop != "ypos" && prop != "zoomx" && prop != "zoomy" &&' in _scn_cpp and
+   'if (handler->s == "SinAction") seg.kind = "sin";' in _scn_cpp and
+   'if (seg.kind == "sin" || seg.kind == "rand") {' in _scn_cpp,
+   "动画：解析 action 轨道（位置/缩放/透明度，Move/Sin/Random 三种 handler）")
+ok('void collectAnimFromState(const PsbValue* state,' in _scn_cpp and
+   'if (isStage)' in _scn_cpp and
+   'std::map<std::string, double> lastSpriteVals, lastBgVals;' in _scn_cpp and
+   'collectAnimRecursive(&row, &lastSpriteVals, &lastBgVals,' in _scn_cpp and
+   'res.animCues += animCount;' in _scn_cpp,
+   "动画：按行采集，记住每层上一帧的值（from 是玩家真正看到的值）")
+ok('std::snprintf(buf, sizeof(buf), "%s,%.2f,%.2f,%d,%s,%.2f",' in _scn_cpp and
+   'an.type = KagType::Anim; an.layer = "sprite";' in _scn_cpp and
+   'an.type = KagType::Anim; an.layer = "bg";' in _scn_cpp,
+   "动画：编码成 prop,from,to,ms,kind,amp 并挂到对应的层")
+ok('@"animSprite": ToNS(s.animSprite),' in _bridge_mm and
+   '@"animBg": ToNS(s.animBg),' in _bridge_mm,
+   "动画：桥接把 animSprite/animBg 交给平台层")
+ok('private func applyAnimation(_ encoded: String, to view: UIView,' in _gvc and
+   'private struct AnimSeg {' in _gvc and
+   'state[seg.prop] = seg.to' in _gvc and
+   'let unit = view.bounds.width / 1280.0' in _gvc and
+   'a.isAdditive = true' in _gvc,
+   "动画：Swift 按穷举状态插值 transform/alpha，SinAction 叠一层抖动")
+ok('if let a = raw["animSprite"] as? String, !a.isEmpty {' in _gvc and
+   'applyAnimation(a, to: fgView, state: &spriteAnimState)' in _gvc,
+   "动画：每行渲染把 sprite 动画应用到立绘层")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

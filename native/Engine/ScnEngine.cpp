@@ -2,6 +2,7 @@
 #include "ScnEngine.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace galbox {
@@ -445,7 +446,183 @@ void collectBgTransRecursive(const PsbValue* v, BgTrans* out) {
     for (const auto& kv : v->obj) collectBgTransRecursive(&kv.second, out);
 }
 
+// ---- keyframe animation -------------------------------------------------
+//
+// Every state object can carry an `action` array of property tracks:
+//
+//   ["xpos", 0],                                          static value
+//   ["xpos", [{"handler":"MoveAction","start":"@+50",
+//              "time":300,"value":"@"}], 1]                 keyframed
+//
+// The real package has 14 327 MoveAction tracks (slide in/out, camera push)
+// plus 314 SinAction (tremble) and 240 RandomAction. The engine used to apply
+// only the static value of the last track, so every movement was a teleport.
+//
+// We keep one running value per (scope, property) so `from` is the value the
+// layer actually shows, and encode the segment as
+//   "prop,from,to,ms,kind,amp"
+// (';' between segments). The platform interpolates from there.
+
+struct AnimSegment {
+    std::string prop;
+    double from = 0.0;
+    double to = 0.0;
+    int ms = 0;
+    std::string kind;   // move / sin / rand
+    double amp = 0.0;   // SinAction vibration amplitude
+};
+
+double animDefault(const std::string& prop) {
+    if (prop == "xpos" || prop == "ypos" || prop == "zpos") return 0.0;
+    return 100.0;   // zoomx / zoomy / fade / visvalue are percentages
+}
+
+double numOf(const PsbValue* v, bool* ok) {
+    if (!v) return 0.0;
+    if (v->kind == PsbValue::Kind::Double) { if (ok) *ok = true; return v->d; }
+    if (v->kind == PsbValue::Kind::Int) { if (ok) *ok = true; return (double)v->i; }
+    if (ok) *ok = false;
+    return 0.0;
+}
+
+// Delay in ms from "start" / "delay"; "@" and "@+N" both mean "as soon as the
+// previous frame ends", which for a single line is simply now.
+int animStartMs(const PsbValue* frame) {
+    const PsbValue* start = frame->get("start");
+    bool ok = false;
+    double v = numOf(start, &ok);
+    if (ok && v > 0) return (int)v;
+    const PsbValue* delay = frame->get("delay");
+    v = numOf(delay, &ok);
+    if (ok && v > 0) return (int)v;
+    return 0;
+}
+
+// Walk one `action` array. `last` holds the displayed value per property so
+// each segment starts where the previous one stopped.
+void collectAnimFromAction(const PsbValue* action,
+                           std::map<std::string, double>* last,
+                           std::vector<AnimSegment>* out) {
+    if (!action || !action->isArray()) return;
+    for (const auto& track : action->arr) {
+        if (!track.isArray() || track.size() < 2) continue;
+        const PsbValue* propV = track.at(0);
+        if (!propV || !propV->isString()) continue;
+        const std::string prop = propV->s;
+        if (prop != "xpos" && prop != "ypos" && prop != "zoomx" && prop != "zoomy" &&
+            prop != "fade" && prop != "visvalue")
+            continue;   // leveloffset / order / zpos are not layer transforms
+
+        auto cur = last->find(prop);
+        double from = (cur == last->end()) ? animDefault(prop) : cur->second;
+
+        // Find the keyframe list: an array whose first element is an object
+        // carrying a handler.
+        const PsbValue* frames = nullptr;
+        for (size_t i = 1; i < track.size(); ++i) {
+            const PsbValue* el = track.at(i);
+            if (el && el->isArray() && el->size() > 0 && el->at(0)->isObject()) {
+                frames = el;
+                break;
+            }
+        }
+        if (!frames) {
+            // Static value: remember it, no animation to play.
+            bool ok = false;
+            double v = numOf(track.at(1), &ok);
+            if (ok) (*last)[prop] = v;
+            continue;
+        }
+
+        for (size_t f = 0; f < frames->size(); ++f) {
+            const PsbValue* frame = frames->at(f);
+            if (!frame || !frame->isObject()) continue;
+            const PsbValue* handler = frame->get("handler");
+            if (!handler || !handler->isString()) continue;
+            bool tok = false;
+            double time = numOf(frame->get("time"), &tok);
+            if (!tok || time <= 0) continue;   // "wait" frames carry no time
+
+            AnimSegment seg;
+            seg.prop = prop;
+            seg.from = from;
+            seg.ms = animStartMs(frame) + (int)time;
+            seg.kind = "move";
+            if (handler->s == "SinAction") seg.kind = "sin";
+            else if (handler->s == "RandomAction") seg.kind = "rand";
+
+            if (seg.kind == "sin" || seg.kind == "rand") {
+                bool aok = false;
+                seg.amp = numOf(frame->get("vibration"), &aok);
+                seg.to = from + seg.amp;
+            } else {
+                bool vok = false;
+                double v = numOf(frame->get("value"), &vok);
+                if (!vok) continue;            // "@" / expression: leave as is
+                seg.to = v;
+            }
+            out->push_back(seg);
+            from = seg.to;                     // next frame continues from here
+            (*last)[prop] = seg.to;
+        }
+    }
+}
+
+std::string encodeAnim(const std::vector<AnimSegment>& segs) {
+    std::string s;
+    char buf[160];
+    for (const AnimSegment& seg : segs) {
+        if (!s.empty()) s += ';';
+        std::snprintf(buf, sizeof(buf), "%s,%.2f,%.2f,%d,%s,%.2f",
+                      seg.prop.c_str(), seg.from, seg.to, seg.ms,
+                      seg.kind.c_str(), seg.amp);
+        s += buf;
+    }
+    return s;
+}
+
+// Find every state with an action array inside a row and split them by layer:
+// class "stage" drives the background, everything else the character layer.
+void collectAnimFromState(const PsbValue* state,
+                          std::map<std::string, double>* lastSprite,
+                          std::map<std::string, double>* lastBg,
+                          std::vector<AnimSegment>* sprite,
+                          std::vector<AnimSegment>* bg) {
+    if (!state || !state->isObject()) return;
+    const PsbValue* action = state->get("action");
+    if (!action || !action->isArray() || action->size() == 0) return;
+    const PsbValue* cls = state->get("class");
+    const PsbValue* name = state->get("name");
+    bool isStage = (cls && cls->isString() && cls->s == "stage") ||
+                   (name && name->isString() &&
+                    (name->s == "stage" || name->s == "stage2" ||
+                     name->s == "ev" || name->s == "event"));
+    if (isStage)
+        collectAnimFromAction(action, lastBg, bg);
+    else
+        collectAnimFromAction(action, lastSprite, sprite);
+}
+
+void collectAnimRecursive(const PsbValue* v,
+                          std::map<std::string, double>* lastSprite,
+                          std::map<std::string, double>* lastBg,
+                          std::vector<AnimSegment>* sprite,
+                          std::vector<AnimSegment>* bg) {
+    if (!v) return;
+    if (v->isArray()) {
+        if (v->size() >= 3) collectAnimFromState(v->at(2), lastSprite, lastBg, sprite, bg);
+        for (const auto& child : v->arr)
+            collectAnimRecursive(&child, lastSprite, lastBg, sprite, bg);
+        return;
+    }
+    if (!v->isObject()) return;
+    collectAnimFromState(v, lastSprite, lastBg, sprite, bg);
+    for (const auto& kv : v->obj)
+        collectAnimRecursive(&kv.second, lastSprite, lastBg, sprite, bg);
+}
+
 // A one-shot sound effect requested by a command row. The compiled scenario
+
 // stores a *bare stem* ("☆抱く"); the archive keeps it as sound\<stem>.ogg.
 struct SeCue {
     std::string name;
@@ -573,6 +750,11 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             std::vector<SpriteRequest> spritePerText;
             std::map<size_t, std::vector<SeCue>> sePerText;
             std::map<size_t, BgTrans> transPerText;
+            // Keyframe animation per line. `lastSpriteVals` / `lastBgVals` keep
+            // the value each track currently shows so segments chain smoothly
+            // ("from" is what the player actually sees).
+            std::map<size_t, std::string> animSpritePerText, animBgPerText;
+            std::map<std::string, double> lastSpriteVals, lastBgVals;
             {
                 const PsbValue* lines = scene.get("lines");
                 if (lines && lines->isArray()) {
@@ -609,6 +791,20 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                             BgTrans tr;
                             collectBgTransRecursive(&row, &tr);
                             if (!tr.method.empty()) transPerText[textIndex] = tr;
+
+                            std::vector<AnimSegment> asp, abg;
+                            collectAnimRecursive(&row, &lastSpriteVals, &lastBgVals,
+                                                 &asp, &abg);
+                            if (!asp.empty()) {
+                                std::string& dst = animSpritePerText[textIndex];
+                                if (!dst.empty()) dst += ';';
+                                dst += encodeAnim(asp);
+                            }
+                            if (!abg.empty()) {
+                                std::string& dst = animBgPerText[textIndex];
+                                if (!dst.empty()) dst += ';';
+                                dst += encodeAnim(abg);
+                            }
                         }
                     }
                 }
@@ -619,7 +815,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             double lastBgmVolume = -1.0;
             std::string lastBg;         // dedupe: one Bg node per picture change
             std::map<std::string, std::string> lastLse;   // device -> current loop
-            int seCount = 0, lseCount = 0, transCount = 0;
+            int seCount = 0, lseCount = 0, transCount = 0, animCount = 0;
             for (const auto& text : texts->arr) {
                 if (!text.isArray() || text.size() < 3) continue;
                 std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
@@ -773,6 +969,24 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     sc.nodes.push_back(n);
                 }
 
+                // Keyframe animation that belongs to this line: slide-in,
+                // camera push, tremble. Emitted before the dialogue so the
+                // platform can start the motion when the line appears.
+                auto itS = animSpritePerText.find(textIndex - 1);
+                if (itS != animSpritePerText.end() && !itS->second.empty()) {
+                    KagNode an; an.type = KagType::Anim; an.layer = "sprite";
+                    an.text = itS->second;
+                    sc.nodes.push_back(an);
+                    ++animCount;
+                }
+                auto itB = animBgPerText.find(textIndex - 1);
+                if (itB != animBgPerText.end() && !itB->second.empty()) {
+                    KagNode an; an.type = KagType::Anim; an.layer = "bg";
+                    an.text = itB->second;
+                    sc.nodes.push_back(an);
+                    ++animCount;
+                }
+
                 KagNode n;
                 n.type = speaker.empty() ? KagType::Narr : KagType::Say;
                 n.who = speaker; n.text = zh;
@@ -782,6 +996,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             res.seCues += seCount;
             res.lseCues += lseCount;
             res.transCues += transCount;
+            res.animCues += animCount;
         }
 
         if (hasSelects) {

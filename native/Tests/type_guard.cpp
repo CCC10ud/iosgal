@@ -230,6 +230,19 @@ int main() {
     sr.seCues = sr.lseCues = 0;
     expect(sr.transCues == 3, "ScnResult counts transition cues as int");
 
+    // Keyframe animation payloads travel the same way.
+    st.animSprite = "xpos,0,150,300,move,0";
+    st.animBg = "zoomx,100,120,500,move,0";
+    expect(st.animSprite == "xpos,0,150,300,move,0" && !st.animBg.empty(),
+           "Step keeps sprite/bg animation payloads");
+    galbox::KagNode anim;
+    anim.type = galbox::KagType::Anim;
+    anim.layer = "sprite";
+    expect(anim.type == galbox::KagType::Anim && anim.layer == "sprite",
+           "KagType::Anim exists and carries its layer");
+    sr.animCues = 2;
+    expect(sr.animCues == 2, "ScnResult counts animation cues as int");
+
     std::printf("type guard: %s\n", g_fail == 0 ? "ALL PASS" : "HAS FAILURES");
     return g_fail == 0 ? 0 : 1;
 }

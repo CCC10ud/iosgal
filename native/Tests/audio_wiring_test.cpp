@@ -411,6 +411,27 @@ int selftest(const std::string& fixtures) {
         check(second.transMethod.empty() && second.transMs == 0, buf);
     }
 
+    // Keyframe animation reaches the Step, and each layer gets its own payload.
+    {
+        KagScript sc;
+        KagNode a1;
+        a1.type = KagType::Anim; a1.layer = "sprite"; a1.text = "xpos,0,150,300,move,0";
+        KagNode a2;
+        a2.type = KagType::Anim; a2.layer = "bg"; a2.text = "zoomx,100,120,500,move,0";
+        KagNode say;
+        say.type = KagType::Say; say.who = "x"; say.text = "一句";
+        sc.nodes = {a1, a2, say};
+
+        KagRuntime rt;
+        std::string aerr;
+        check(rt.load(sc, &aerr), "动画夹具脚本载入: " + aerr);
+        const Step s = rt.current();
+        std::snprintf(buf, sizeof(buf), "立绘动画 %s / 背景动画 %s",
+                      s.animSprite.c_str(), s.animBg.c_str());
+        check(s.animSprite == "xpos,0,150,300,move,0" &&
+              s.animBg == "zoomx,100,120,500,move,0", buf);
+    }
+
     std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
     return gFails ? 1 : 0;
 }
@@ -687,6 +708,10 @@ int fixRun(const std::string& packagePath) {
                           "真实 .scn 的背景：%d 个节点（%d 句对白，已按图像去重），其中 %d 个带转场",
                           bgNodes, res.textCount, transNodes);
             check(transNodes > 0 && bgNodes < res.textCount, buf);
+
+            std::snprintf(buf, sizeof(buf), "真实 .scn 的关键帧动画：%d 条（%d 句对白）",
+                          res.animCues, res.textCount);
+            check(res.animCues > 0, buf);
 
             gCues.clear();
             KagRuntime rt;

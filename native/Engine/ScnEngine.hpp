@@ -52,6 +52,7 @@ struct ScnResult {
     int seCues = 0;          // one-shot sound effects emitted ([playse])
     int lseCues = 0;         // ambient loop starts/stops emitted (lse/lse2/lse3)
     int transCues = 0;       // background changes that carry a transition
+    int animCues = 0;        // keyframed sprite/background animations emitted
 };
 
 // Parse a raw PSB/SCN blob and translate it into an executable KagScript.

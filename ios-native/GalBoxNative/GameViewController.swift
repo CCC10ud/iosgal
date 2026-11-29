@@ -20,6 +20,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
     private let bgNextView = UIImageView()
     private var bgCurrentName = ""
     private var bgImageCache: [String: UIImage] = [:]
+    // Live animation state per layer (xpos/ypos/zoomx/zoomy/fade/visvalue).
+    private var spriteAnimState: [String: Double] = [:]
+    private var bgAnimState: [String: Double] = [:]
     private let fgView = UIImageView()
     private let clockLabel = UILabel()
     private let nameLabel = UILabel()
@@ -367,6 +370,12 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         // marker belong to the old one.
         bgImageCache.removeAll()
         bgCurrentName = ""
+        spriteAnimState.removeAll()
+        bgAnimState.removeAll()
+        fgView.transform = .identity
+        fgView.alpha = 1
+        bgView.transform = .identity
+        bgView.alpha = 1
         let files = GBEngineBridge.fileList()
         let isTJS2 = GBEngineBridge.hasTJS2Startup()
         toast("包内 \(files.count) 个文件 · Kirikiri XP3")
@@ -472,6 +481,12 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         if let img = raw["image"] as? String, !img.isEmpty {
             applyCharacter(img, sprite: raw["sprite"] as? String ?? "")
         }
+        if let a = raw["animBg"] as? String, !a.isEmpty {
+            applyAnimation(a, to: bgView, state: &bgAnimState)
+        }
+        if let a = raw["animSprite"] as? String, !a.isEmpty {
+            applyAnimation(a, to: fgView, state: &spriteAnimState)
+        }
 
         if type == "Error" {
             showError(raw["message"] as? String ?? "未知引擎错误")
@@ -543,6 +558,78 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         }
         bgImageCache[name] = img
         return img
+    }
+
+    /// Keyframe animation, as emitted by the engine:
+    ///   "xpos,0,150,300,move,0;fade,100,0,300,move,0"
+    /// KAG coordinates live in the 1280x720 stage space, so both translation
+    /// and the shake amplitude are scaled by the view's width.
+    private struct AnimSeg {
+        let prop: String
+        let from: Double
+        let to: Double
+        let ms: Int
+        let kind: String
+        let amp: Double
+    }
+
+    private func parseAnimation(_ s: String) -> [AnimSeg] {
+        var out: [AnimSeg] = []
+        for chunk in s.split(separator: ";") {
+            let f = chunk.split(separator: ",").map(String.init)
+            guard f.count >= 6, let from = Double(f[1]), let to = Double(f[2]),
+                  let ms = Int(f[3]), let amp = Double(f[5]) else { continue }
+            out.append(AnimSeg(prop: f[0], from: from, to: to, ms: ms, kind: f[4], amp: amp))
+        }
+        return out
+    }
+
+    /// Animates a layer to the state the scenario asked for. The running
+    /// values are kept per layer, so a line that only moves `ypos` keeps the
+    /// `xpos` it already had instead of snapping back to zero.
+    private func applyAnimation(_ encoded: String, to view: UIView,
+                                state: inout [String: Double]) {
+        let segs = parseAnimation(encoded)
+        guard !segs.isEmpty else { return }
+        var duration = 0.0
+        var shake: AnimSeg?
+        for seg in segs {
+            if seg.kind == "sin" {
+                shake = seg          // tremble: oscillation on top of the pose
+                continue
+            }
+            state[seg.prop] = seg.to
+            duration = max(duration, Double(seg.ms) / 1000.0)
+        }
+
+        let unit = view.bounds.width / 1280.0
+        let tx = CGFloat(state["xpos"] ?? 0) * unit
+        let ty = CGFloat(state["ypos"] ?? 0) * unit
+        let sx = CGFloat((state["zoomx"] ?? 100) / 100.0)
+        let sy = CGFloat((state["zoomy"] ?? 100) / 100.0)
+        var target = CGAffineTransform(translationX: tx, y: ty)
+        target = target.scaledBy(x: sx, y: sy)
+        let alpha = CGFloat((state["fade"] ?? state["visvalue"] ?? 100) / 100.0)
+
+        let apply = {
+            view.transform = target
+            view.alpha = alpha
+        }
+        if duration > 0 {
+            UIView.animate(withDuration: duration, delay: 0,
+                           options: [.curveEaseInOut, .beginFromCurrentState,
+                                     .allowUserInteraction], animations: apply)
+        } else {
+            UIView.performWithoutAnimation(apply)
+        }
+
+        if let sh = shake, sh.ms > 0, sh.amp != 0 {
+            let a = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            a.values = [0, CGFloat(sh.amp) * unit, CGFloat(-sh.amp) * unit, 0]
+            a.duration = Double(sh.ms) / 1000.0
+            a.isAdditive = true
+            view.layer.add(a, forKey: "sin-shake")
+        }
     }
 
     /// Draws a character sprite.
@@ -844,6 +931,12 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
                 // A load jumps to an arbitrary line; the "already shown" marker
                 // must not make the restored background a no-op.
                 bgCurrentName = ""
+                spriteAnimState.removeAll()
+                bgAnimState.removeAll()
+                fgView.transform = .identity
+                fgView.alpha = 1
+                bgView.transform = .identity
+                bgView.alpha = 1
                 render(GBEngineBridge.currentStep())
                 toast("已读取槽位 \(i + 1)")
             } else { toast("读档失败：\(GBEngineBridge.lastError())") }
