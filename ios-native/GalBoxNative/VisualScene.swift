@@ -82,9 +82,20 @@ struct VisualScene: Decodable {
 
     /// 父层累积出的绝对原点。parent = -1 或父层不存在时归零（并限深度防环）。
     func absoluteOrigin(for layer: VisualLayer) -> CGPoint {
-        // BREAK: 故意不累加父链，验证 Swift 判据会红
-        _ = layer
-        return .zero
+        var lookup: [Int: VisualLayer] = [:]
+        for l in layers { lookup[l.id] = l }
+
+        var origin = CGPoint.zero
+        var current = layer.parent
+        var depth = 0
+        while current >= 0, depth < 32 {
+            guard let p = lookup[current] else { break }
+            origin.x += CGFloat(p.left) * 0  // BREAK: 父层 X 偏移被吞掉
+            origin.y += CGFloat(p.top)
+            current = p.parent
+            depth += 1
+        }
+        return origin
     }
 
     /// 图层在窗口坐标系里的绝对矩形（父链原点 + 自身 left/top）。
