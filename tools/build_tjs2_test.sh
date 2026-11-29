@@ -1790,4 +1790,35 @@ PYEOF
   fi
 fi
 
+# ---- M0（⑧ 第 0 步）：可复用 TJS2 虚拟机封装 ----------------------------
+# 与前面所有 M2 自测的区别：这里测的**不是**宿主对象绑定，而是「一个可以反复
+# 启停、能从注入的 reader 读脚本、异常收敛成结构、GC 根可控」的 VM 外壳。
+if [ -f "$ROOT/native/Engine/TJS2Runtime.cpp" ] && \
+   [ -f "$ROOT/native/Tests/tjs2_runtime_test.cpp" ]; then
+  echo "[tjs2] M0：编译 TJS2Runtime 封装"
+  if ! clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
+        -I"$STUB" -I"$SRC" -I"$ROOT/native/Engine" -include "$COMPAT" \
+        -c "$ROOT/native/Engine/TJS2Runtime.cpp" -o "$OUT/TJS2Runtime.o" \
+        2>"$OUT/runtime_m0.log"; then
+    echo "[tjs2] TJS2Runtime 编译失败:"; cat "$OUT/runtime_m0.log"; exit 1
+  fi
+  echo "[tjs2] TJS2Runtime.o OK"
+
+  if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
+        -I"$STUB" -I"$SRC" -I"$ROOT/native/Engine" -include "$COMPAT" \
+        "$ROOT/native/Tests/tjs2_runtime_test.cpp" "$OUT/TJS2Runtime.o" \
+        "$OUT/libtjs2.a" -lpthread -o "$OUT/tjs2test_m0" 2>"$OUT/link_m0.log"; then
+    OUTPUT_M0=$("$OUT/tjs2test_m0" 2>&1)
+    diag_crash "M0" "$?" "$OUT/tjs2test_m0"
+    echo "$OUTPUT_M0" | sed 's/^/[tjs2]   /'
+    if echo "$OUTPUT_M0" | grep -q "M0_RESULT=OK"; then
+      echo "[tjs2] M0 自测通过（启停 / 注入 reader / 异常收敛 / 字节码闭环 / GC 根 / pump）"
+    else
+      echo "[tjs2] M0 自测未通过"; exit 1
+    fi
+  else
+    echo "[tjs2] M0 自测链接失败:"; cat "$OUT/link_m0.log"; exit 1
+  fi
+fi
+
 exit 0

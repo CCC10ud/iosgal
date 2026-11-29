@@ -3285,6 +3285,42 @@ ok("buildFloatingButtons" in _gvc and "#selector(onSettings)" in _gvc and
    "#selector(onCGGallery)" in _gvc,
    "外装：设置与 CG 从悬浮按钮进入，9 个按钮的工具栏不再挤")
 
+# ---- ⑧ M0：可复用 TJS2 虚拟机封装 ----
+_tjs_rt_h = read("native/Engine/TJS2Runtime.hpp")
+_tjs_rt_cpp = read("native/Engine/TJS2Runtime.cpp")
+_tjs_rt_test = read("native/Tests/tjs2_runtime_test.cpp")
+_tjs_build = read("tools/build_tjs2_test.sh")
+_tjs_ios = read("tools/build_tjs2_ios.sh")
+
+ok(all(k in _tjs_rt_h for k in ("bool start(StorageReader", "void stop()",
+                                "execFile", "execBytecode", "retainRoot",
+                                "void collectGarbage()", "int pump()")),
+   "M0：运行时外壳有明确启停、注入式读脚本、字节码、GC 根与事件循环桩")
+ok("StorageReader" in _tjs_rt_h and "std::function<bool(const std::string& path" in _tjs_rt_h,
+   "M0：脚本正文经 StorageReader 注入，VM 不直接碰文件系统")
+ok("catch (eTJSScriptError& e)" in _tjs_rt_cpp and
+   "error_.line = static_cast<int>(e.GetSourceLine());" in _tjs_rt_cpp and
+   "e.GetTrace()" in _tjs_rt_cpp,
+   "M0：脚本异常收敛成 block/line/trace，不让 C++ 异常穿到调用方")
+ok("error_.block = WideToUtf8(e.GetBlockName());" in _tjs_rt_cpp and
+   "error_.message = \"script not found: \" + path;" in _tjs_rt_cpp,
+   "M0：缺脚本按失败返回并报路径，不静默当空脚本执行")
+ok("impl_->roots.clear();" in _tjs_rt_cpp and
+   _tjs_rt_cpp.index("impl_->roots.clear();") < _tjs_rt_cpp.index("delete impl_->engine;"),
+   "M0：root 先于引擎释放，避免悬空引用计数")
+ok("MemoryStream : public tTJSBinaryStream" in _tjs_rt_cpp and
+   "CompileScript" in _tjs_rt_cpp and "LoadByteCode" in _tjs_rt_cpp,
+   "M0：字节码编译与加载走内存流，不落盘")
+ok("M0_RESULT=OK" in _tjs_rt_test and
+   all(k in _tjs_rt_test for k in ("GC 后 root 仍拿到 keepme", "pump hook 收到 tick=3",
+                                   "第二次 start 成功", "缺失脚本按失败返回")),
+   "M0：自测覆盖启停/注入/异常/字节码/GC 根/pump 六条判据")
+ok("tjs2_runtime_test.cpp" in _tjs_build and "TJS2Runtime.cpp" in _tjs_build and
+   "M0_RESULT=OK" in _tjs_build,
+   "M0：Linux/macOS 自测脚本真编译并运行封装测试")
+ok("TJS2Runtime.cpp" in _tjs_ios and "TJS2Runtime_ios.o" in _tjs_ios,
+   "M0：iOS 交叉编译也把封装编成 arm64 目标文件")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

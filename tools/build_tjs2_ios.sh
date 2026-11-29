@@ -71,6 +71,16 @@ if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
 fi
 echo "[tjs2-ios] HostBridge_ios.o OK (M1c)"
 
+# M0（⑧ 第 0 步）：可复用 VM 外壳。M1 的宿主对象会挂到它上面，先保证这套
+# flags 下能编出 arm64 目标文件（不并进 libtjs2_ios.a，由 app 按需链接）。
+if [ -f "$ENGINE/TJS2Runtime.cpp" ]; then
+  if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
+        -c "$ENGINE/TJS2Runtime.cpp" -o "$OUT/TJS2Runtime_ios.o" 2>"$OUT/runtime_ios.log"; then
+    echo "[tjs2-ios] TJS2Runtime.cpp iOS 编译失败:"; cat "$OUT/runtime_ios.log"; exit 1
+  fi
+  echo "[tjs2-ios] TJS2Runtime_ios.o OK (M0)"
+fi
+
 # 架构硬校验：必须是 Mach-O arm64，杜绝"编出来却是 x86_64"的假通过。
 ARCHINFO="$(file "${OBJS[0]}")"
 echo "[tjs2-ios] arch check: $ARCHINFO"
