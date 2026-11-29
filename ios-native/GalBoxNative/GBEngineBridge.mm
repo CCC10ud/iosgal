@@ -138,6 +138,9 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     gScriptLoaded = gRuntime.loadText(ToStd(ksText), &err) ? YES : NO;
     if (!gScriptLoaded) { SetError(err); return NO; }
     gLastError = @"";
+    // `current()` already shows the first line, so its successor's voice is
+    // what has to be ready by the time the player taps.
+    [self prefetchNextVoice];
     return YES;
 }
 
@@ -179,6 +182,7 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     gScriptLoaded = gRuntime.load(res.script, &err) ? YES : NO;
     if (!gScriptLoaded) { SetError(err); return NO; }
     gLastError = @"";
+    [self prefetchNextVoice];
     return YES;
 }
 
@@ -220,6 +224,7 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         }
     }
     gLastError = @"";
+    [self prefetchNextVoice];
     return YES;
 }
 
@@ -297,12 +302,16 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
 
 + (NSDictionary<NSString *, id> *)advance {
     if (!gScriptLoaded) return @{@"type": @"Error", @"message": @"剧本未载入"};
-    return StepToDict(gRuntime.advance());
+    NSDictionary *step = StepToDict(gRuntime.advance());
+    [self prefetchNextVoice];
+    return step;
 }
 
 + (NSDictionary<NSString *, id> *)choose:(NSInteger)index {
     if (!gScriptLoaded) return @{@"type": @"Error", @"message": @"剧本未载入"};
-    return StepToDict(gRuntime.choose((int)index));
+    NSDictionary *step = StepToDict(gRuntime.choose((int)index));
+    [self prefetchNextVoice];
+    return step;
 }
 
 + (NSString *)saveState {
@@ -479,8 +488,7 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
 }
 
 + (void)attachAudioToPackage {
-    galbox::AudioSystem &audio = galbox::AudioSystem::instance();
-    // 打一行设备日志：既方便真机排查，也让 CI 能在二进制里用 strings 找到
+    galbox::AudioSystem &audio = galbox::AudioSystem::instance();    // 打一行设备日志：既方便真机排查，也让 CI 能在二进制里用 strings 找到
     // GBAUDIO_V1_LIBOPUS_STB（证明音频层不是「编过但被 dead_strip 丢掉」）。
     NSLog(@"[GalBox][audio] audio layer attached: %s", galbox_audio_build_tag());
     // The loader reads straight out of the open archive; when no package is
@@ -496,6 +504,15 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
         return gArchive.read(path, out, &err);
     });
     gRuntime.setAudioSink(&HandleAudioCue);
+}
+
++ (void)prefetchNextVoice {
+    // Look ahead to the next not-yet-executed [playvoice] and decode it now.
+    // The storage string is passed through untouched: playVoice() will ask for
+    // exactly that name, and the preload cache is keyed on it.
+    const std::string next = gRuntime.peekNextVoice();
+    if (next.empty()) return;
+    galbox::AudioSystem::instance().preloadVoice(next);
 }
 
 + (NSInteger)renderAudio:(float *)buffer frames:(NSInteger)frames {
@@ -560,6 +577,7 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
 + (void)stopAllAudio {}
 + (void)setMasterVolume:(double)volume {}
 + (double)masterVolume { return 1.0; }
++ (void)prefetchNextVoice {}
 
 #endif
 

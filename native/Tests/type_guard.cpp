@@ -50,6 +50,9 @@ using SetMasterVolumeSig = void (AudioSystem::*)(float);
 using RenderSig = void (AudioSystem::*)(float *, int);
 using StopAllSig = void (AudioSystem::*)();
 using SnapshotSig = Snapshot (AudioSystem::*)() const;
+using PreloadVoiceSig = bool (AudioSystem::*)(const std::string &);
+using CrossfadeSig = void (AudioSystem::*)(int);
+using ClearSeCacheSig = void (AudioSystem::*)();
 
 static_assert(std::is_same<decltype(static_cast<PlayBgmSig>(&AudioSystem::playBgm)),
                            PlayBgmSig>::value,
@@ -84,6 +87,20 @@ static_assert(std::is_same<decltype(static_cast<StopAllSig>(&AudioSystem::stopAl
 static_assert(std::is_same<decltype(static_cast<SnapshotSig>(&AudioSystem::snapshot)),
                            SnapshotSig>::value,
               "snapshot() const 签名变了");
+static_assert(std::is_same<decltype(static_cast<PreloadVoiceSig>(&AudioSystem::preloadVoice)),
+                           PreloadVoiceSig>::value,
+              "preloadVoice 签名变了：桥接层用运行时给的 storage 直接预解码");
+static_assert(std::is_same<decltype(static_cast<CrossfadeSig>(&AudioSystem::setCrossfadeMs)),
+                           CrossfadeSig>::value,
+              "setCrossfadeMs 签名变了");
+static_assert(std::is_same<decltype(static_cast<ClearSeCacheSig>(&AudioSystem::clearSeCache)),
+                           ClearSeCacheSig>::value,
+              "clearSeCache() 签名变了");
+
+// 运行时把「下一句的语音」交给桥接层预解码，返回值必须是 std::string 且可 const 调用。
+static_assert(std::is_same<decltype(std::declval<const galbox::KagRuntime &>().peekNextVoice()),
+                           std::string>::value,
+              "KagRuntime::peekNextVoice() 必须 const 且返回 std::string");
 
 // 资源加载器与 KAG 音频回调的类型也必须逐字一致——桥接层把捕获了 gArchive
 // 的 lambda 直接塞给 setResourceLoader，把静态函数塞给 setAudioSink。
@@ -106,6 +123,10 @@ static_assert(std::is_same<decltype(std::declval<const Snapshot &>().se), int>::
               "Snapshot::se 必须是 int");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().seCache), int>::value,
               "Snapshot::seCache 必须是 int");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmSliLoop), bool>::value,
+              "Snapshot::bgmSliLoop 必须是 bool");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmGain), float>::value,
+              "Snapshot::bgmGain 必须是 float");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmSeconds), double>::value,
               "Snapshot::bgmSeconds 必须是 double");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().lastError), std::string>::value,

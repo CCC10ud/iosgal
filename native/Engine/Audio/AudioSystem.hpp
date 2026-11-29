@@ -43,6 +43,20 @@ public:
     bool playVoice(const std::string& name, float volume);
     void stopVoice(int fadeMs = 0);
 
+    // Decodes a voice line now and keeps it for the next playVoice() call. The
+    // bridge calls this right after a line is shown, while the previous voice
+    // is still playing: a tap then costs nothing instead of ~7 ms of Vorbis
+    // decode on the main thread. Only the newest line is kept (voice files are
+    // unique per line, so a cache would only ever hold one useful entry).
+    bool preloadVoice(const std::string& name);
+    void clearVoiceCache();
+
+    // Cross-fade applied when playBgm swaps to a different track with fadeMs
+    // == 0. Without it the cut between two tracks is a hard step in the
+    // waveform, which is the "click" heard when a scene changes music.
+    void setCrossfadeMs(int ms);
+    int crossfadeMs() const;
+
     bool playSe(const std::string& name, float volume);
     void stopSe(int fadeMs = 0);
 
@@ -71,6 +85,13 @@ public:
         bool voice = false;
         int se = 0;
         int seCache = 0;             // decoded sound effects held in memory
+        bool bgmSliLoop = false;     // `.sli` intro/loop region is in use
+        bool bgmCrossfade = false;   // an outgoing track is still fading out
+        float bgmGain = 0.0f;        // current gain of the new track during a fade
+        float bgmPrevGain = 0.0f;    // gain of the outgoing track during a fade
+        double bgmLoopFrom = 0.0;    // seconds
+        double bgmLoopTo = 0.0;
+        int64_t bgmSeams = 0;        // jumps back to the loop start so far
         std::string bgmName;
         std::string voiceName;
         double bgmSeconds = 0.0;
@@ -106,6 +127,7 @@ private:
     };
 
     void startFadeOut(Channel& ch, int fadeMs);
+    void applySliLoop(const std::string& name, class OpusTrack* track);
     int mixChannel(Channel& ch, float* out, int frames, float* scratch);
     void tickFade(Channel& ch, int frames);
     Channel* takeSeSlot();
@@ -116,11 +138,16 @@ private:
     mutable std::mutex mutex_;
     ResourceLoader loader_;
     Channel bgm_;
+    Channel bgmPrev_;          // outgoing track during a cross-fade
     Channel voice_;
     std::vector<Channel> se_;
     std::unordered_map<std::string, SeClip> seClips_;
     std::list<std::string> seOrder_;
     size_t seClipBytes_ = 0;
+    // Decoded next voice line, kept until it is played (or replaced).
+    std::string voicePreName_;
+    std::shared_ptr<const std::vector<float>> voicePrePcm_;
+    int crossfadeMs_ = 250;
     uint64_t nextStart_ = 0;
     float master_ = 1.0f;
     std::string err_;

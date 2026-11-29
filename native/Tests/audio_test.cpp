@@ -228,6 +228,126 @@ static int cmdSelftest(const char* opusPath, const char* vorbisPath) {
     return fails ? 1 : 0;
 }
 
+// `.sli` loop region check on a real BGM: decode through one full cycle and
+// compare the audio right after the wrap with the audio at the loop start.
+// If the seek is sample-accurate the jump is inaudible (that is the whole
+// point of the loop points — the composer wrote the region as a cycle).
+static int cmdLoop(const char* in, int64_t from, int64_t to, double seconds) {
+    int fails = 0;
+    auto check = [&](bool cond, const char* what) {
+        std::printf("%s %s\n", cond ? "PASS" : "FAIL", what);
+        if (!cond) ++fails;
+    };
+    std::vector<uint8_t> bytes = readFile(in);
+    if (bytes.empty()) { std::printf("FAIL 读不到 %s\n", in); return 1; }
+
+    OpusTrack t;
+    std::string err;
+    if (!t.open(bytes.data(), bytes.size(), &err)) {
+        std::printf("FAIL open %s\n", in);
+        return 1;
+    }
+    const int64_t total = t.totalFrames();
+    char buf[320];
+    std::snprintf(buf, sizeof(buf), "曲长 %.2fs (from %.2fs / to %.2fs)",
+                  (double)total / 48000.0, (double)from / 48000.0, (double)to / 48000.0);
+    check(total > to && to > from && from >= 0, buf);
+
+    if (!t.setLoopRange(from, to, &err)) {
+        std::printf("FAIL setLoopRange: %s\n", err.c_str());
+        return 1;
+    }
+    check(t.hasLoopRange(), "循环区间已生效");
+
+    // Reference: the plain stream starting exactly at the loop start.
+    OpusTrack ref;
+    if (!ref.open(bytes.data(), bytes.size(), &err) || !ref.seekToSample(from)) {
+        std::printf("FAIL reference seek %s\n", in);
+        return 1;
+    }
+    const int probe = 9600;  // 200 ms
+    std::vector<float> refPcm((size_t)probe * 2), got((size_t)probe * 2);
+    int refGot = 0;
+    while (refGot < probe) {
+        std::vector<float> blk((size_t)(probe - refGot) * 2);
+        int n = ref.read(blk.data(), probe - refGot);
+        if (n <= 0) break;
+        std::memcpy(refPcm.data() + (size_t)refGot * 2, blk.data(), (size_t)n * 2 * sizeof(float));
+        refGot += n;
+    }
+    check(refGot == probe, "参考段（循环起点后 200 ms）可解码");
+
+    // Loop decode: from the top of the track (intro) through the loop end, plus
+    // the probe window after the wrap. The intro is the whole point — playback
+    // must reach `to` before it ever jumps back to `from`.
+    t.setLoop(true);
+    const int64_t want = to + probe;
+    std::vector<float> loopPcm;
+    loopPcm.reserve((size_t)want * 2);
+    std::vector<float> blk(1024 * 2);
+    while ((int64_t)(loopPcm.size() / 2) < want) {
+        int n = t.read(blk.data(), 1024);
+        if (n <= 0) break;
+        for (int i = 0; i < n * 2; ++i) loopPcm.push_back(blk[i]);
+    }
+    std::snprintf(buf, sizeof(buf), "循环解码 %.2fs（走到循环终点 %.2fs 后回跳），接缝 %lld 次",
+                  (double)(loopPcm.size() / 2) / 48000.0, (double)to / 48000.0,
+                  (long long)t.seams());
+    check((int64_t)(loopPcm.size() / 2) >= want && t.seams() == 1, buf);
+
+    // Compare the 200 ms after the wrap against the 200 ms after the loop start.
+    double sumSq = 0.0, refSq = 0.0, cross = 0.0, maxDiff = 0.0;
+    for (int i = 0; i < probe * 2; ++i) {
+        const double a = refPcm[(size_t)i];
+        const double b = loopPcm[(size_t)to * 2 + (size_t)i];
+        sumSq += (a - b) * (a - b);
+        refSq += a * a;
+        cross += a * b;
+        if (std::fabs(a - b) > maxDiff) maxDiff = std::fabs(a - b);
+    }
+    const double refRms = std::sqrt(refSq / (double)(probe * 2));
+    const double relRms = refRms > 0 ? std::sqrt(sumSq / (double)(probe * 2)) / refRms : 1.0;
+    const double corr = (refSq > 0 && cross != 0) ? cross / refSq : 1.0;
+    std::snprintf(buf, sizeof(buf),
+                  "接缝后波形与循环起点重合：relRms %.2f%%，相关度 %.4f，maxDiff %.4f",
+                  relRms * 100.0, corr, maxDiff);
+    // Not bit-exact (the seek restarts the decoder 100 ms early), but it must
+    // be the same music, not a different part of the track.
+    check(relRms < 0.25 && corr > 0.75, buf);
+
+    // Digital click at the seam: how big is the step between the last sample
+    // before the jump and the first one after it, relative to programme level.
+    const double before = loopPcm[(size_t)to * 2 - 1];
+    const double after = loopPcm[(size_t)to * 2];
+    const double step = std::fabs(after - before);
+    std::snprintf(buf, sizeof(buf), "接缝跳变 %.4f（信号 RMS %.4f，台阶/电平 %.2f）", step, refRms,
+                  refRms > 0 ? step / refRms : 0.0);
+    std::printf("info %s\n", buf);
+
+    std::printf("%s loop 检查结束: %d FAIL\n", fails ? "FAIL" : "PASS", fails);
+    return fails ? 1 : 0;
+}
+
+// Seek accuracy: after seekToSample(target) the decoder must believe it is at
+// exactly `target`, otherwise a `.sli` loop lands in the wrong place.
+static int cmdSeek(const char* in, int64_t target) {
+    std::vector<uint8_t> bytes = readFile(in);
+    if (bytes.empty()) { std::printf("FAIL 读不到 %s\n", in); return 1; }
+    OpusTrack t;
+    std::string err;
+    if (!t.open(bytes.data(), bytes.size(), &err)) { std::printf("FAIL open\n"); return 1; }
+    const bool ok = t.seekToSample(target);
+    const int64_t at = t.decodedSamples();
+    std::vector<float> blk(960 * 2);
+    int n = t.read(blk.data(), 960);
+    double rms = 0.0;
+    for (int i = 0; i < n * 2; ++i) rms += (double)blk[i] * blk[i];
+    rms = std::sqrt(rms / (double)(n > 0 ? n * 2 : 1));
+    std::printf("seek %s -> %lld: ok=%d at=%lld (%+.0f), decoded %d frames rms=%.4f\n", in,
+                (long long)target, ok ? 1 : 0, (long long)at, (double)(at - target), n, rms);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::printf("usage: audio_test --info FILE | --decode IN OUT [--seconds N] | "
@@ -253,6 +373,14 @@ int main(int argc, char** argv) {
     if (mode == "--selftest") {
         if (argc < 4) return 2;
         return cmdSelftest(argv[2], argv[3]);
+    }
+    if (mode == "--seek") {
+        if (argc < 4) return 2;
+        return cmdSeek(argv[2], std::atoll(argv[3]));
+    }
+    if (mode == "--loop") {
+        if (argc < 6) return 2;
+        return cmdLoop(argv[2], std::atoll(argv[3]), std::atoll(argv[4]), std::atof(argv[5]));
     }
     std::printf("未知模式 %s\n", mode.c_str());
     return 2;

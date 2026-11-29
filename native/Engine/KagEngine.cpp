@@ -701,6 +701,19 @@ Step KagRuntime::settle() {
     return s;
 }
 
+std::string KagRuntime::peekNextVoice() const {
+    // Start after the line currently on screen (which is what the player is
+    // reading), not after pc_: pc_ may already sit on that line, and the line
+    // right after `load()` is `current()`.
+    int from = (current_.pc >= 0) ? current_.pc + 1 : pc_;
+    if (from < 0) from = 0;
+    for (size_t i = (size_t)from; i < script_.nodes.size(); ++i) {
+        const KagNode& n = script_.nodes[i];
+        if (n.audioVerb == "playvoice" && !n.audioStorage.empty()) return n.audioStorage;
+    }
+    return std::string();
+}
+
 void KagRuntime::record(const Step& s) {
     ensureVisited();
     if (s.pc >= 0 && s.pc < (int)visited_.size()) visited_[s.pc] = 1;

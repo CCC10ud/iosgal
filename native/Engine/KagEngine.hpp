@@ -143,6 +143,11 @@ public:
     // script advances; the host wires this to the mixer.
     void setAudioSink(AudioSink f) { audioSink_ = std::move(f); }
     bool hasAudioSink() const { return static_cast<bool>(audioSink_); }
+
+    // Storage of the next [playvoice] that has not been executed yet, or "".
+    // The host uses it to decode that line in the background of the current
+    // line, so the tap that shows the next line does not stall on Vorbis.
+    std::string peekNextVoice() const;
     const std::vector<HistoryItem>& history() const { return history_; }
     const std::map<std::string, long long>& vars() const { return vars_; }
     const KagScript& script() const { return script_; }

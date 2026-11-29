@@ -3060,6 +3060,45 @@ ok('using PlayBgmSig = bool (AudioSystem::*)(const std::string &, bool, float, i
    'static_assert(AudioSystem::kMaxRenderFrames == 8192, "render 的单次上限变了");' in _tg_au,
    "音频类型守卫：把桥接层用到的 AudioSystem / AudioSink 签名与常量钉在纯 C++ 编译期")
 
+# ---- `.sli` 循环点 / 换曲交叉淡变 / 语音预解码 ----
+_sli_h = read("native/Engine/Audio/SliLoop.hpp")
+_sli_cpp = read("native/Engine/Audio/SliLoop.cpp")
+_opus_cpp = read("native/Engine/Audio/OpusTrack.cpp")
+ok('struct SliLoop {' in _sli_h and
+   'bool parseSliLoop(const uint8_t* text, size_t size, SliLoop* out);' in _sli_h and
+   'if (link.from <= link.to) continue;' in _sli_cpp and
+   'if (!link.condition.empty() && link.condition != "eq") continue;' in _sli_cpp,
+   "sli：解析 Link{From,To}，只接受 From>To 且无条件（或 eq）的条目（匹配语句形态）")
+ok('bool OpusTrack::seekToSample(int64_t target) {' in _opus_cpp and
+   'int64_t warm = target - 4800;' in _opus_cpp and
+   'const int64_t limit = hasLoopRange() ? loopTo_ : totalFrames_;' in _opus_cpp and
+   'if (!seekToSample(loopFrom_)) break;' in _opus_cpp,
+   "sli：Opus 支持按采样点 seek（带 100ms 预热）与循环终点回跳（匹配语句形态）")
+ok('if (loop) applySliLoop(name, opus.get());' in _asys and
+   'if (!track->setLoopRange(link.to, link.from, &lerr)) {' in _asys,
+   "sli：混音器读同名 .sli 并套用（From=跳点, To=落点，参数顺序不能反）")
+ok('Channel bgmPrev_;' in _asys_h and
+   'bgmPrev_ = std::move(bgm_);' in _asys and
+   'mixChannel(bgmPrev_, out, frames, scratch);' in _asys and
+   'int crossfadeMs_ = 250;' in _asys_h,
+   "换曲：旧轨留在 bgmPrev_ 继续出声，新轨从 0 淡入，渲染时两轨一起混（匹配语句形态）")
+ok('bool AudioSystem::preloadVoice(const std::string& name) {' in _asys and
+   'if (voicePrePcm_ && voicePreName_ == name) {' in _asys and
+   'track.copyStereo(pcm.get());' in _asys,
+   "预解码：语音解一次存成 PCM，playVoice 命中即 memcpy（匹配语句形态）")
+_kag_peek = read("native/Engine/KagEngine.cpp")
+ok('std::string KagRuntime::peekNextVoice() const {' in _kag_peek and
+   'int from = (current_.pc >= 0) ? current_.pc + 1 : pc_;' in _kag_peek,
+   "预解码：运行时从「当前显示句」往后找下一条 playvoice（载入后当前句即第一句）")
+ok(_bridge_mm.count('[self prefetchNextVoice];') >= 3 and
+   '+ (void)prefetchNextVoice {' in _bridge_mm and
+   '+ (void)prefetchNextVoice {}' in _bridge_mm and
+   'galbox::AudioSystem::instance().preloadVoice(next);' in _bridge_mm,
+   "预解码：桥接层在 advance/choose/载入后都预取下一句，且无音频层时降级为空实现")
+ok('os.path.join(AUDIO, "SliLoop.cpp")' in read("tools/audio_build.py") and
+   'for f in "$AUDIO"/*.cpp; do' in _bo_au,
+   "sli：本地构建与 iOS 交叉编译都自动带上 SliLoop.cpp（后者按目录通配）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

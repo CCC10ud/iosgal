@@ -37,6 +37,21 @@ public:
     void setLoop(bool loop) { loop_ = loop; }
     bool loop() const { return loop_; }
 
+    // Loop region taken from the track's `.sli` file, in audible 48 kHz
+    // samples: playback runs 0 -> to, jumps back to from, repeats from..to.
+    // (Kirikiri's file spells the jump point `From` and the landing point
+    // `To`, i.e. From > To; see SliLoop.hpp.)
+    bool setLoopRange(int64_t from, int64_t to, std::string* err);
+    bool hasLoopRange() const { return loopTo_ > loopFrom_; }
+    int64_t loopFrom() const { return loopFrom_; }
+    int64_t loopTo() const { return loopTo_; }
+    // How many times playback jumped back to the loop start (tests / status).
+    int64_t seams() const { return seams_; }
+
+    // Jumps the decoder to an audible sample position, costing one page worth
+    // of decode-ahead (not a full re-decode of the track).
+    bool seekToSample(int64_t target);
+
     int packetCount() const { return (int)reader_.packets().size(); }
     uint16_t preSkip() const { return preSkip_; }
     int64_t decodedSamples() const { return emitted_; }
@@ -60,6 +75,9 @@ private:
     int64_t skipRemaining_ = 0; // preskip samples still to drop
     bool loop_ = false;
     bool eof_ = false;
+    int64_t loopFrom_ = 0;      // 0/0 = no .sli loop region
+    int64_t loopTo_ = 0;
+    int64_t seams_ = 0;         // jumps back to loopFrom_ since open()
 
     // Decoded look-ahead, interleaved stereo 48 kHz.
     std::vector<float> pcm_;

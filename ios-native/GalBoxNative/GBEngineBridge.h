@@ -108,6 +108,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)stopAllAudio;
 + (void)setMasterVolume:(double)volume NS_SWIFT_NAME(setMasterVolume(_:));
 
+// Decodes the next scenario line's voice right after a line is shown, so the
+// player's tap that reveals the next line does not pay the Vorbis decode on the
+// main thread. Called internally by advance/choose; safe to call any time.
++ (void)prefetchNextVoice;
+
 // Current master volume, 0..1.
 + (double)masterVolume;
 

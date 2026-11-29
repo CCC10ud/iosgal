@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "OpusTrack.hpp"
+#include "SliLoop.hpp"
 #include "VorbisTrack.hpp"
 
 namespace galbox {
@@ -79,6 +80,20 @@ void AudioSystem::startFadeOut(Channel& ch, int fadeMs) {
     ch.perFrame = ch.gain / (float)((int64_t)fadeMs * kOutputRate / 1000);
 }
 
+void AudioSystem::applySliLoop(const std::string& name, OpusTrack* track) {
+    if (!track || !loader_) return;
+    std::vector<uint8_t> sli;
+    if (!loader_(name + ".sli", sli)) return;  // most tracks have none
+    SliLoop link;
+    if (!parseSliLoop(sli.data(), sli.size(), &link)) return;
+    std::string lerr;
+    // `.sli` spells the jump point From and the landing point To, i.e.
+    // From > To; setLoopRange takes (landing, jump).
+    if (!track->setLoopRange(link.to, link.from, &lerr)) {
+        if (err_.empty()) err_ = "sli 循环点被忽略: " + lerr;
+    }
+}
+
 bool AudioSystem::playBgm(const std::string& name, bool loop, float volume, int fadeMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     err_.clear();
@@ -108,13 +123,39 @@ bool AudioSystem::playBgm(const std::string& name, bool loop, float volume, int 
         auto opus = std::unique_ptr<OpusTrack>(new OpusTrack());
         if (!opus->open(bytes->data(), bytes->size(), &err_)) return false;
         opus->setLoop(loop);
+        // Kirikiri ships a sibling `.sli` next to every looping track: it
+        // marks where the intro ends and the loopable middle begins. Without
+        // it a looping BGM repeats its intro every cycle and never reaches the
+        // outro — audible on the very first track of the game.
+        if (loop) applySliLoop(name, opus.get());
         src = std::move(opus);
     } else {
         auto vorbis = std::unique_ptr<VorbisTrack>(new VorbisTrack());
         if (!vorbis->open(bytes->data(), bytes->size(), &err_)) return false;
         src = std::move(vorbis);
     }
-    // Retire the old track (jump cut unless a fade was requested).
+    // Retire the old track. A hard swap is a step in the waveform — audible as
+    // a click right at the moment the scene changes music — so the outgoing
+    // track keeps playing for a short cross-fade while the new one ramps up.
+    const int xfade = fadeMs > 0 ? fadeMs : crossfadeMs_;
+    if (bgm_.active) {
+        if (bgmPrev_.active) {  // a third track arrives mid-fade: drop the oldest
+            bgmPrev_.source.reset();
+            bgmPrev_.bytes.reset();
+            bgmPrev_.active = false;
+        }
+        if (xfade > 0) {
+            bgmPrev_ = std::move(bgm_);
+            bgm_.source.reset();
+            bgm_.bytes.reset();
+            bgm_.name.clear();
+            bgm_.active = false;
+            bgm_.gain = bgm_.target = 0.0f;
+            bgm_.perFrame = 0.0f;
+            bgm_.fadingOut = false;
+            startFadeOut(bgmPrev_, xfade);
+        }
+    }
     bgm_.source = std::move(src);
     bgm_.bytes = std::move(bytes);
     bgm_.name = name;
@@ -122,17 +163,30 @@ bool AudioSystem::playBgm(const std::string& name, bool loop, float volume, int 
     bgm_.active = true;
     bgm_.fadingOut = false;
     bgm_.perFrame = 0.0f;
-    bgm_.gain = (fadeMs > 0) ? 0.0f : clamp01(volume);
+    bgm_.gain = (xfade > 0) ? 0.0f : clamp01(volume);
     bgm_.target = clamp01(volume);
-    if (fadeMs > 0)
-        bgm_.perFrame = bgm_.target / (float)((int64_t)fadeMs * kOutputRate / 1000);
+    if (xfade > 0)
+        bgm_.perFrame = bgm_.target / (float)((int64_t)xfade * kOutputRate / 1000);
     return true;
+}
+
+void AudioSystem::setCrossfadeMs(int ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    crossfadeMs_ = ms < 0 ? 0 : (ms > 5000 ? 5000 : ms);
+}
+
+int AudioSystem::crossfadeMs() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return crossfadeMs_;
 }
 
 void AudioSystem::stopBgm(int fadeMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     startFadeOut(bgm_, fadeMs);
     if (!bgm_.active) bgm_.name.clear();
+    // The previous track may still be cross-fading: silence it too, otherwise
+    // "stop BGM" would leave the old song playing for another quarter second.
+    if (bgmPrev_.active) startFadeOut(bgmPrev_, fadeMs);
 }
 
 void AudioSystem::setBgmVolume(float volume) {
@@ -146,6 +200,23 @@ bool AudioSystem::playVoice(const std::string& name, float volume) {
     std::lock_guard<std::mutex> lock(mutex_);
     err_.clear();
     if (name.empty()) return false;
+
+    // Pre-decoded line (bridge prefetches the next one after each advance):
+    // playing it costs a memcpy instead of a Vorbis decode on the main thread.
+    if (voicePrePcm_ && voicePreName_ == name) {
+        Channel& ch = voice_;
+        ch.source.reset(new PcmClip(voicePrePcm_));
+        ch.bytes.reset();
+        ch.name = name;
+        ch.looping = false;
+        ch.active = true;
+        ch.fadingOut = false;
+        ch.perFrame = 0.0f;
+        ch.gain = clamp01(volume);
+        ch.target = clamp01(volume);
+        return true;
+    }
+
     auto bytes = std::unique_ptr<std::vector<uint8_t>>(new std::vector<uint8_t>());
     if (!loader_) { err_ = "没有设置资源加载器"; return false; }
     if (!loader_(name, *bytes)) { err_ = "读不到语音资源: " + name; return false; }
@@ -166,6 +237,30 @@ bool AudioSystem::playVoice(const std::string& name, float volume) {
     voice_.gain = clamp01(volume);
     voice_.target = clamp01(volume);
     return true;
+}
+
+bool AudioSystem::preloadVoice(const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (name.empty()) return false;
+    if (voicePrePcm_ && voicePreName_ == name) return true;  // already decoded
+    if (!loader_) return false;
+    std::vector<uint8_t> bytes;
+    if (!loader_(name, bytes)) return false;
+    if (bytes.size() < 4 || std::memcmp(bytes.data(), "OggS", 4) != 0) return false;
+    VorbisTrack track;
+    std::string derr;
+    if (!track.open(bytes.data(), bytes.size(), &derr)) return false;
+    std::shared_ptr<std::vector<float>> pcm(new std::vector<float>());
+    track.copyStereo(pcm.get());
+    voicePrePcm_ = pcm;
+    voicePreName_ = name;
+    return true;
+}
+
+void AudioSystem::clearVoiceCache() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    voicePrePcm_.reset();
+    voicePreName_.clear();
 }
 
 void AudioSystem::stopVoice(int fadeMs) {
@@ -333,7 +428,7 @@ void AudioSystem::stopSe(int fadeMs) {
 
 void AudioSystem::stopAll() {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto* ch : {&bgm_, &voice_}) {
+    for (auto* ch : {&bgm_, &bgmPrev_, &voice_}) {
         ch->gain = ch->target = 0.0f;
         ch->active = false;
         ch->source.reset();
@@ -415,6 +510,8 @@ void AudioSystem::render(float* out, int frames) {
     if (scratch_.size() < need) scratch_.resize(need);
     float* scratch = scratch_.data();
 
+    mixChannel(bgmPrev_, out, frames, scratch);
+    tickFade(bgmPrev_, frames);
     mixChannel(bgm_, out, frames, scratch);
     tickFade(bgm_, frames);
     mixChannel(voice_, out, frames, scratch);
@@ -437,12 +534,19 @@ AudioSystem::Snapshot AudioSystem::snapshot() const {
     s.bgm = bgm_.active;
     s.voice = voice_.active;
     s.seCache = (int)seClips_.size();
+    s.bgmCrossfade = bgmPrev_.active;
+    s.bgmGain = bgm_.gain;
+    s.bgmPrevGain = bgmPrev_.gain;
     s.bgmName = bgm_.name;
     s.voiceName = voice_.name;
     for (const auto& c : se_) if (c.active) ++s.se;
     if (auto* opus = dynamic_cast<OpusTrack*>(bgm_.source.get())) {
         s.bgmSeconds = (double)opus->decodedSamples() / (double)kOutputRate;
         s.bgmLength = (double)opus->totalFrames() / (double)kOutputRate;
+        s.bgmSliLoop = opus->hasLoopRange();
+        s.bgmLoopFrom = (double)opus->loopFrom() / (double)kOutputRate;
+        s.bgmLoopTo = (double)opus->loopTo() / (double)kOutputRate;
+        s.bgmSeams = opus->seams();
     } else if (auto* vorbis = dynamic_cast<VorbisTrack*>(bgm_.source.get())) {
         s.bgmLength = (double)vorbis->totalFrames() / (double)kOutputRate;
     }

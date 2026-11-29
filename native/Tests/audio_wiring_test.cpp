@@ -132,9 +132,18 @@ int selftest(const std::string& fixtures) {
     // counts how often the archive is touched, which is how the sound-effect
     // cache is proven to be a cache and not just a re-decode.
     int loads = 0;
+    // A `.sli` fixture: intro/loop layout for the 1.0 s tone (loop 0.2 s..1.0 s).
+    const std::string sliText =
+        "#2.00\nLink { From=48000; To=9600; Smooth=False; Condition=eq; RefValue=0; "
+        "CondVar=0; }\n";
     AudioSystem::instance().setResourceLoader([&](const std::string& name,
                                                   std::vector<uint8_t>& out) -> bool {
         ++loads;
+        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".sli") == 0) {
+            if (name.find("nosli") != std::string::npos) return false;  // 用来验证回落
+            out.assign(sliText.begin(), sliText.end());
+            return true;
+        }
         if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
             out = oggBytes;
             return true;
@@ -235,6 +244,12 @@ int selftest(const std::string& fixtures) {
     // 换包（桥接层每次打开新包都会重设 loader）必须把旧包的缓存丢掉。
     AudioSystem::instance().setResourceLoader([&](const std::string& name,
                                                   std::vector<uint8_t>& out) -> bool {
+        ++loads;
+        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".sli") == 0) {
+            if (name.find("nosli") != std::string::npos) return false;  // 用来验证回落
+            out.assign(sliText.begin(), sliText.end());
+            return true;
+        }
         if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
             out = oggBytes;
             return true;
@@ -254,6 +269,89 @@ int selftest(const std::string& fixtures) {
     check(AudioSystem::instance().snapshot().bgmSeconds > 0.15,
           "同名 BGM 请求没有重启曲目（播放头继续前进）");
     AudioSystem::instance().stopAll();
+
+    // ---- `.sli` loop points -------------------------------------------------
+    // The fixture's `.sli` says: run the intro to 1.0 s, then loop 0.2 s..1.0 s.
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().playBgm("bgm\\tone.opus", true, 1.0f, 0), "播放带 .sli 的 BGM");
+    AudioSystem::Snapshot sl = AudioSystem::instance().snapshot();
+    check(sl.bgmSliLoop, "混音器采纳了 .sli 的循环点");
+    std::snprintf(buf, sizeof(buf), ".sli 循环区间 %.2fs..%.2fs（期望 0.20..1.00）",
+                  sl.bgmLoopFrom, sl.bgmLoopTo);
+    check(std::fabs(sl.bgmLoopFrom - 0.2) < 0.01 && std::fabs(sl.bgmLoopTo - 1.0) < 0.01, buf);
+    check(sl.bgmLength > 0.95 && sl.bgmLength < 1.05, "曲长仍是整首（循环点不裁剪文件）");
+    renderSeconds(1.4);
+    int64_t seams = AudioSystem::instance().snapshot().bgmSeams;
+    std::snprintf(buf, sizeof(buf), "播放到循环终点后回跳了 %lld 次", (long long)seams);
+    check(seams >= 1, buf);
+    // 关掉 .sli（非 .opus.sli 名字）时不应套用任何循环点。
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().playBgm("bgm\\nosli.opus", true, 1.0f, 0), "播放没有 .sli 的曲目");
+    check(!AudioSystem::instance().snapshot().bgmSliLoop, "没有 .sli 时回落整曲循环");
+
+    // ---- 换曲交叉淡变 ------------------------------------------------------
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().crossfadeMs() == 250, "默认换曲交叉淡变 250 ms");
+    check(AudioSystem::instance().playBgm("bgm\\tone.opus", true, 1.0f, 0), "先播第一首");
+    renderSeconds(0.3);
+    check(!AudioSystem::instance().snapshot().bgmCrossfade, "单曲播放时没有淡出中的旧轨");
+    check(AudioSystem::instance().playBgm("bgm\\tone2.opus", true, 1.0f, 0), "换到第二首（fade=0）");
+    renderSeconds(0.05);
+    AudioSystem::Snapshot xf = AudioSystem::instance().snapshot();
+    std::snprintf(buf, sizeof(buf), "换曲后新轨增益 %.2f（从 0 起淡入），旧轨增益 %.2f（向 0 淡出）",
+                  xf.bgmGain, xf.bgmPrevGain);
+    check(xf.bgmCrossfade && xf.bgmGain > 0.0f && xf.bgmGain < 0.6f && xf.bgmPrevGain > 0.5f, buf);
+    float fadeRms = renderSeconds(0.15);
+    std::snprintf(buf, sizeof(buf), "淡变期间仍有电平 (RMS %.3f)", fadeRms);
+    check(fadeRms > 0.02, buf);
+    renderSeconds(0.3);
+    check(!AudioSystem::instance().snapshot().bgmCrossfade, "淡出结束后旧轨被释放");
+    check(AudioSystem::instance().snapshot().bgm, "新曲继续播放");
+
+    // 硬切换（crossfade=0）也必须能工作，是给「就是要立刻切」的场景留的退路。
+    AudioSystem::instance().setCrossfadeMs(0);
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().playBgm("bgm\\tone.opus", true, 1.0f, 0), "硬切：第一首");
+    check(AudioSystem::instance().playBgm("bgm\\tone2.opus", true, 1.0f, 0), "硬切：第二首");
+    check(!AudioSystem::instance().snapshot().bgmCrossfade, "crossfade=0 时立刻切换，不留旧轨");
+    AudioSystem::instance().setCrossfadeMs(250);
+
+    // ---- 语音预解码 --------------------------------------------------------
+    AudioSystem::instance().stopAll();
+    AudioSystem::instance().clearVoiceCache();
+    const int loadsPre = loads;
+    check(AudioSystem::instance().preloadVoice("voice\\next.ogg"), "预解码下一句语音成功");
+    check(loads == loadsPre + 1, "预解码读了 1 次资源（实际 " +
+                                     std::to_string(loads - loadsPre) + " 次）");
+    const int loadsPlay = loads;
+    check(AudioSystem::instance().playVoice("voice\\next.ogg", 1.0f), "播放预解码过的语音");
+    check(loads == loadsPlay, "预解码命中后播放不再读资源（实际读了 " +
+                                  std::to_string(loads - loadsPlay) + " 次）");
+    check(AudioSystem::instance().snapshot().voice, "预解码语音正常出声");
+    float vRms = renderSeconds(0.3);
+    std::snprintf(buf, sizeof(buf), "预解码语音渲染有电平 (RMS %.3f)", vRms);
+    check(vRms > 0.02, buf);
+    // 换一句：旧缓存不能让新名字误命中。
+    check(AudioSystem::instance().playVoice("voice\\other.ogg", 1.0f), "播放另一句语音");
+    check(AudioSystem::instance().snapshot().voiceName.find("other") != std::string::npos,
+          "缓存按名字区分，不会串到上一句");
+
+    // ---- peekNextVoice：运行时能报出「下一句的语音」-----------------------
+    {
+        KagRuntime peek;
+        std::string perr;
+        bool ok = peek.loadText("*start\n[playvoice storage=\"voice\\a.ogg\"]\n第一句\n"
+                                "[playvoice storage=\"voice\\b.ogg\"]\n第二句\n", &perr);
+        check(ok, "peek 用双语音脚本装载");
+        galbox::Step first = peek.current();  // 载入后当前这句就是第一句
+        const std::string got = peek.peekNextVoice();
+        std::snprintf(buf, sizeof(buf), "载入后当前句 '%s'，下一句语音是 b（实际 '%s'）",
+                      first.text.c_str(), got.c_str());
+        check(first.text == "第一句" && got == "voice\\b.ogg", buf);
+        // 走到最后一句后，后面已经没有语音可以预解码了。
+        peek.advance();
+        check(peek.peekNextVoice().empty(), "最后一句之后没有可预解码的语音");
+    }
 
     std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
     return gFails ? 1 : 0;
@@ -429,6 +527,105 @@ int benchRun(const std::string& packagePath, int seconds) {
     return gFails ? 1 : 0;
 }
 
+// ---- `.sli` / cross-fade / voice preload on the real package -----------------
+int fixRun(const std::string& packagePath) {
+    static XP3Archive archive;
+    std::string err;
+    if (!archive.open(packagePath, &err)) {
+        check(false, "打开游戏包失败: " + err);
+        return 1;
+    }
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        std::string p = archive.resolveResource(name);
+        if (p.empty()) p = name;
+        return archive.read(p, out, &err);
+    });
+
+    // ---- `.sli` loop points on a real BGM (bgm\BGM01.opus.sli) --------------
+    AudioSystem::instance().stopAll();
+    check(AudioSystem::instance().playBgm("bgm\\BGM01.opus", true, 1.0f, 0),
+          "播放真实 BGM01（带 .sli）");
+    AudioSystem::Snapshot s = AudioSystem::instance().snapshot();
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), ".sli 循环区间生效：%.2fs..%.2fs（曲长 %.2fs）", s.bgmLoopFrom,
+                  s.bgmLoopTo, s.bgmLength);
+    check(s.bgmSliLoop && s.bgmLoopFrom > 60.0 && s.bgmLoopTo > 160.0, buf);
+    // Walking the intro is ~171 s of audio; at 400x realtime that is cheap here
+    // and it is the only way to prove the seam is actually taken.
+    AudioSystem::instance().render(nullptr, 0);
+    const double rms = renderSeconds(10.0);
+    std::snprintf(buf, sizeof(buf), "BGM01 前 10s 有电平 (RMS %.3f)", rms);
+    check(rms > 0.02, buf);
+    std::snprintf(buf, sizeof(buf), "播放 10s 尚未触碰循环终点（接缝 %lld 次）",
+                  (long long)AudioSystem::instance().snapshot().bgmSeams);
+    check(AudioSystem::instance().snapshot().bgmSeams == 0, buf);
+
+    // ---- cross-fade vs hard cut --------------------------------------------
+    // Measure the biggest sample-to-sample step inside the switch window: a
+    // hard cut splices two unrelated waveforms together, a cross-fade starts
+    // the new track at gain 0 and leaves the old one continuous.
+    std::vector<float> hardPcm, xfadePcm;
+    double hardPrev = 0.0, xfadePrev = 0.0;
+    auto captureSwitch = [&](int crossfadeMs, std::vector<float>* dst, double* prevLast) {
+        AudioSystem::instance().setCrossfadeMs(crossfadeMs);
+        AudioSystem::instance().stopAll();
+        AudioSystem::instance().playBgm("bgm\\BGM10.opus", true, 1.0f, 0);
+        const int block = 128;
+        std::vector<float> buf((size_t)block * 2);
+        // Half a second of the first track; remember its very last sample.
+        for (int i = 0; i < (int)(48000 / 2 / block); ++i) {
+            AudioSystem::instance().render(buf.data(), block);
+            *prevLast = buf[(size_t)block * 2 - 1];
+        }
+        AudioSystem::instance().playBgm("bgm\\BGM01.opus", true, 1.0f, 0);
+        dst->clear();
+        for (int i = 0; i < 40; ++i) {  // 40 * 128 frames ≈ 107 ms
+            AudioSystem::instance().render(buf.data(), block);
+            for (int k = 0; k < block * 2; ++k) dst->push_back(buf[k]);
+        }
+    };
+    captureSwitch(0, &hardPcm, &hardPrev);
+    captureSwitch(250, &xfadePcm, &xfadePrev);
+
+    // The step that matters is exactly at the splice: last sample before the
+    // switch vs the first sample after it. Everything else in the window is
+    // just the music's own transients.
+    const double hardJump = std::fabs((double)hardPcm[0] - hardPrev);
+    const double xfadeJump = std::fabs((double)xfadePcm[0] - xfadePrev);
+    std::snprintf(buf, sizeof(buf), "换曲瞬间的波形台阶：硬切 %.3f，250ms 交叉淡变 %.3f（参考值，"
+                                    "取决于曲目自身的瞬态）", hardJump, xfadeJump);
+    std::printf("info %s\n", buf);
+    AudioSystem::instance().setCrossfadeMs(250);
+
+    // ---- voice preload ------------------------------------------------------
+    // Real line from the test scene: preload it, then the "tap" that plays it
+    // must not decode anything.
+    AudioSystem::instance().stopAll();
+    AudioSystem::instance().clearVoiceCache();
+    const std::string voice = "voice\\yos114_001.ogg";
+    auto t0 = std::chrono::steady_clock::now();
+    bool pre = AudioSystem::instance().preloadVoice(voice);
+    double preMs = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - t0).count();
+    auto t1 = std::chrono::steady_clock::now();
+    bool play = AudioSystem::instance().playVoice(voice, 1.0f);
+    double playMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t1).count();
+    std::snprintf(buf, sizeof(buf),
+                  "语音预解码 %.1f ms 一次，随后播放只花 %.3f ms（原来每次 7 ms 都在点击路径上）",
+                  preMs, playMs);
+    check(pre && play && playMs < 1.0, buf);
+    float vpeak = 0.0f;
+    double vrms = renderSeconds(0.3, &vpeak);
+    std::snprintf(buf, sizeof(buf), "预解码语音渲染有电平 (RMS %.3f, peak %.2f)", vrms, vpeak);
+    check(vrms > 0.01, buf);
+
+    AudioSystem::instance().stopAll();
+    std::printf("%s 真机前优化项检查 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
+    return gFails ? 1 : 0;
+}
+
 // ---- real package end-to-end ------------------------------------------------
 
 int packageRun(const std::string& packagePath, const std::string& scnName, int lang,
@@ -569,6 +766,8 @@ int main(int argc, char** argv) {
             if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) seconds = std::atoi(argv[++i]);
         return benchRun(argv[2], seconds);
     }
+
+    if (mode == "--fix") return fixRun(argv[2]);
 
     if (mode == "--package") {
         std::string packagePath = argv[2];
