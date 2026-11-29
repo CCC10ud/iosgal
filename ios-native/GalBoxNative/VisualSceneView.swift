@@ -1,0 +1,114 @@
+// VisualSceneView.swift — M1b：把场景图铺成真正可上屏的视图树
+//
+// 输入只有 VisualScene（宿主 JSON 的解析结果），输出是一棵 UIView 树：
+//   · 每个图层一个容器 UIView（绝对 frame、alpha、hidden、clipsToBounds）；
+//   · fillRect → 容器里的实色 UIView（相对该层原点）；
+//   · drawText → UILabel（文本 / 颜色 / 字号按图层高度取一个不失调的值）。
+//
+// 刻意**不复用**游戏自己的对话框渲染：那条链（.scn → Step）和 TJS2 场景图
+// 是两条独立的数据源，混用会让 M5 的双模式对比失去基准。
+import UIKit
+
+final class VisualSceneView: UIView {
+
+    private var scene: VisualScene?
+    private let stage = UIView()
+    private let hint = UILabel()
+    private var stageSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        stage.backgroundColor = UIColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1)
+        stage.clipsToBounds = true
+        addSubview(stage)
+
+        hint.numberOfLines = 0
+        hint.textColor = UIColor(white: 1, alpha: 0.55)
+        hint.font = .systemFont(ofSize: 12)
+        hint.textAlignment = .center
+        addSubview(hint)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @discardableResult
+    func load(_ scene: VisualScene?) -> Int {
+        self.scene = scene
+        stage.subviews.forEach { $0.removeFromSuperview() }
+
+        guard let scene else {
+            stageSize = .zero
+            hint.text = "没有场景数据（宿主未安装或演示脚本失败）"
+            setNeedsLayout()
+            return 0
+        }
+
+        stageSize = scene.window.size
+        stage.frame = CGRect(origin: .zero, size: stageSize)
+        stage.isHidden = !scene.window.visible
+
+        var built = 0
+        for layer in scene.orderedLayers {
+            let container = UIView(frame: scene.frame(for: layer))
+            container.clipsToBounds = true
+            container.isHidden = !layer.visible
+            container.alpha = layer.alpha
+            container.backgroundColor = .clear
+
+            for op in layer.safeOps {
+                switch op.kind {
+                case .fillRect:
+                    let fill = UIView(frame: op.rect)
+                    fill.backgroundColor = Self.color(op.color).withAlphaComponent(op.alpha)
+                    fill.isUserInteractionEnabled = false
+                    container.addSubview(fill)
+                case .drawText:
+                    let label = UILabel(frame: CGRect(x: op.x, y: op.y,
+                                                      width: max(64, layer.width - op.x),
+                                                      height: Self.fontSize(for: layer) * 1.6))
+                    label.text = op.text
+                    label.textColor = Self.color(op.color)
+                    label.font = .systemFont(ofSize: Self.fontSize(for: layer), weight: .semibold)
+                    label.isUserInteractionEnabled = false
+                    container.addSubview(label)
+                }
+            }
+            stage.addSubview(container)
+            built += 1
+        }
+
+        var detail = "\(built) 层"
+        if scene.droppedOps > 0 { detail += " · 丢弃指令 \(scene.droppedOps)" }
+        hint.text = detail
+        setNeedsLayout()
+        return built
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        hint.frame = CGRect(x: 12, y: bounds.height - 26,
+                            width: bounds.width - 24, height: 20)
+        guard stageSize.width > 0, stageSize.height > 0, let scene else { return }
+        let scale = scene.aspectFitScale(in: bounds.size)
+        stage.transform = .identity
+        stage.frame = CGRect(x: 0, y: 0, width: stageSize.width, height: stageSize.height)
+        stage.transform = CGAffineTransform(scaleX: scale, y: scale)
+        stage.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    /// 0xRRGGBB → UIColor
+    static func color(_ rgb: Int) -> UIColor {
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255
+        let b = CGFloat(rgb & 0xFF) / 255
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
+    }
+
+    /// 字号跟图层高度走：KAG 的字号是「每行像素」，这里不引真字体度量，
+    /// 先用高度的 1/14 做近似，保证演示场景看起来不失调。
+    static func fontSize(for layer: VisualLayer) -> CGFloat {
+        let raw = CGFloat(max(0, layer.height)) / 14
+        return min(96, max(12, raw))
+    }
+}

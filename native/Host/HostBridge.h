@@ -62,6 +62,11 @@ char *GalBoxTJS2VisualSnapshot(void);
 /* 清空场景图（换游戏包或重新开始一局时调用）。 */
 void GalBoxTJS2VisualClear(void);
 
+/* M1b：跑一段内置演示脚本（直接调 GalBoxVisual，不依赖 KAG 脚本），
+   返回同一形状的快照 JSON；宿主未安装/引擎未启动时返回 NULL。
+   用途：让 iOS 侧渲染层在没有可玩步骤之前也能被真数据驱动。 */
+char *GalBoxTJS2RunVisualDemo(void);
+
 void GalBoxTJS2Free(char *p);
 
 /* 供 UI 判断本包是否真的链接了 TJS2（无库时降级出包会返回 0）。 */

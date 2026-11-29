@@ -89,6 +89,16 @@ NS_ASSUME_NONNULL_BEGIN
 // Returns ok / entry / hostReadDelta / execStorageCalls / error.
 + (NSDictionary<NSString *, id> *)tjs2ExecStartup NS_SWIFT_NAME(tjs2ExecStartup());
 
+// Milestone 1b: the Window/Layer scene graph the TJS2 host keeps in memory.
+// JSON shape: {"window":{width,height,visible},"droppedOps":N,"layers":[...]}.
+// nil when the app was built without TJS2 or the snapshot cannot be built.
++ (nullable NSString *)visualSnapshotJSON NS_SWIFT_NAME(visualSnapshotJSON());
+
+// Milestone 1b: run the built-in demo script (pure GalBoxVisual calls, no KAG
+// skeleton) and return {"ok":bool,"snapshot":json,"reason":string}. Works even
+// when no package is open, so the renderer has real data to draw.
++ (NSDictionary<NSString *, id> *)tjs2VisualDemo NS_SWIFT_NAME(tjs2VisualDemo());
+
 #pragma mark - Audio (milestone: sound)
 
 // Wires the mixer to the open package: every track the script asks for is read

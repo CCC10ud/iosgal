@@ -72,6 +72,7 @@ final class SettingsViewController: UIViewController {
         }
 
         addLanguage()
+        addScenePreview()
 
         let note = UILabel()
         note.text = "语言切换会在下一次进入章节时生效；当前剧本已载入的对白不会就地重排。"
@@ -151,6 +152,34 @@ final class SettingsViewController: UIViewController {
             self.onChange?()
         }, for: .valueChanged)
         box.addArrangedSubview(seg)
+
+        stack.addArrangedSubview(box)
+    }
+
+    /// M1b：把 TJS2 宿主的场景图铺到屏幕上。放在设置里当诊断入口——
+    /// 它还不是「游戏画面」，而是渲染链的肉眼验收口。
+    private func addScenePreview() {
+        let box = UIStackView()
+        box.axis = .vertical
+        box.spacing = 4
+
+        let button = UIButton(type: .system)
+        button.setTitle("场景图预览（M1b）", for: .normal)
+        button.contentHorizontalAlignment = .left
+        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        button.addAction(UIAction { [weak self] _ in
+            let vc = VisualSceneViewController()
+            let nav = UINavigationController(rootViewController: vc)
+            nav.modalPresentationStyle = .fullScreen
+            self?.present(nav, animated: true)
+        }, for: .touchUpInside)
+        box.addArrangedSubview(button)
+
+        let sub = UILabel()
+        sub.text = "执行内置演示脚本，显示窗口/图层/填色/文字的渲染结果"
+        sub.textColor = .secondaryLabel
+        sub.font = .systemFont(ofSize: 12)
+        box.addArrangedSubview(sub)
 
         stack.addArrangedSubview(box)
     }

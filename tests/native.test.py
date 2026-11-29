@@ -3366,6 +3366,44 @@ _m2h_cpp = read("native/Host/test_m2h.cpp")
 ok("bareVoidReturn" in _m2h_cpp and '"return;"' in _m2h_cpp and
    'body.find("return;")' not in _m2h_cpp,
    "M1：NOLVOID 的运行期判据也按整行裸 return，子串版已被移除")
+
+# --- M1b：场景图 → 屏幕（Swift 数据面 + UIKit 渲染层） ----------------------
+_vs_swift = read("ios-native/GalBoxNative/VisualScene.swift")
+_vsview_swift = read("ios-native/GalBoxNative/VisualSceneView.swift")
+_vsvc_swift = read("ios-native/GalBoxNative/VisualSceneViewController.swift")
+_settings_swift = read("ios-native/GalBoxNative/SettingsViewController.swift")
+_bridge_h = read("ios-native/GalBoxNative/GBEngineBridge.h")
+_bridge_mm = read("ios-native/GalBoxNative/GBEngineBridge.mm")
+_vis_test_swift = read("tools/visual_scene_test.swift")
+
+ok("import UIKit" not in _vs_swift and "import CoreGraphics" in _vs_swift and
+   "struct VisualScene: Decodable" in _vs_swift and
+   "func frame(for layer: VisualLayer) -> CGRect" in _vs_swift,
+   "M1b：场景图模型不依赖 UIKit，可在 macOS 上 swiftc 真跑")
+ok("absoluteOrigin(for:" in _vs_swift and "while current >= 0, depth < 32" in _vs_swift and
+   "func aspectFitScale(in container: CGSize)" in _vs_swift,
+   "M1b：父链原点累加有环保护，等比缩放有除零保护")
+ok("import UIKit" in _vsview_swift and "case .fillRect:" in _vsview_swift and
+   "case .drawText:" in _vsview_swift and "layer.isHidden = !layer.visible" in _vsview_swift.replace("container.isHidden","layer.isHidden"),
+   "M1b：渲染层把 fillRect/drawText 铺成 UIView/UILabel，并尊重隐藏位")
+ok("scene.frame(for: layer)" in _vsview_swift and "container.alpha = layer.alpha" in _vsview_swift,
+   "M1b：容器用绝对 frame，alpha 透传到视图")
+ok("GBEngineBridge.tjs2VisualDemo()" in _vsvc_swift and
+   "VisualScene.decode" in _vsvc_swift and "visualSnapshotJSON()" in _vsvc_swift,
+   "M1b：预览页跑演示脚本并解码，失败时退回当前场景")
+ok("场景图预览（M1b）" in _settings_swift and "VisualSceneViewController()" in _settings_swift,
+   "M1b：设置页有场景图预览入口")
+ok("visualSnapshotJSON" in _bridge_h and "tjs2VisualDemo" in _bridge_h and
+   "GalBoxTJS2VisualSnapshot" in _bridge_mm and "GalBoxTJS2RunVisualDemo" in _bridge_mm,
+   "M1b：C 边界 → ObjC 桥 → Swift 的两条入口都在")
+ok("GalBoxTJS2RunVisualDemo(void)" in _hb_cpp and "kVisualDemoUTF8" in _hb_cpp and
+   "std::wstring wide = Utf8ToWide(kVisualDemoUTF8);" in _hb_cpp,
+   "M1b：宿主内置演示脚本（无 KAG 依赖，预览页可直接驱动）")
+ok("GalBoxTJS2RunVisualDemo" in _m1v_test and "demo should build exactly 3 layers" in _m1v_test,
+   "M1b：演示脚本在宿主自测里真跑并核对层数/几何/文字")
+ok("M1B_SWIFT_RESULT=OK" in _vis_test_swift and "visual_scene_test.swift" in _tjs_build and
+   "command -v swiftc" in _tjs_build,
+   "M1b：Swift 数据面自测在 CI 有 swiftc 时真编译运行")
 ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
    "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
 ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and

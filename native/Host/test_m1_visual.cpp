@@ -120,6 +120,21 @@ int main(int argc, char **argv) {
     if (!Has(j2, "\"layers\":[]")) return Fail("Clear did not empty the scene", j2);
     GalBoxTJS2Free(j2);
 
+    // ---- 8) M1b 演示接口：不依赖 KAG 脚本，直接产出可渲染的三层场景 --------
+    char *demo = GalBoxTJS2RunVisualDemo();
+    std::printf("[m1v] demo snapshot -> %s\n", demo ? demo : "(null)");
+    if (!demo) return Fail("visual demo returned NULL", NULL);
+    if (!Has(demo, "\"droppedOps\":0")) return Fail("demo dropped ops", demo);
+    if (Count(demo, "\"seq\":") != 3) return Fail("demo should build exactly 3 layers", demo);
+    if (!Has(demo, "\"id\":2,\"parent\":1,\"left\":160.00,\"top\":120.00,\"width\":960.00,\"height\":480.00"))
+        return Fail("demo box geometry/parent wrong", demo);
+    if (!Has(demo, "\"kind\":\"drawText\",\"x\":40.00,\"y\":40.00,\"color\":16777215,\"text\":\"GalBox M1b "))
+        return Fail("demo text op missing", demo);
+    // 半透明页脚：opacity 200 必须原样送出去（渲染层要按 alpha 合成）
+    if (!Has(demo, "\"id\":3,\"parent\":-1,\"left\":0.00,\"top\":620.00,\"width\":1280.00,\"height\":100.00,\"opacity\":200,"))
+        return Fail("demo footer opacity lost", demo);
+    GalBoxTJS2Free(demo);
+
     GalBoxTJS2Uninstall();
     std::printf("[m1v] all checks passed\nM1V_RESULT=OK\n");
     return 0;

@@ -1507,6 +1507,59 @@ extern "C" void GalBoxTJS2VisualClear(void) {
     gVisual.visible = true;
 }
 
+// M1b：内置演示脚本。**刻意不走 KAG 骨架**：M1b 要证明的是「场景图 → 屏幕」
+// 这条渲染链，不能因为 M2 的 kag.tjs 还没挂上就没数据可画。脚本只调
+// GalBoxVisual，任何已安装的宿主都能跑。
+static const char *kVisualDemoUTF8 =
+    "GalBoxVisual.clear();\n"
+    "GalBoxVisual.setWindow(1280, 720, 1);\n"
+    "var bg = GalBoxVisual.allocLayer();\n"
+    "GalBoxVisual.setLayer(bg, -1, 0, 0, 1280, 720, 255, 1);\n"
+    "GalBoxVisual.fillRect(bg, 0, 0, 1280, 720, 0x101820, 255);\n"
+    "var box = GalBoxVisual.allocLayer();\n"
+    "GalBoxVisual.setLayer(box, bg, 160, 120, 960, 480, 255, 1);\n"
+    "GalBoxVisual.fillRect(box, 0, 0, 960, 480, 0x2A4A6A, 255);\n"
+    "GalBoxVisual.drawText(box, 40, 40, \"GalBox M1b 场景图\", 0xFFFFFF);\n"
+    "var foot = GalBoxVisual.allocLayer();\n"
+    "GalBoxVisual.setLayer(foot, -1, 0, 620, 1280, 100, 200, 1);\n"
+    "GalBoxVisual.fillRect(foot, 0, 0, 1280, 100, 0x000000, 255);\n";
+
+extern "C" char *GalBoxTJS2RunVisualDemo(void) {
+    // 演示接口要能**脱离游戏包**工作：预览页可能在用户还没跑过 startup 时打开。
+    // 没有活动引擎就临时起一个「只有宿主类、没有 KAG 骨架」的引擎跑完即释放
+    // —— 场景图是纯 C++ 全局数据，引擎析构后依然可读，下一次 ExecScript 也不会
+    // 撞上残留引擎。
+    tTJS *tempEngine = nullptr;
+    tTJS *engine = gActiveEngine;
+    if (!engine) {
+        try {
+            tempEngine = new tTJS();
+            RegisterScriptsClass(tempEngine);
+            RegisterStoragesClass(tempEngine);
+            RegisterSystemClass(tempEngine);
+            RegisterDebugClass(tempEngine);
+            RegisterGalBoxVisualClass(tempEngine);
+            engine = tempEngine;
+        } catch (...) {
+            if (tempEngine) { try { tempEngine->Release(); } catch (...) {} }
+            return nullptr;
+        }
+    }
+    try {
+        std::wstring wide = Utf8ToWide(kVisualDemoUTF8);
+        ttstr body(wide.c_str());
+        tTJSString src(body);
+        ttstr name(TJS_W("m1b_visual_demo"));
+        engine->ExecScript(src.c_str(), nullptr, nullptr, name.c_str(), 0);
+    } catch (...) {
+        CaptureCurrentException();
+        if (tempEngine) { try { tempEngine->Release(); } catch (...) {} }
+        return nullptr;
+    }
+    if (tempEngine) { try { tempEngine->Release(); } catch (...) {} }
+    return GalBoxTJS2VisualSnapshot();
+}
+
 // M2c：让上层把真实屏幕尺寸告诉 TJS2（System.screenWidth / desktopWidth）。
 // 未调用时用 1280x720，UI 侧接上 UIScreen 后以实际值覆盖。
 extern "C" void GalBoxTJS2SetScreenSize(int width, int height) {

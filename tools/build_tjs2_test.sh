@@ -225,6 +225,29 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1_visual.cpp" ] \
   fi
 fi
 
+# ---- Milestone 1b：场景图渲染数据面（纯 Swift，macOS 上真跑） ---------------
+# VisualScene.swift 刻意不 import UIKit，所以能在 CI 上直接 swiftc 编译运行；
+# UIKit 那一半（VisualSceneView）只能由 Xcode 编译，由静态断言守。
+if command -v swiftc >/dev/null 2>&1 \
+   && [ -f "$ROOT/ios-native/GalBoxNative/VisualScene.swift" ] \
+   && [ -f "$ROOT/tools/visual_scene_test.swift" ]; then
+  echo "[tjs2] M1b: 编译并运行场景图数据面 Swift 自测"
+  if swiftc -O "$ROOT/ios-native/GalBoxNative/VisualScene.swift" \
+        "$ROOT/tools/visual_scene_test.swift" -o "$OUT/m1b_vis_test" 2>"$OUT/swift_m1b.log"; then
+    OUTPUT_M1B=$("$OUT/m1b_vis_test" 2>&1)
+    echo "$OUTPUT_M1B" | sed 's/^/[tjs2]   /'
+    if echo "$OUTPUT_M1B" | grep -q "M1B_SWIFT_RESULT=OK"; then
+      echo "[tjs2] M1b Swift 自测通过（父链累加/叠放/alpha/letterbox/坏输入）"
+    else
+      echo "[tjs2] M1b Swift 自测未通过"; exit 1
+    fi
+  else
+    echo "[tjs2] M1b Swift 编译失败:"; cat "$OUT/swift_m1b.log"; exit 1
+  fi
+else
+  echo "[tjs2] M1b: 本机没有 swiftc，跳过 Swift 数据面自测（Xcode 侧仍会编译）"
+fi
+
 # ---- Milestone 2a: 官方 KAG3 系统脚本经 Scripts.execStorage 真跑 ----------
 # 用「目录模式归档」造一个最小游戏：startup.tjs 调 Scripts.execStorage，
 # 被加载的 system/Utils.tjs 是官方 KAG3 原文（日文注释 / property / <->）。

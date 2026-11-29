@@ -1,0 +1,117 @@
+// VisualScene.swift — M1b：宿主场景图的纯数据模型（不依赖 UIKit）
+//
+// 数据来源是 native/Host/HostBridge.cpp 的 GalBoxTJS2VisualSnapshot()：
+//   {"window":{width,height,visible},"droppedOps":N,
+//    "layers":[{id,parent,left,top,width,height,opacity,visible,seq,
+//               ops:[{kind:"fillRect",x,y,w,h,color,opacity}
+//                     {kind:"drawText",x,y,color,text}]}]}
+//
+// 这一层刻意**只做几何解析**：图层坐标是相对父层的，平台要按父链累加成
+// 绝对坐标；叠放顺序按 seq。它不引入 UIKit，所以 CI 可以在 macOS 上用
+// swiftc 直接跑判据（UIKit 渲染在 VisualSceneView.swift，只能编译不能跑）。
+import Foundation
+import CoreGraphics
+
+struct VisualOp: Decodable {
+    enum Kind: String, Decodable {
+        case fillRect
+        case drawText
+    }
+
+    let kind: Kind
+    let x: Double
+    let y: Double
+    /// fillRect 才有；drawText 的尺寸由字体决定。
+    let w: Double?
+    let h: Double?
+    /// 0xRRGGBB
+    let color: Int
+    /// fillRect 才有；drawText 的透明度由图层 alpha 决定。
+    let opacity: Int?
+    let text: String?
+
+    var rect: CGRect {
+        CGRect(x: x, y: y, width: w ?? 0, height: h ?? 0)
+    }
+
+    var alpha: CGFloat {
+        CGFloat(min(255, max(0, opacity ?? 255))) / 255
+    }
+}
+
+struct VisualLayer: Decodable {
+    let id: Int
+    /// -1 = 直接挂在窗口根上。
+    let parent: Int
+    let left: Double
+    let top: Double
+    let width: Double
+    let height: Double
+    let opacity: Int
+    let visible: Bool
+    let seq: Int
+    let ops: [VisualOp]
+
+    var size: CGSize { CGSize(width: width, height: height) }
+    var alpha: CGFloat { CGFloat(min(255, max(0, opacity))) / 255 }
+    /// 单层指令上限（与宿主一致）。宿主已经截断，这里再做一次防御。
+    var safeOps: [VisualOp] { Array(ops.prefix(64)) }
+}
+
+struct VisualSceneWindow: Decodable {
+    let width: Double
+    let height: Double
+    let visible: Bool
+    var size: CGSize { CGSize(width: width, height: height) }
+}
+
+struct VisualScene: Decodable {
+    let window: VisualSceneWindow
+    let droppedOps: Int
+    let layers: [VisualLayer]
+
+    static func decode(_ json: String) -> VisualScene? {
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(VisualScene.self, from: data)
+    }
+
+    /// 叠放顺序：后建的在上面。
+    var orderedLayers: [VisualLayer] {
+        layers.sorted { $0.seq < $1.seq }
+    }
+
+    /// 父层累积出的绝对原点。parent = -1 或父层不存在时归零（并限深度防环）。
+    func absoluteOrigin(for layer: VisualLayer) -> CGPoint {
+        var lookup: [Int: VisualLayer] = [:]
+        for l in layers { lookup[l.id] = l }
+
+        var origin = CGPoint.zero
+        var current = layer.parent
+        var depth = 0
+        while current >= 0, depth < 32 {
+            guard let p = lookup[current] else { break }
+            origin.x += CGFloat(p.left)
+            origin.y += CGFloat(p.top)
+            current = p.parent
+            depth += 1
+        }
+        return origin
+    }
+
+    /// 图层在窗口坐标系里的绝对矩形（父链原点 + 自身 left/top）。
+    func frame(for layer: VisualLayer) -> CGRect {
+        let origin = absoluteOrigin(for: layer)
+        return CGRect(x: origin.x + CGFloat(layer.left),
+                      y: origin.y + CGFloat(layer.top),
+                      width: CGFloat(max(0, layer.width)),
+                      height: CGFloat(max(0, layer.height)))
+    }
+
+    /// 把 1280×720 的舞台等比塞进容器（letterbox）。
+    func aspectFitScale(in container: CGSize) -> CGFloat {
+        guard window.width > 0, window.height > 0 else { return 1 }
+        if container.width <= 0 || container.height <= 0 { return 1 }
+        return min(container.width / CGFloat(window.width),
+                   container.height / CGFloat(window.height))
+    }
+}

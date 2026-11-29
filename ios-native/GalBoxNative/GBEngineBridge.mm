@@ -594,10 +594,34 @@ static std::string lowerAscii(std::string s) {
 #endif
 }
 
++ (nullable NSString *)visualSnapshotJSON {
+#if defined(GALBOX_HAS_TJS2)
+    char *json = GalBoxTJS2VisualSnapshot();
+    if (!json) return nil;
+    NSString *text = [NSString stringWithUTF8String:json];
+    GalBoxTJS2Free(json);
+    return text;
+#else
+    return nil;
+#endif
+}
+
++ (NSDictionary<NSString *, id> *)tjs2VisualDemo {
+#if defined(GALBOX_HAS_TJS2)
+    char *json = GalBoxTJS2RunVisualDemo();
+    if (!json) return @{@"ok": @NO, @"reason": @"场景图演示执行失败（宿主未就绪）"};
+    NSString *text = [NSString stringWithUTF8String:json];
+    GalBoxTJS2Free(json);
+    if (!text) return @{@"ok": @NO, @"reason": @"场景图演示结果不是 UTF-8"};
+    return @{@"ok": @YES, @"snapshot": text};
+#else
+    return @{@"ok": @NO, @"reason": @"本包未链接 iOS TJS2（GALBOX_HAS_TJS2 未定义）"};
+#endif
+}
+
 #pragma mark - Audio
 
 #if defined(GALBOX_HAS_AUDIO)
-
 // One place where a KAG audio verb becomes a mixer call. Volume in the game
 // data is 0..100; the mixer wants 0..1, so it is scaled here and never assumed
 // to be 1.0 when the tag omitted it (keep current level instead).

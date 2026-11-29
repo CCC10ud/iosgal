@@ -23,6 +23,9 @@
 		B1000000000000000000000E /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* ZipArchive.swift */; };
 		B1000000000000000000000F /* CGGalleryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* CGGalleryViewController.swift */; };
 		B10000000000000000000010 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* SettingsViewController.swift */; };
+		B10000000000000000000011 /* VisualScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001B /* VisualScene.swift */; };
+		B10000000000000000000012 /* VisualSceneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C /* VisualSceneView.swift */; };
+		B10000000000000000000013 /* VisualSceneViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* VisualSceneViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -52,6 +55,9 @@
 		A10000000000000000000018 /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
 		A10000000000000000000019 /* CGGalleryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGGalleryViewController.swift; sourceTree = "<group>"; };
 		A1000000000000000000001A /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		A1000000000000000000001B /* VisualScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualScene.swift; sourceTree = "<group>"; };
+		A1000000000000000000001C /* VisualSceneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualSceneView.swift; sourceTree = "<group>"; };
+		A1000000000000000000001D /* VisualSceneViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualSceneViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +91,9 @@
 				A10000000000000000000018 /* ZipArchive.swift */,
 				A10000000000000000000019 /* CGGalleryViewController.swift */,
 				A1000000000000000000001A /* SettingsViewController.swift */,
+				A1000000000000000000001B /* VisualScene.swift */,
+				A1000000000000000000001C /* VisualSceneView.swift */,
+				A1000000000000000000001D /* VisualSceneViewController.swift */,
 				A10000000000000000000004 /* GBEngineBridge.h */,
 				A10000000000000000000005 /* GBEngineBridge.mm */,
 				A10000000000000000000006 /* GalBoxNative-Bridging-Header.h */,
@@ -206,6 +215,9 @@
 				B1000000000000000000000E /* ZipArchive.swift in Sources */,
 				B1000000000000000000000F /* CGGalleryViewController.swift in Sources */,
 				B10000000000000000000010 /* SettingsViewController.swift in Sources */,
+				B10000000000000000000011 /* VisualScene.swift in Sources */,
+				B10000000000000000000012 /* VisualSceneView.swift in Sources */,
+				B10000000000000000000013 /* VisualSceneViewController.swift in Sources */,
 				B10000000000000000000004 /* GBEngineBridge.mm in Sources */,
 				B10000000000000000000005 /* XP3Archive.cpp in Sources */,
 				B10000000000000000000006 /* KagEngine.cpp in Sources */,
