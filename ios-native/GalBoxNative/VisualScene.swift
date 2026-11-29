@@ -90,7 +90,7 @@ struct VisualScene: Decodable {
         var depth = 0
         while current >= 0, depth < 32 {
             guard let p = lookup[current] else { break }
-            origin.x += CGFloat(p.left) * 0  // BREAK: 父层 X 偏移被吞掉
+            origin.x += CGFloat(p.left)
             origin.y += CGFloat(p.top)
             current = p.parent
             depth += 1
