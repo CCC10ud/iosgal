@@ -470,7 +470,14 @@ KagScript parseKag(const std::string& text) {
                 else if (rt == RunType::Size) run.attr = a.count("size") ? a["size"] : a.count("s") ? a["s"] : inner;
                 else run.text = inner;
                 if (linkMode) linkText += inner;
-                else cur.push_back(run);
+                else {
+                    // The styled span still has to be read on screen: keep the
+                    // marker run, then add the visible text right after it. Before
+                    // this, [color]/[size]/[b] swallowed their own words.
+                    cur.push_back(run);
+                    if (!inner.empty())
+                        cur.push_back({RunType::Text, inner});
+                }
                 continue;
             }
 
@@ -632,6 +639,7 @@ Step KagRuntime::settle() {
                            : StepType::End;
                 s.type = st;
                 s.who = n.who; s.text = n.text;
+                s.runs = n.runs;
                 for (const KagOption& o : n.options)
                     s.options.push_back({o.text, (int)s.options.size()});
                 fillEffects();

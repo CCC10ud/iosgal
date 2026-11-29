@@ -239,6 +239,11 @@ int main() {
     expect(!snap.bgmName.empty() && snap.bgmVolume > 0.0f && snap.bgmLoop,
            "AudioSystem::Snapshot exposes bgm name/volume/loop for saves");
 
+    // Rich text: the bridge walks these runs to build an attributed string.
+    st.runs.push_back({galbox::RunType::Color, "红", "#ff0000"});
+    expect(st.runs.size() == 1 && st.runs[0].type == galbox::RunType::Color,
+           "Step carries inline runs (KagRun) to the bridge");
+
     // Keyframe animation payloads travel the same way.
     st.animSprite = "レナ,xpos,0,150,300,move,0";
     expect(st.animSprite == "レナ,xpos,0,150,300,move,0",

@@ -41,9 +41,32 @@ static NSString *ToNS(const std::string &s) {
     return [NSString stringWithUTF8String:s.c_str()] ?: @"";
 }
 
+static NSString *RunTypeName(galbox::RunType t) {
+    using galbox::RunType;
+    switch (t) {
+        case RunType::Text: return @"text";
+        case RunType::Font: return @"font";
+        case RunType::Color: return @"color";
+        case RunType::Ruby: return @"ruby";
+        case RunType::Size: return @"size";
+        case RunType::Bold: return @"b";
+        case RunType::Italic: return @"i";
+        case RunType::Underline: return @"u";
+        default: return @"other";
+    }
+}
+
 static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     NSMutableArray<NSString *> *opts = [NSMutableArray array];
     for (const auto &o : s.options) [opts addObject:ToNS(o.text)];
+    // Rich-text runs: without them the label can only show one flat string, so
+    // colour, size, emphasis and ruby in the .ks tags never reach the screen.
+    NSMutableArray<NSDictionary<NSString *, id> *> *runs = [NSMutableArray array];
+    for (const auto &r : s.runs) {
+        [runs addObject:@{@"type": RunTypeName(r.type),
+                          @"text": ToNS(r.text),
+                          @"attr": ToNS(r.attr)}];
+    }
     NSString *type = @"Error";
     switch (s.type) {
         case galbox::StepType::Say: type = @"Say"; break;
@@ -65,6 +88,7 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         @"trans": ToNS(s.transMethod),
         @"transMs": @(s.transMs),
         @"animSprite": ToNS(s.animSprite),
+        @"runs": runs,
         @"message": ToNS(s.message),
         @"visited": @(s.visited),
         @"clearPage": @(s.clearPage),

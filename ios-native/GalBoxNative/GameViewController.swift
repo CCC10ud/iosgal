@@ -50,6 +50,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
 
     private var step: [String: Any] = [:]
     private var fullText = ""
+    private var fullRich: NSAttributedString?
     private var shown = 0
     private var typeTimer: Timer?
     private var autoTimer: Timer?
@@ -476,7 +477,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         let type = raw["type"] as? String ?? "Error"
         endPanel.isHidden = true
 
-        if (raw["clearPage"] as? Bool) == true { textLabel.text = "" }
+        if (raw["clearPage"] as? Bool) == true { textLabel.text = ""; fullRich = nil }
         if let bg = raw["bg"] as? String, !bg.isEmpty {
             applyBackground(bg, trans: raw["trans"] as? String ?? "",
                             ms: raw["transMs"] as? Int ?? 0)
@@ -499,7 +500,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         nameLabel.text = (type == "Narr") ? "旁白" : (raw["who"] as? String ?? "")
         nameLabel.isHidden = (type == "End")
         let text = raw["text"] as? String ?? ""
-        startTyping(text)
+        startTyping(text, runs: raw["runs"] as? [[String: Any]] ?? [])
 
         // Rolling autosave: long sessions die with the app otherwise, and the
         // manual slots need a decision every time.
@@ -800,30 +801,117 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         render(GBEngineBridge.choose(sender.tag))
     }
 
-    private func startTyping(_ text: String) {
+    private func startTyping(_ text: String, runs: [[String: Any]]) {
         typeTimer?.invalidate()
         fullText = text
+        let rich = richText(text, runs: runs)
+        fullRich = rich
         shown = 0
-        textLabel.text = ""
+        textLabel.attributedText = NSAttributedString(string: "")
         let speed = UserDefaults.standard.double(forKey: "GalBoxTypeSpeed")
         let interval = speed > 0 ? speed : 0.028
         typeTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] t in
             guard let self = self else { t.invalidate(); return }
             self.shown += 1
-            let n = min(self.shown, self.fullText.count)
-            let idx = self.fullText.index(self.fullText.startIndex, offsetBy: n)
-            self.textLabel.text = String(self.fullText[..<idx])
-            if n >= self.fullText.count {
+            let total = self.fullRich?.length ?? 0
+            let n = min(self.shown, total)
+            if n > 0, let full = self.fullRich {
+                self.textLabel.attributedText =
+                    full.attributedSubstring(from: NSRange(location: 0, length: n))
+            }
+            if n >= total {
                 t.invalidate()
                 self.typeTimer = nil
             }
         }
     }
 
+    /// Turns the engine's inline runs into an attributed string: colour, size,
+    /// bold/italic/underline. Without this the label can only show one flat
+    /// string, so every styling tag in the script is dropped.
+    private func richText(_ text: String, runs: [[String: Any]]) -> NSAttributedString {
+        let baseFont = textLabel.font ?? UIFont.systemFont(ofSize: 18)
+        let baseColor = textLabel.textColor ?? .white
+        let out = NSMutableAttributedString(string: text, attributes: [
+            .font: baseFont, .foregroundColor: baseColor])
+        guard !runs.isEmpty else { return out }
+
+        var size = baseFont.pointSize
+        var color = baseColor
+        var bold = false, italic = false, underline = false
+        var loc = 0
+        let total = (text as NSString).length
+
+        func attributes() -> [NSAttributedString.Key: Any] {
+            var traits: UIFontDescriptor.SymbolicTraits = []
+            if bold { traits.insert(.traitBold) }
+            if italic { traits.insert(.traitItalic) }
+            var font = baseFont
+            if !traits.isEmpty, let d = baseFont.fontDescriptor.withSymbolicTraits(traits) {
+                font = UIFont(descriptor: d, size: size)
+            } else if size != baseFont.pointSize {
+                font = UIFont(descriptor: baseFont.fontDescriptor, size: size)
+            }
+            var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if underline { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            return a
+        }
+
+        for run in runs {
+            let kind = run["type"] as? String ?? "other"
+            let body = run["text"] as? String ?? ""
+            let attr = run["attr"] as? String ?? ""
+            switch kind {
+            case "text":
+                let n = (body as NSString).length
+                if n > 0, loc + n <= total {
+                    out.addAttributes(attributes(), range: NSRange(location: loc, length: n))
+                }
+                loc += n
+            case "color":
+                color = colorFromTag(attr) ?? color
+            case "size":
+                if let v = Double(attr.trimmingCharacters(in: .whitespaces)), v > 0 { size = v }
+            case "b":
+                bold = attr.isEmpty || attr == "1" || attr == "true"
+            case "i":
+                italic = attr.isEmpty || attr == "1" || attr == "true"
+            case "u":
+                underline = attr.isEmpty || attr == "1" || attr == "true"
+            default:
+                break   // ruby/font: kept in the payload, not rendered yet
+            }
+        }
+        return out
+    }
+
+    private func colorFromTag(_ tag: String) -> UIColor? {
+        let t = tag.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return nil }
+        if t.hasPrefix("#") {
+            var hex = String(t.dropFirst())
+            if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+            guard hex.count == 6, let v = UInt32(hex, radix: 16) else { return nil }
+            return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255.0,
+                           green: CGFloat((v >> 8) & 0xFF) / 255.0,
+                           blue: CGFloat(v & 0xFF) / 255.0, alpha: 1)
+        }
+        switch t.lowercased() {
+        case "red": return .systemRed
+        case "blue": return .systemBlue
+        case "green": return .systemGreen
+        case "black": return .black
+        case "white": return .white
+        case "yellow": return .systemYellow
+        case "gray", "grey": return .gray
+        default: return nil
+        }
+    }
+
     private func finishTyping() {
         typeTimer?.invalidate()
         typeTimer = nil
-        textLabel.text = fullText
+        if let rich = fullRich { textLabel.attributedText = rich } else { textLabel.text = fullText }
     }
 
     @objc private func onTap() {

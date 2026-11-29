@@ -108,6 +108,9 @@ struct Step {
     std::string transMethod;  // transition for the picture above, "" = hard cut
     int transMs = 0;
     std::string animSprite;   // keyframe animation, one entry per layer (see KagNode)
+    // Inline formatting runs ([color]/[size]/[b]/[i]/[u]/[ruby]). The plain
+    // `text` above is what is read aloud; these carry how it must look.
+    std::vector<KagRun> runs;
     std::string spriteParams; // pending character sprite: "file|dress|face|pose"
     std::string message;
     bool visited = false;

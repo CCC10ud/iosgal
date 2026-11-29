@@ -434,6 +434,18 @@ int selftest(const std::string& fixtures) {
         check(s.animSprite == "レナ,xpos,0,150,300,move,0;bg,zoomx,100,120,500,move,0", buf);
     }
 
+    // Rich-text runs reach the Step so the platform can style the line.
+    {
+        KagRuntime rich;
+        std::string rerr;
+        bool loaded = rich.loadText("[color color=#ff0000]红[/color]字\n", &rerr);
+        check(loaded, "富文本夹具载入: " + rerr);
+        const Step rs = rich.current();
+        std::snprintf(buf, sizeof(buf), "富文本 runs：%zu 段，正文 '%s'",
+                      rs.runs.size(), rs.text.c_str());
+        check(rs.text == "红字" && !rs.runs.empty(), buf);
+    }
+
     std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
     return gFails ? 1 : 0;
 }
@@ -725,6 +737,19 @@ int fixRun(const std::string& packagePath) {
                           "真实 .scn 的立绘：%d 个设备各自成层（%d 次显示/隐藏事件）",
                           (int)layers.size(), res.spriteCues);
             check(layers.size() >= 2 && res.spriteCues > 0, buf);
+
+            // Text layer: .scn dialogue is a plain string (one language array,
+            // no inline tags), so runs must stay empty here — if they ever turn
+            // up, the .scn path changed underneath us.
+            size_t richNodes = 0, richRuns = 0;
+            for (const KagNode& n : res.script.nodes) {
+                if (n.type != KagType::Say && n.type != KagType::Narr) continue;
+                if (!n.runs.empty()) { ++richNodes; richRuns += n.runs.size(); }
+            }
+            std::snprintf(buf, sizeof(buf),
+                          "真实 .scn 的文字层：%d 句带富文本 runs（共 %zu 段，纯文本路径应为 0）",
+                          (int)richNodes, richRuns);
+            check(richNodes == 0, buf);
 
             gCues.clear();
             KagRuntime rt;
