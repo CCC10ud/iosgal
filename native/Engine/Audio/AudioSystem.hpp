@@ -104,6 +104,8 @@ public:
         double bgmLoopTo = 0.0;
         int64_t bgmSeams = 0;        // jumps back to the loop start so far
         std::string bgmName;
+        float bgmVolume = 0.0f;      // gain the scenario asked for (0..1)
+        bool bgmLoop = false;        // BGM is looping — needed to resume a save
         std::string voiceName;
         double bgmSeconds = 0.0;
         double bgmLength = 0.0;

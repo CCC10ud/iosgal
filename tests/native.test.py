@@ -3211,6 +3211,31 @@ ok('applyCharacter(img, sprite: raw["sprite"] as? String ?? "",' in _gvc and
    'layer: raw["layer"] as? String ?? "0")' in _gvc,
    "多角色：每行渲染把 layer 传进立绘绘制")
 
+# ---- 存档完整性：读档后 BGM/立绘不能丢，且要能自动存档 ----
+ok('s.bgmVolume = (bgm_.target > 0.0f) ? bgm_.target : bgm_.gain;' in _asys and
+   's.bgmLoop = bgm_.looping;' in _asys and
+   'float bgmVolume = 0.0f;' in _asys_h and
+   'bool bgmLoop = false;' in _asys_h,
+   "存档：音频快照带 BGM 曲名/音量/循环（否则读档只能静音）")
+ok('std::string line = "\\nGBAUDIO ";' in _bridge_mm and
+   'out += "\\nGBLSE ";' in _bridge_mm and
+   'if (row.compare(0, 8, "GBAUDIO ") == 0) audioLine = row.substr(8);' in _bridge_mm and
+   'audio.playSeLoop(item.substr(0, eq), item.substr(eq + 1), 100.0f);' in _bridge_mm,
+   "存档：桥接把 BGM 与环境循环写进存档，并在读档时重新起播")
+ok('for (device, sprite) in charSprites where !sprite.isEmpty {' in _gvc and
+   'row = "\\nGBCHAR \\(device)|\\(sprite)"' in _gvc and
+   'private func restoreCharacters(_ lines: [String]) {' in _gvc and
+   'applyCharacter("", sprite: parts[1], layer: device)' in _gvc,
+   "存档：Swift 把在场角色与姿势写进存档，读档时重建图层")
+ok('private let autoSlot = 3' in _gvc and
+   'if autoLines % 25 == 0 { saveQuiet(autoSlot) }' in _gvc and
+   'private func saveQuiet(_ i: Int) {' in _gvc and
+   'private func applyPose(_ device: String) {' in _gvc,
+   "存档：每 25 句自动存档到独立槽位，读档直接复位姿态不播动画")
+ok('let engineText = rows.filter { !$0.hasPrefix("GBCHAR ") }.joined(separator: "\\n")' in _gvc and
+   'restoreCharacters(rows)' in _gvc,
+   "存档：读档时平台段与引擎段分开，各自恢复")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

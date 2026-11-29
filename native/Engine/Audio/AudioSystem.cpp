@@ -617,6 +617,8 @@ AudioSystem::Snapshot AudioSystem::snapshot() const {
     s.bgmGain = bgm_.gain;
     s.bgmPrevGain = bgmPrev_.gain;
     s.bgmName = bgm_.name;
+    s.bgmVolume = (bgm_.target > 0.0f) ? bgm_.target : bgm_.gain;
+    s.bgmLoop = bgm_.looping;
     s.voiceName = voice_.name;
     for (const auto& c : se_) if (c.active) ++s.se;
     for (const auto& kv : seLoops_) {

@@ -14,6 +14,7 @@
 #include "KagEngine.hpp"
 #include "ScnEngine.hpp"
 #include "XP3Archive.hpp"
+#include "Audio/AudioSystem.hpp"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -229,6 +230,14 @@ int main() {
     sr.transCues = 3;
     sr.seCues = sr.lseCues = 0;
     expect(sr.transCues == 3, "ScnResult counts transition cues as int");
+
+    // A save needs the sounding track, not just the script position.
+    galbox::AudioSystem::Snapshot snap;
+    snap.bgmName = "bgm\\BGM01.opus";
+    snap.bgmVolume = 0.8f;
+    snap.bgmLoop = true;
+    expect(!snap.bgmName.empty() && snap.bgmVolume > 0.0f && snap.bgmLoop,
+           "AudioSystem::Snapshot exposes bgm name/volume/loop for saves");
 
     // Keyframe animation payloads travel the same way.
     st.animSprite = "レナ,xpos,0,150,300,move,0";

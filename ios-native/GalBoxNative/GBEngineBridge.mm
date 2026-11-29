@@ -6,6 +6,7 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <cstdlib>
 
 // 音频层（libopus + stb_vorbis + 引擎混音）由 tools/build_opus_ios.sh 打成
 // native/ThirdParty/opus/build/libgalbox_audio_ios.a，build_native.sh 用
@@ -320,14 +321,77 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
 + (NSString *)saveState {
     std::string out;
     gRuntime.save(out);
+    // The engine saves pc/背景/立绘名/变量/履历. Music and ambient loops live in
+    // AudioSystem, so a save that stopped there restored a silent, layerless
+    // scene: BGM gone and nobody on screen.
+    galbox::AudioSystem::Snapshot s = galbox::AudioSystem::instance().snapshot();
+    char buf[320];
+    std::string line = "\nGBAUDIO ";
+    if (s.bgm && !s.bgmName.empty()) {
+        std::snprintf(buf, sizeof(buf), "%s|%.3f|%d", s.bgmName.c_str(), s.bgmVolume,
+                      s.bgmLoop ? 1 : 0);
+        line += buf;
+    } else {
+        line += "|-1|0";
+    }
+    out += line;
+    out += "\nGBLSE ";
+    out += s.seLoopNames;
     return ToNS(out);
 }
 
 + (BOOL)restoreState:(NSString *)state {
+    // Split the bridge sections off, hand the engine only what it owns.
+    std::string all = ToStd(state);
+    std::string engine;
+    std::string audioLine, lseLine;
+    size_t pos = 0;
+    while (pos <= all.size()) {
+        size_t nl = all.find('\n', pos);
+        if (nl == std::string::npos) nl = all.size();
+        std::string row = all.substr(pos, nl - pos);
+        if (row.compare(0, 8, "GBAUDIO ") == 0) audioLine = row.substr(8);
+        else if (row.compare(0, 6, "GBLSE ") == 0) lseLine = row.substr(6);
+        else if (row.empty() || row.compare(0, 7, "GBSAVE1") == 0) {
+            if (!engine.empty()) engine += '\n';
+            engine += row;
+        }
+        if (nl == all.size()) break;
+        pos = nl + 1;
+    }
+
     std::string err;
-    BOOL ok = gRuntime.restore(ToStd(state), &err) ? YES : NO;
-    if (!ok) { SetError(err); return NO; }
+    if (!gRuntime.restore(engine, &err)) { SetError(err); return NO; }
     gScriptLoaded = YES;
+
+    galbox::AudioSystem& audio = galbox::AudioSystem::instance();
+    audio.stopBgm(0);
+    audio.stopAllSeLoops(0);
+    if (!audioLine.empty()) {
+        std::string name = audioLine.substr(0, audioLine.find('|'));
+        std::string rest = audioLine.find('|') == std::string::npos
+                         ? std::string() : audioLine.substr(audioLine.find('|') + 1);
+        double vol = -1.0;
+        int loop = 0;
+        size_t bar = rest.find('|');
+        if (bar != std::string::npos) {
+            vol = std::atof(rest.substr(0, bar).c_str());
+            loop = std::atoi(rest.substr(bar + 1).c_str());
+        }
+        if (!name.empty()) audio.playBgm(name, loop != 0, (float)vol, 0);
+    }
+    // "lse=sound\雨.ogg,lse2=..." back into per-device loop channels.
+    size_t p = 0;
+    while (p < lseLine.size()) {
+        size_t comma = lseLine.find(',', p);
+        std::string item = lseLine.substr(p, (comma == std::string::npos ? lseLine.size() : comma) - p);
+        size_t eq = item.find('=');
+        if (eq != std::string::npos) {
+            audio.playSeLoop(item.substr(0, eq), item.substr(eq + 1), 100.0f);
+        }
+        if (comma == std::string::npos) break;
+        p = comma + 1;
+    }
     return YES;
 }
 

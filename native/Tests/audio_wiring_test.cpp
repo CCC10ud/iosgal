@@ -191,6 +191,11 @@ int selftest(const std::string& fixtures) {
     AudioSystem::Snapshot snap = AudioSystem::instance().snapshot();
     check(snap.bgm, "混音器已开始播放 BGM");
     check(snap.lastError.empty(), "BGM 解码无错误: " + snap.lastError);
+    // A save has to carry what is sounding, not just the script position.
+    char sbuf[256];
+    std::snprintf(sbuf, sizeof(sbuf), "存档要的 BGM 状态：%s / 音量 %.2f / 循环 %d",
+                  snap.bgmName.c_str(), snap.bgmVolume, snap.bgmLoop ? 1 : 0);
+    check(!snap.bgmName.empty() && snap.bgmVolume > 0.5f && snap.bgmLoop, sbuf);
 
     float peak = 0.0f;
     double rms = renderSeconds(0.5, &peak);

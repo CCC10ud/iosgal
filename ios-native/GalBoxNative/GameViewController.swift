@@ -23,6 +23,10 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
     // Live animation state per layer (xpos/ypos/zoomx/zoomy/fade/visvalue).
     // Character layers are keyed by device name, so two people on screen keep
     // their own pose.
+    private var charSprites: [String: String] = [:]
+    /// Manual slots are 0..2, the rolling autosave lives in slot 3.
+    private let autoSlot = 3
+    private var autoLines = 0
     private var charLayers: [String: UIImageView] = [:]
     private var charAnimState: [String: [String: Double]] = [:]
     private var bgAnimState: [String: Double] = [:]
@@ -374,6 +378,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         bgImageCache.removeAll()
         bgCurrentName = ""
         resetAnimationLayers()
+        autoLines = 0
         let files = GBEngineBridge.fileList()
         let isTJS2 = GBEngineBridge.hasTJS2Startup()
         toast("包内 \(files.count) 个文件 · Kirikiri XP3")
@@ -496,8 +501,14 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         let text = raw["text"] as? String ?? ""
         startTyping(text)
 
-        let opts = raw["options"] as? [String] ?? []
-        if type == "Choice" && !opts.isEmpty { showChoices(opts) } else { hideChoices() }
+        // Rolling autosave: long sessions die with the app otherwise, and the
+        // manual slots need a decision every time.
+        if type == "Say" || type == "Narr" {
+            autoLines += 1
+            if autoLines % 25 == 0 { saveQuiet(autoSlot) }
+        }
+
+        let opts = raw["options"] as? [String] ?? []        if type == "Choice" && !opts.isEmpty { showChoices(opts) } else { hideChoices() }
         if type == "End" {
             endLabel.text = "— 剧情结束 —\n" + (text.isEmpty ? gameTitle : text)
             endPanel.isHidden = false
@@ -695,9 +706,14 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         let view = (layer.isEmpty || layer == "0") ? fgView : characterLayer(layer)
         if sprite == "hide" {
             view.isHidden = true
+            if !layer.isEmpty && layer != "0" {
+                charSprites.removeValue(forKey: layer)
+                charAnimState.removeValue(forKey: layer)
+            }
             return
         }
         view.isHidden = false
+        if !layer.isEmpty && layer != "0" { charSprites[layer] = sprite }
         if !sprite.isEmpty, let img = composeSprite(sprite) {
             view.image = img
             return
@@ -913,6 +929,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
                 self?.loadSlot(i)
             })
         }
+        a.addAction(UIAlertAction(title: "自动存档", style: .default) { [weak self] _ in
+            self?.loadSlot(self?.autoSlot ?? 3)
+        })
         a.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(a, animated: true)
     }
@@ -977,22 +996,85 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         do {
             let dir = try saveDir()
             let url = dir.appendingPathComponent("slot\(i).txt")
-            try GBEngineBridge.saveState().write(to: url, atomically: true, encoding: .utf8)
-            toast("已存到槽位 \(i + 1)")
+            try saveText().write(to: url, atomically: true, encoding: .utf8)
+            toast(i >= autoSlot ? "已自动存档" : "已存到槽位 \(i + 1)")
         } catch { toast("存档失败：\(error.localizedDescription)") }
+    }
+
+    private func saveQuiet(_ i: Int) {
+        do {
+            let dir = try saveDir()
+            try saveText().write(to: dir.appendingPathComponent("slot\(i).txt"),
+                                  atomically: true, encoding: .utf8)
+        } catch { /* autosave must never interrupt the reader */ }
+    }
+
+    /// Engine state plus what only the platform knows: which character images
+    /// are on screen and where each of them sits. The engine save alone
+    /// restored an empty stage.
+    private func saveText() -> String {
+        var s = GBEngineBridge.saveState()
+        for (device, sprite) in charSprites where !sprite.isEmpty {
+            var row = "\nGBCHAR \(device)|\(sprite)"
+            if let pose = charAnimState[device] {
+                for (k, v) in pose.sorted(by: { $0.key < $1.key }) {
+                    row += String(format: "|%@=%.2f", k, v)
+                }
+            }
+            s += row
+        }
+        return s
+    }
+
+    /// Rebuilds the character layers a save describes.
+    private func restoreCharacters(_ lines: [String]) {
+        for line in lines where line.hasPrefix("GBCHAR ") {
+            let body = String(line.dropFirst(7))
+            let parts = body.split(separator: "|").map(String.init)
+            guard parts.count >= 2 else { continue }
+            let device = parts[0]
+            applyCharacter("", sprite: parts[1], layer: device)
+            var pose: [String: Double] = [:]
+            for extra in parts.dropFirst(2) {
+                let kv = extra.split(separator: "=").map(String.init)
+                if kv.count == 2, let v = Double(kv[1]) { pose[kv[0]] = v }
+            }
+            if !pose.isEmpty {
+                charAnimState[device] = pose
+                applyPose(device)
+            }
+        }
+    }
+
+    /// Sets a layer's transform/alpha straight from its saved pose, with no
+    /// animation: a restored save must look like the frame it was taken at.
+    private func applyPose(_ device: String) {
+        guard let view = charLayers[device], let state = charAnimState[device] else { return }
+        let unit = self.view.bounds.width / 1280.0
+        let tx = CGFloat(state["xpos"] ?? 0) * unit
+        let ty = CGFloat(state["ypos"] ?? 0) * unit
+        var transform = CGAffineTransform(translationX: tx, y: ty)
+        transform = transform.scaledBy(x: CGFloat((state["zoomx"] ?? 100) / 100.0),
+                                       y: CGFloat((state["zoomy"] ?? 100) / 100.0))
+        view.transform = transform
+        view.alpha = CGFloat((state["fade"] ?? state["visvalue"] ?? 100) / 100.0)
     }
 
     private func loadSlot(_ i: Int) {
         do {
             let url = try saveDir().appendingPathComponent("slot\(i).txt")
             let s = try String(contentsOf: url, encoding: .utf8)
-            if GBEngineBridge.restoreState(s) {
+            let rows = s.split(separator: "\n").map(String.init)
+            // GBAUDIO/GBLSE/GBCHAR belong to the platform; the engine gets the rest.
+            let engineText = rows.filter { !$0.hasPrefix("GBCHAR ") }.joined(separator: "\n")
+            if GBEngineBridge.restoreState(engineText) {
                 // A load jumps to an arbitrary line; the "already shown" marker
                 // must not make the restored background a no-op.
                 bgCurrentName = ""
                 resetAnimationLayers()
                 render(GBEngineBridge.currentStep())
-                toast("已读取槽位 \(i + 1)")
+                restoreCharacters(rows)
+                toast(i >= autoSlot ? "已读取自动存档" : "已读取槽位 \(i + 1)")
             } else { toast("读档失败：\(GBEngineBridge.lastError())") }
         } catch { toast("这个槽位还没有存档") }
     }
