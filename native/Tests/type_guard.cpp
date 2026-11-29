@@ -25,6 +25,92 @@ static void expect(bool cond, const char* what) {
     else { std::printf("FAIL %s\n", what); ++g_fail; }
 }
 
+// ---- 音频层（AudioSystem / AudioSink）---------------------------------------
+//
+// GBEngineBridge.mm 里每个 audio.playXxx(...) 都只在 macOS 编译。改一个参数
+// 个数、换个 float/double、把 const std::string& 写成 std::string，本地毫无
+// 感觉，CI 一轮才炸。下面用「成员函数指针类型 + type_traits」把这些签名钉死：
+// 纯编译期检查，不需要链接 libopus / stb_vorbis，因此在 Windows 上就能跑。
+#include "Audio/AudioSystem.hpp"
+#include <type_traits>
+#include <utility>
+
+using AudioSystem = galbox::AudioSystem;
+using Snapshot = AudioSystem::Snapshot;
+
+// 桥接层实际用到的调用形态（见 HandleAudioCue / renderAudio / audioStatus）。
+using PlayBgmSig = bool (AudioSystem::*)(const std::string &, bool, float, int);
+using PlayVoiceSig = bool (AudioSystem::*)(const std::string &, float);
+using PlaySeSig = bool (AudioSystem::*)(const std::string &, float);
+using StopBgmSig = void (AudioSystem::*)(int);
+using StopVoiceSig = void (AudioSystem::*)(int);
+using StopSeSig = void (AudioSystem::*)(int);
+using SetBgmVolumeSig = void (AudioSystem::*)(float);
+using SetMasterVolumeSig = void (AudioSystem::*)(float);
+using RenderSig = void (AudioSystem::*)(float *, int);
+using StopAllSig = void (AudioSystem::*)();
+using SnapshotSig = Snapshot (AudioSystem::*)() const;
+
+static_assert(std::is_same<decltype(static_cast<PlayBgmSig>(&AudioSystem::playBgm)),
+                           PlayBgmSig>::value,
+              "playBgm 签名变了：桥接层按 (storage, loop, volume01, fadeMs) 调用");
+static_assert(std::is_same<decltype(static_cast<PlayVoiceSig>(&AudioSystem::playVoice)),
+                           PlayVoiceSig>::value,
+              "playVoice 签名变了");
+static_assert(std::is_same<decltype(static_cast<PlaySeSig>(&AudioSystem::playSe)),
+                           PlaySeSig>::value,
+              "playSe 签名变了");
+static_assert(std::is_same<decltype(static_cast<StopBgmSig>(&AudioSystem::stopBgm)),
+                           StopBgmSig>::value,
+              "stopBgm(fadeMs) 签名变了：fadeoutbgm 依赖它传淡出时长");
+static_assert(std::is_same<decltype(static_cast<StopVoiceSig>(&AudioSystem::stopVoice)),
+                           StopVoiceSig>::value,
+              "stopVoice(fadeMs) 签名变了");
+static_assert(std::is_same<decltype(static_cast<StopSeSig>(&AudioSystem::stopSe)),
+                           StopSeSig>::value,
+              "stopSe(fadeMs) 签名变了");
+static_assert(std::is_same<decltype(static_cast<SetBgmVolumeSig>(&AudioSystem::setBgmVolume)),
+                           SetBgmVolumeSig>::value,
+              "setBgmVolume 签名变了");
+static_assert(std::is_same<decltype(static_cast<SetMasterVolumeSig>(&AudioSystem::setMasterVolume)),
+                           SetMasterVolumeSig>::value,
+              "setMasterVolume 签名变了");
+static_assert(std::is_same<decltype(static_cast<RenderSig>(&AudioSystem::render)),
+                           RenderSig>::value,
+              "render(float*, int) 签名变了：AVAudioSourceNode 的回调按它取帧");
+static_assert(std::is_same<decltype(static_cast<StopAllSig>(&AudioSystem::stopAll)),
+                           StopAllSig>::value,
+              "stopAll() 签名变了：切换场景/关闭包都靠它收干净");
+static_assert(std::is_same<decltype(static_cast<SnapshotSig>(&AudioSystem::snapshot)),
+                           SnapshotSig>::value,
+              "snapshot() const 签名变了");
+
+// 资源加载器与 KAG 音频回调的类型也必须逐字一致——桥接层把捕获了 gArchive
+// 的 lambda 直接塞给 setResourceLoader，把静态函数塞给 setAudioSink。
+static_assert(std::is_same<AudioSystem::ResourceLoader,
+                           std::function<bool(const std::string &, std::vector<uint8_t> &)>>::value,
+              "ResourceLoader 变了：桥接层的 lambda 会编译不过");
+using CueFn = void (*)(const std::string &, const std::string &, double, bool, int);
+static_assert(std::is_same<galbox::AudioSink,
+                           std::function<void(const std::string &, const std::string &, double,
+                                              bool, int)>>::value,
+              "AudioSink 变了：HandleAudioCue 的静态函数指针不再可转");
+static_assert(std::is_convertible<CueFn, galbox::AudioSink>::value,
+              "&HandleAudioCue 必须能转成 AudioSink");
+
+// 常量与快照字段：桥接层用 kMaxRenderFrames 给 renderAudio 截帧，用 s.se /
+// s.bgmSeconds 拼状态字典。改成 double/max 之类会静默改变行为。
+static_assert(AudioSystem::kOutputRate == 48000, "输出采样率必须保持 48 kHz");
+static_assert(AudioSystem::kMaxRenderFrames == 8192, "render 的单次上限变了");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().se), int>::value,
+              "Snapshot::se 必须是 int");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().seCache), int>::value,
+              "Snapshot::seCache 必须是 int");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmSeconds), double>::value,
+              "Snapshot::bgmSeconds 必须是 double");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().lastError), std::string>::value,
+              "Snapshot::lastError 必须是 std::string");
+
 int main() {
     // A minimal script to exercise the runtime.
     galbox::KagScript script;

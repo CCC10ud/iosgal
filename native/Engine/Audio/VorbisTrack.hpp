@@ -25,6 +25,10 @@ public:
     ~VorbisTrack() override;
 
     bool open(const uint8_t* data, size_t size, std::string* err);
+    // Copies the decoded, already-48 kHz audio out as interleaved stereo.
+    // Used to seed the sound-effect clip cache, so a repeated [playse] never
+    // decodes the file (or resamples it) a second time.
+    void copyStereo(std::vector<float>* out) const;
 
     int read(float* out, int frames) override;
     void rewind() override;

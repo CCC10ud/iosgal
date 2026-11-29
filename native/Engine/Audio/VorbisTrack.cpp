@@ -1,5 +1,7 @@
 #include "VorbisTrack.hpp"
 
+#include <cstring>
+
 extern "C" {
 #include "stb_vorbis_decl.h"
 }
@@ -11,7 +13,6 @@ namespace galbox {
 namespace {
 constexpr int kOutRate = 48000;
 }  // namespace
-
 VorbisTrack::~VorbisTrack() = default;
 
 bool VorbisTrack::open(const uint8_t* data, size_t size, std::string* err) {
@@ -73,6 +74,22 @@ bool VorbisTrack::open(const uint8_t* data, size_t size, std::string* err) {
 }
 
 void VorbisTrack::rewind() { pos_ = 0; }
+
+void VorbisTrack::copyStereo(std::vector<float>* out) const {
+    if (!out) return;
+    out->assign((size_t)outFrames_ * 2, 0.0f);
+    if (outFrames_ <= 0) return;
+    const float* src = pcm_.data();
+    float* dst = out->data();
+    if (srcChannels_ == 2) {
+        std::memcpy(dst, src, (size_t)outFrames_ * 2 * sizeof(float));
+    } else {
+        for (int64_t i = 0; i < outFrames_; ++i) {
+            dst[i * 2] = src[i];
+            dst[i * 2 + 1] = src[i];
+        }
+    }
+}
 
 int VorbisTrack::read(float* out, int frames) {
     if (!out || frames <= 0 || outFrames_ <= 0) return 0;

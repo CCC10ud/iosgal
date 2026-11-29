@@ -12,6 +12,7 @@
 // The selftest uses only committed synthetic fixtures, so it runs in CI. The
 // --package mode is the local end-to-end check against the commercial game.
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -127,9 +128,13 @@ int selftest(const std::string& fixtures) {
 
     // The loader mimics the bridge: it answers any storage name with the
     // fixture of the matching extension. That keeps the test independent of
-    // archive layout while still exercising the real decode path.
+    // archive layout while still exercising the real decode path. `loads`
+    // counts how often the archive is touched, which is how the sound-effect
+    // cache is proven to be a cache and not just a re-decode.
+    int loads = 0;
     AudioSystem::instance().setResourceLoader([&](const std::string& name,
                                                   std::vector<uint8_t>& out) -> bool {
+        ++loads;
         if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
             out = oggBytes;
             return true;
@@ -198,6 +203,46 @@ int selftest(const std::string& fixtures) {
     check(cueSeen("stopbgm"), "[stopbgm] 到达 AudioSink");
     renderSeconds(0.1);
     check(!AudioSystem::instance().snapshot().bgm, "stopbgm 之后 BGM 通道停止");
+
+    // ---- sound-effect clip cache -------------------------------------------
+    // [playse] fires on the main thread while a line is being drawn, so a
+    // decode per call is a stutter per call. The second play must therefore
+    // not touch the archive at all.
+    AudioSystem::instance().stopAll();
+    AudioSystem::instance().clearSeCache();
+    check(AudioSystem::instance().seCacheClips() == 0, "clearSeCache 之后缓存为空");
+    const int loadsBefore = loads;
+    check(AudioSystem::instance().playSe("sound\\sfx.ogg", 1.0f), "播放音效（首次，走解码路径）");
+    check(loads == loadsBefore + 1, "首次播放读了 1 次资源（实际 " +
+                                        std::to_string(loads - loadsBefore) + "）");
+    check(AudioSystem::instance().seCacheClips() == 1, "首次播放把解码结果放进缓存");
+    const size_t cachedBytes = AudioSystem::instance().seCacheBytes();
+    check(cachedBytes > 0 && cachedBytes % (2 * sizeof(float)) == 0,
+          "缓存里是 48 kHz 立体声交错的 float PCM（" + std::to_string(cachedBytes) + " 字节）");
+    check(AudioSystem::instance().snapshot().seCache == 1, "snapshot 报告缓存条目数");
+
+    float sePeak = 0.0f;
+    double seRms = renderSeconds(0.3, &sePeak);
+    std::snprintf(buf, sizeof(buf), "音效从缓存播放有电平 (RMS %.3f, peak %.2f)", seRms, sePeak);
+    check(seRms > 0.02, buf);
+
+    const int loadsSecond = loads;
+    check(AudioSystem::instance().playSe("sound\\sfx.ogg", 1.0f), "同一音效第二次播放");
+    check(loads == loadsSecond, "缓存命中后完全不读资源（实际读了 " +
+                                    std::to_string(loads - loadsSecond) + " 次）");
+    check(AudioSystem::instance().seCacheBytes() == cachedBytes, "重复播放不重复占用缓存");
+
+    // 换包（桥接层每次打开新包都会重设 loader）必须把旧包的缓存丢掉。
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogg") == 0) {
+            out = oggBytes;
+            return true;
+        }
+        out = opusBytes;
+        return true;
+    });
+    check(AudioSystem::instance().seCacheClips() == 0, "换资源加载器（换包）会清空音效缓存");
 
     // Same track twice must not restart it: the mixer treats an identical
     // request as a no-op, which is what keeps ScnEngine's per-line repeat
@@ -288,6 +333,99 @@ int scnFixtureRun(const std::string& scnPath, int lang, const std::string& fixtu
     check(rms > 0.02, buf);
 
     std::printf("%s SCN 夹具端到端 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
+    return gFails ? 1 : 0;
+}
+
+// ---- 实时余量测量（只读，不改产品行为）------------------------------------
+//
+// 真机上「有没有声音」由架构决定，「声音是否连续」由余量决定。这里在同一套
+// 真实数据上量三件事：BGM 渲染的实时倍率、单块最大耗时、语音/音效首次解码
+// 的耗时（这几步在真机上都发生在主线程，直接决定点一下会不会卡。
+int benchRun(const std::string& packagePath, int seconds) {
+    static XP3Archive archive;
+    std::string err;
+    if (!archive.open(packagePath, &err)) {
+        check(false, "打开游戏包失败: " + err);
+        return 1;
+    }
+    AudioSystem::instance().setResourceLoader([&](const std::string& name,
+                                                  std::vector<uint8_t>& out) -> bool {
+        std::string p = archive.resolveResource(name);
+        if (p.empty()) p = name;
+        return archive.read(p, out, &err);
+    });
+
+    check(AudioSystem::instance().playBgm("bgm\\BGM10.opus", true, 1.0f, 0),
+          "加载真实 BGM（bgm\\BGM10.opus）");
+
+    const int block = 512;
+    std::vector<float> buf((size_t)block * 2);
+    const int total = seconds * AudioSystem::kOutputRate;
+
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    double worstMs = 0.0;
+    double sumMs = 0.0;
+    int blocks = 0;
+    for (int done = 0; done < total; done += block) {
+        auto b0 = std::chrono::steady_clock::now();
+        AudioSystem::instance().render(buf.data(), block);
+        auto b1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(b1 - b0).count();
+        if (ms > worstMs) worstMs = ms;
+        sumMs += ms;
+        ++blocks;
+    }
+    double wallMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count();
+    char out[512];
+    std::snprintf(out, sizeof(out),
+                  "BGM 渲染 %ds：总耗时 %.0f ms（实时倍率 %.2fx），单块均值 %.3f ms、最差 %.3f ms "
+                  "(预算 %.1f ms/块)",
+                  seconds, wallMs, (double)seconds * 1000.0 / (wallMs > 0 ? wallMs : 1),
+                  sumMs / (blocks ? blocks : 1), worstMs,
+                  (double)block * 1000.0 / AudioSystem::kOutputRate);
+    check(wallMs < (double)seconds * 1000.0 * 0.5, out);
+
+    // 语音/音效：首次解码发生在点下一句的时候，必须远小于一帧的观感阈值。
+    // 这两行只报数、不设红：它们是「优化前基线」，优化到位后再改成硬判据。
+    float peak = 0.0f;
+    auto v0 = std::chrono::steady_clock::now();
+    bool vok = AudioSystem::instance().playVoice("voice\\yos114_001.ogg", 1.0f);
+    double vms = std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - v0).count();
+    std::snprintf(out, sizeof(out), "基线 语音首次打开（解码 5.1s Vorbis 单声道）%.1f ms", vms);
+    check(vok, out);    renderSeconds(0.2, &peak);
+
+    auto s0 = std::chrono::steady_clock::now();
+    bool sok = AudioSystem::instance().playSe("sound\\★柏手.ogg", 1.0f);
+    double sms = std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - s0).count();
+    std::snprintf(out, sizeof(out),
+                  "音效首次打开（44.1k 整解+重采样，一次性成本）%.1f ms", sms);
+    check(sok, out);
+
+    // 同一个音效第二次播放：缓存命中后应当只剩一次 memcpy。
+    auto s1 = std::chrono::steady_clock::now();
+    bool s1ok = AudioSystem::instance().playSe("sound\\★柏手.ogg", 1.0f);
+    double sms2 = std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - s1).count();
+    std::snprintf(out, sizeof(out),
+                  "音效第二次播放（缓存命中）%.3f ms（首次 %.1f ms，省掉 %.1f%%）", sms2, sms,
+                  (sms > 0 ? (sms - sms2) / sms * 100.0 : 0.0));
+    check(s1ok && sms2 < 1.0, out);
+
+    // 满负荷：BGM + 语音 + 4 路音效同时混。
+    for (int i = 0; i < 4; ++i) AudioSystem::instance().playSe("sound\\★柏手.ogg", 1.0f);
+    auto l0 = std::chrono::steady_clock::now();
+    for (int done = 0; done < total; done += block) AudioSystem::instance().render(buf.data(), block);
+    double lms = std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - l0).count();
+    std::snprintf(out, sizeof(out), "满负荷（BGM+语音+4 音效）%ds 渲染 %.0f ms（实时倍率 %.2fx）",
+                  seconds, lms, (double)seconds * 1000.0 / (lms > 0 ? lms : 1));
+    check(lms < (double)seconds * 1000.0 * 0.5, out);
+
+    AudioSystem::instance().stopAll();
+    std::printf("%s 实时余量测量 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
     return gFails ? 1 : 0;
 }
 
@@ -423,6 +561,13 @@ int main(int argc, char** argv) {
             return 2;
         }
         return scnFixtureRun(path, lang, fixtures);
+    }
+
+    if (mode == "--bench") {
+        int seconds = 10;
+        for (int i = 3; i < argc; ++i)
+            if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) seconds = std::atoi(argv[++i]);
+        return benchRun(argv[2], seconds);
     }
 
     if (mode == "--package") {

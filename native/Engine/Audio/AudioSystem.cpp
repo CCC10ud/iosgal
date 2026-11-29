@@ -14,6 +14,31 @@ namespace {
 constexpr int kSeSlots = 4;
 
 float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+// A sound effect played from the clip cache: pure memcpy, no decoder work and
+// no per-sample gain maths beyond the channel ramp.
+class PcmClip : public AudioSource {
+public:
+    explicit PcmClip(std::shared_ptr<const std::vector<float>> pcm) : pcm_(std::move(pcm)) {}
+
+    int read(float* out, int frames) override {
+        if (!out || frames <= 0) return 0;
+        const int64_t total = (int64_t)(pcm_->size() / 2);
+        const int64_t left = total - pos_;
+        if (left <= 0) return 0;
+        const int n = frames < left ? frames : (int)left;
+        std::memcpy(out, pcm_->data() + (size_t)pos_ * 2, (size_t)n * 2 * sizeof(float));
+        pos_ += n;
+        return n;
+    }
+    void rewind() override { pos_ = 0; }
+    int64_t totalFrames() const override { return (int64_t)(pcm_->size() / 2); }
+    int channels() const override { return 2; }
+
+private:
+    std::shared_ptr<const std::vector<float>> pcm_;
+    int64_t pos_ = 0;
+};
 }  // namespace
 
 // CI（以及真机 Console）用这个标记确认音频层真的进了二进制。
@@ -34,6 +59,9 @@ AudioSystem& AudioSystem::instance() {
 void AudioSystem::setResourceLoader(ResourceLoader fn) {
     std::lock_guard<std::mutex> lock(mutex_);
     loader_ = std::move(fn);
+    // A different loader means a different package: cached clips belong to the
+    // old archive and must not be served for the new one.
+    clearSeCacheLocked();
 }
 
 void AudioSystem::startFadeOut(Channel& ch, int fadeMs) {
@@ -146,28 +174,148 @@ void AudioSystem::stopVoice(int fadeMs) {
     if (!voice_.active) voice_.name.clear();
 }
 
+// Oldest-first slot stealing: the previous code always reused slot 0, which
+// cut short whatever effect happened to sit there no matter how new it was.
+AudioSystem::Channel* AudioSystem::takeSeSlot() {
+    Channel* free = nullptr;
+    Channel* oldest = nullptr;
+    for (auto& c : se_) {
+        if (!c.active) {
+            if (!free) free = &c;
+            continue;
+        }
+        if (!oldest || c.startedAt < oldest->startedAt) oldest = &c;
+    }
+    Channel* slot = free ? free : oldest;
+    if (!slot) slot = &se_.front();
+    slot->startedAt = ++nextStart_;
+    return slot;
+}
+
+void AudioSystem::dropOldestSeClip() {
+    if (seOrder_.empty()) return;
+    const std::string victim = seOrder_.front();
+    seOrder_.pop_front();
+    auto it = seClips_.find(victim);
+    if (it == seClips_.end()) return;
+    seClipBytes_ -= it->second.bytes;
+    seClips_.erase(it);
+}
+
+void AudioSystem::putSeClip(const std::string& name,
+                            std::shared_ptr<const std::vector<float>> pcm) {
+    if (!pcm) return;
+    const size_t bytes = pcm->size() * sizeof(float);
+    // One clip bigger than the whole budget: playing it is still fine, but
+    // keeping it would evict everything else for a single effect.
+    if (bytes == 0 || bytes > kSeCacheBudgetBytes) return;
+    auto it = seClips_.find(name);
+    if (it != seClips_.end()) {
+        seClipBytes_ -= it->second.bytes;
+        it->second.pcm = pcm;
+        it->second.bytes = bytes;
+        seOrder_.splice(seOrder_.end(), seOrder_, it->second.order);
+    } else {
+        seOrder_.push_back(name);
+        SeClip clip;
+        clip.pcm = std::move(pcm);
+        clip.order = std::prev(seOrder_.end());
+        clip.bytes = bytes;
+        seClips_.emplace(name, std::move(clip));
+    }
+    seClipBytes_ += bytes;
+    while (seClipBytes_ > kSeCacheBudgetBytes) dropOldestSeClip();
+}
+
+void AudioSystem::clearSeCacheLocked() {
+    seClips_.clear();
+    seOrder_.clear();
+    seClipBytes_ = 0;
+}
+
+void AudioSystem::clearSeCache() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    clearSeCacheLocked();
+}
+
+int AudioSystem::seCacheClips() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return (int)seClips_.size();
+}
+
+size_t AudioSystem::seCacheBytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return seClipBytes_;
+}
+
 bool AudioSystem::playSe(const std::string& name, float volume) {
     std::lock_guard<std::mutex> lock(mutex_);
     err_.clear();
-    auto bytes = std::unique_ptr<std::vector<uint8_t>>(new std::vector<uint8_t>());
+    if (name.empty()) return false;
+
+    // Cache hit: no archive read, no Vorbis decode, no 44.1 -> 48 kHz resample.
+    // This is the whole point — [playse] fires on the main thread while a line
+    // is being drawn, and the miss path measures ~23 ms on a desktop CPU.
+    auto hit = seClips_.find(name);
+    if (hit != seClips_.end()) {
+        seOrder_.splice(seOrder_.end(), seOrder_, hit->second.order);
+        Channel* slot = takeSeSlot();
+        slot->source.reset(new PcmClip(hit->second.pcm));
+        slot->bytes.reset();
+        slot->name = name;
+        slot->looping = false;
+        slot->active = true;
+        slot->fadingOut = false;
+        slot->perFrame = 0.0f;
+        slot->gain = clamp01(volume);
+        slot->target = clamp01(volume);
+        return true;
+    }
+
     if (!loader_) { err_ = "没有设置资源加载器"; return false; }
+    std::unique_ptr<std::vector<uint8_t>> bytes(new std::vector<uint8_t>());
     if (!loader_(name, *bytes)) { err_ = "读不到音效资源: " + name; return false; }
     if (bytes->size() < 4 || std::memcmp(bytes->data(), "OggS", 4) != 0) {
         err_ = "不是 Ogg 音效资源: " + name;
         return false;
     }
+    OggReader probe;
+    std::string probeErr;
+    if (!probe.parse(bytes->data(), bytes->size(), &probeErr)) { err_ = probeErr; return false; }
+
+    if (probe.opusHead().valid) {
+        // Opus effects stream instead of being decoded up front; there is no
+        // clip cache for them (an Opus "effect" can in principle be minutes
+        // long, and keeping it as PCM would be pure waste).
+        auto opus = std::unique_ptr<OpusTrack>(new OpusTrack());
+        if (!opus->open(bytes->data(), bytes->size(), &err_)) return false;
+        opus->setLoop(false);
+        Channel* slot = takeSeSlot();
+        slot->source = std::move(opus);
+        slot->bytes = std::move(bytes);
+        slot->name = name;
+        slot->looping = false;
+        slot->active = true;
+        slot->fadingOut = false;
+        slot->perFrame = 0.0f;
+        slot->gain = clamp01(volume);
+        slot->target = clamp01(volume);
+        return true;
+    }
+
     auto vorbis = std::unique_ptr<VorbisTrack>(new VorbisTrack());
     if (!vorbis->open(bytes->data(), bytes->size(), &err_)) return false;
-    // Prefer a free slot; otherwise steal the oldest one.
-    Channel* slot = nullptr;
-    for (auto& c : se_) {
-        if (!c.active) { slot = &c; break; }
-    }
-    if (!slot) {
-        slot = &se_.front();
-    }
-    slot->source = std::move(vorbis);
-    slot->bytes = std::move(bytes);
+
+    // Fill the cache with the decoded 48 kHz stereo PCM and play from it, so
+    // the decoder and the 23 ms are paid exactly once per effect per package.
+    std::shared_ptr<std::vector<float>> pcm(new std::vector<float>());
+    vorbis->copyStereo(pcm.get());
+    std::shared_ptr<const std::vector<float>> shared = pcm;
+    putSeClip(name, shared);
+
+    Channel* slot = takeSeSlot();
+    slot->source.reset(new PcmClip(shared));
+    slot->bytes.reset();  // the compressed file is no longer needed
     slot->name = name;
     slot->looping = false;
     slot->active = true;
@@ -288,6 +436,7 @@ AudioSystem::Snapshot AudioSystem::snapshot() const {
     Snapshot s;
     s.bgm = bgm_.active;
     s.voice = voice_.active;
+    s.seCache = (int)seClips_.size();
     s.bgmName = bgm_.name;
     s.voiceName = voice_.name;
     for (const auto& c : se_) if (c.active) ++s.se;

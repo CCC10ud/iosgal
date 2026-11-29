@@ -3030,6 +3030,36 @@ ok('run: bash tools/build_opus_ios.sh' in _wf_au and
    'stb_vorbis_open_memory' in _wf_au,
    "音频：CI 真跑 iOS 交叉编译并核验 app 二进制含音频层（匹配命令语句）")
 
+# ---- 音效剪辑缓存 + 音频类型守卫 ----
+# [playse] 在主线程上跑，一次 44.1k Vorbis 整解 + 重采样实测 23 ms（真机更慢），
+# 而且旧实现每次重复播放都重新解一遍。缓存的是解好的 48 kHz 立体声 PCM。
+_asys_h = read("native/Engine/Audio/AudioSystem.hpp")
+_awt = read("native/Tests/audio_wiring_test.cpp")
+ok('void clearSeCache();' in _asys_h and
+   'static constexpr size_t kSeCacheBudgetBytes = 24u * 1024u * 1024u;' in _asys_h and
+   'std::unordered_map<std::string, SeClip> seClips_;' in _asys_h,
+   "音效缓存：按包内路径缓存解好的 PCM，并有字节上限（匹配声明形态）")
+ok('auto hit = seClips_.find(name);' in _asys and
+   'seOrder_.splice(seOrder_.end(), seOrder_, hit->second.order);' in _asys and
+   'std::shared_ptr<std::vector<float>> pcm(new std::vector<float>());' in _asys and
+   'vorbis->copyStereo(pcm.get());' in _asys,
+   "音效缓存：命中走 memcpy 播放、未命中解一次后入库（LRU 触达；匹配语句形态）")
+ok('    loader_ = std::move(fn);\n    // A different loader means a different package: cached clips belong to the\n'
+   '    // old archive and must not be served for the new one.\n    clearSeCacheLocked();' in _asys,
+   "音效缓存：换资源加载器（换包）时清空，避免把上一个包的音效播出来")
+ok('Channel* AudioSystem::takeSeSlot() {' in _asys and
+   'if (!oldest || c.startedAt < oldest->startedAt) oldest = &c;' in _asys,
+   "音效通道：抢槽改成抢最老的一条（旧实现永远抢 slot 0，会掐掉刚响的音效）")
+ok('check(loads == loadsSecond, "缓存命中后完全不读资源（实际读了 " +' in _awt and
+   'check(AudioSystem::instance().seCacheClips() == 0, "换资源加载器（换包）会清空音效缓存");' in _awt,
+   "音效缓存：夹具自检用资源读取次数证明「命中不是重新解码」")
+_tg_au = read("native/Tests/type_guard.cpp")
+ok('using PlayBgmSig = bool (AudioSystem::*)(const std::string &, bool, float, int);' in _tg_au and
+   'static_assert(std::is_same<decltype(static_cast<RenderSig>(&AudioSystem::render)),' in _tg_au and
+   'static_assert(std::is_convertible<CueFn, galbox::AudioSink>::value,' in _tg_au and
+   'static_assert(AudioSystem::kMaxRenderFrames == 8192, "render 的单次上限变了");' in _tg_au,
+   "音频类型守卫：把桥接层用到的 AudioSystem / AudioSink 签名与常量钉在纯 C++ 编译期")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
