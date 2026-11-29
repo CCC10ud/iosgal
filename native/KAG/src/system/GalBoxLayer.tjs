@@ -306,9 +306,12 @@ class Layer
 		initFont();
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
+		// par 也可能是 null（官方脚本里 `new KAGLayer(null,null)` 这种
+		// 无窗口实例是合法写法），所以必须排除 null 再取成员 —— 否则
+		// `null._gid` 直接抛异常，M2f 的继承探针会整条挂掉。
 		if (GalBoxVisual === void) return;
 		_gid = GalBoxVisual.allocLayer();
-		if (par !== void && par._gid !== void) _parId = par._gid;
+		if (par !== void && par !== null && par._gid !== void) _parId = par._gid;
 		_syncVisual();
 	}
 

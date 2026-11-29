@@ -3355,6 +3355,8 @@ ok("GalBoxVisual.drawText(_gid, x, y, text, color);" in _layer_tjs and
 ok("GalBoxVisual.removeLayer(_gid);" in _layer_tjs and
    "GalBoxVisual.setWindow(0, 0, 1);" in _window_tjs,
    "M1：Layer.finalize 注销自身，Window 构造登记窗口根")
+ok("par !== null" in _layer_tjs and "new Layer(null, null)" in read("native/KAG/src/m1v_probe_startup.tjs"),
+   "M1：父层为 null 的无窗口实例（官方 KAGLayer(null,null) 写法）不会取空成员崩溃")
 ok("ops.size() >= 64" in _hb_cpp and "droppedOps" in _hb_cpp,
    "M1：单层绘制指令有上限并统计丢弃数（防转场/逐帧重绘吃满内存）")
 ok("M1V_RESULT=OK" in _m1v_test and "test_m1_visual.cpp" in _tjs_build and

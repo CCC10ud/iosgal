@@ -25,3 +25,10 @@ hide.setPos(0, 0, 100, 100);
 var gone = new Layer(win);
 gone.setPos(1, 2, 3, 4);
 gone.finalize();
+
+// 官方脚本里 `new KAGLayer(null, null)` 这种**无窗口、无父层**的实例是合法写法
+// （M2f 的继承探针就这么建）。它不能被场景图挂钩炸掉：par 为 null 时不能取成员。
+var orphan = new Layer(null, null);
+orphan.setPos(5, 6, 7, 8);
+orphan.finalize();
+
