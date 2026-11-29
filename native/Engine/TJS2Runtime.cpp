@@ -70,8 +70,6 @@ std::string WideToUtf8(const wchar_t* s) {
     return out;
 }
 
-ttstr ToTTStr(const std::string& s) { return ttstr(Utf8ToWide(s).c_str()); }
-
 std::string VariantToString(const tTJSVariant& v) {
     if (v.Type() == tvtVoid) return "";
     // ttstr 有 tTJSVariant 构造（内部按字符串语义格式化数字/布尔），
@@ -180,9 +178,12 @@ void Runtime::stop() {
     // 悬空引用计数，调试版会直接崩在 Release 里。
     impl_->roots.clear();
     if (impl_->engine) {
-#ifdef TJS_ENABLE_DEBUGGER
-#endif
-        delete impl_->engine;
+        // tTJS 的析构是 protected，只能走引用计数出口；delete 会链接失败/编译拒绝。
+        try {
+            impl_->engine->Release();
+        } catch (...) {
+            // Release 失败不该把上层带走；进程里残留一个引擎比崩溃好查。
+        }
         impl_->engine = nullptr;
     }
     delete impl_;
@@ -211,7 +212,11 @@ bool Runtime::execText(const std::string& text, const std::string& name,
     }
     tTJSVariant value;
     try {
-        impl_->engine->ExecScript(ToTTStr(text), &value, NULL, ToTTStr(name), 0);
+        // 用 tjs_char* 重载：ttstr 重载的 name 参数是 `const ttstr*`，传临时量
+        // 的地址容易踩生命周期，宽字符重载最省心。
+        const std::wstring wtext = Utf8ToWide(text);
+        const std::wstring wname = Utf8ToWide(name);
+        impl_->engine->ExecScript(wtext.c_str(), &value, NULL, wname.c_str(), 0);
     } catch (eTJSScriptError& e) {
         error_.set = true;
         error_.message = WideToUtf8(e.GetMessage().c_str());
@@ -264,7 +269,8 @@ bool Runtime::eval(const std::string& expression, std::string* out, std::string*
     }
     tTJSVariant value;
     try {
-        impl_->engine->EvalExpression(ToTTStr(expression), &value, NULL,
+        const std::wstring wexpr = Utf8ToWide(expression);
+        impl_->engine->EvalExpression(wexpr.c_str(), &value, NULL,
                                       TJS_W("eval"), 0);
     } catch (eTJSScriptError& e) {
         error_.set = true;
@@ -302,8 +308,10 @@ bool Runtime::compile(const std::string& text, const std::string& name, bool exp
     }
     MemoryStream stream(std::vector<uint8_t>(), true);
     try {
-        impl_->engine->CompileScript(ToTTStr(text).c_str(), &stream, false, false,
-                                     expression, ToTTStr(name).c_str(), 0);
+        const std::wstring wtext = Utf8ToWide(text);
+        const std::wstring wname = Utf8ToWide(name);
+        impl_->engine->CompileScript(wtext.c_str(), &stream, false, false,
+                                     expression, wname.c_str(), 0);
     } catch (eTJSScriptError& e) {
         error_.set = true;
         error_.message = WideToUtf8(e.GetMessage().c_str());
@@ -338,7 +346,8 @@ bool Runtime::execBytecode(const std::vector<uint8_t>& bytecode, const std::stri
     MemoryStream stream(bytecode, false);
     tTJSVariant value;
     try {
-        impl_->engine->LoadByteCode(&stream, &value, NULL, ToTTStr(name).c_str());
+        const std::wstring wname = Utf8ToWide(name);
+        impl_->engine->LoadByteCode(&stream, &value, NULL, wname.c_str());
     } catch (eTJSScriptError& e) {
         error_.set = true;
         error_.message = WideToUtf8(e.GetMessage().c_str());
@@ -366,7 +375,8 @@ bool Runtime::retainRoot(const std::string& key, const std::string& expression,
     }
     tTJSVariant value;
     try {
-        impl_->engine->EvalExpression(ToTTStr(expression), &value, NULL,
+        const std::wstring wexpr = Utf8ToWide(expression);
+        impl_->engine->EvalExpression(wexpr.c_str(), &value, NULL,
                                       TJS_W("root"), 0);
     } catch (eTJS& e) {
         error_.set = true;
