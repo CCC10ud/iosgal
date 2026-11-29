@@ -600,7 +600,7 @@ Step KagRuntime::settle() {
     std::string pendingBg, pendingImg, pendingLayer, pendingSprite;
     std::string pendingTrans;
     int pendingTransMs = 0;
-    std::string pendingAnimSprite, pendingAnimBg;
+    std::string pendingAnimSprite;
     bool pendingClear = false;
     std::set<int> warned;
     int guard = 0;
@@ -615,7 +615,7 @@ Step KagRuntime::settle() {
             s.storage = pendingBg; s.imageStorage = pendingImg; s.layer = pendingLayer;
             s.spriteParams = pendingSprite;
             s.transMethod = pendingTrans; s.transMs = pendingTransMs;
-            s.animSprite = pendingAnimSprite; s.animBg = pendingAnimBg;
+            s.animSprite = pendingAnimSprite;
             s.clearPage = pendingClear; s.pc = pc_; ensureVisited();
             s.visited = visited_[pc_] != 0;
         };
@@ -643,8 +643,7 @@ Step KagRuntime::settle() {
                 pendingTransMs = n.transMs;
                 ++pc_; break;
             case KagType::Anim:
-                if (n.layer == "bg") pendingAnimBg = n.text;
-                else pendingAnimSprite = n.text;
+                pendingAnimSprite = n.text;
                 ++pc_; break;
             case KagType::Image:
                 pendingImg = n.storage; pendingLayer = n.layer;

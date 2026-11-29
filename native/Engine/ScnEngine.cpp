@@ -342,11 +342,16 @@ std::string voiceOfText(const PsbValue* field3) {
 
 // A character sprite request found in a compiled scenario.
 struct SpriteRequest {
+    std::string device;  // state name: "レナ" / "芳乃" — one layer per character
     std::string file;    // "芳乃.stand"
     std::string dress;   // "私服"
     std::string face;    // "04"
     std::string pose;    // "1"
     bool valid() const { return !file.empty(); }
+    bool operator==(const SpriteRequest& o) const {
+        return device == o.device && file == o.file && dress == o.dress &&
+               face == o.face && pose == o.pose;
+    }
     std::string encode() const {
         if (!valid()) return std::string();
         return file + "|" + dress + "|" + face + "|" + pose;
@@ -367,25 +372,26 @@ void collectSpriteFromState(const PsbValue* state, SpriteRequest& req) {
     const PsbValue* cls = state->get("class");
     if (cls && cls->isString() &&
         (cls->s == "character" || cls->s == "ch")) {
+        const PsbValue* name = state->get("name");
+        if (!name || !name->isString()) return;
         const PsbValue* redraw = state->get("redraw");
-        if (redraw && redraw->isObject()) {
-            const PsbValue* image = redraw->get("imageFile");
-            if (image && image->isObject()) {
-                SpriteRequest found;
-                const PsbValue* file = image->get("file");
-                if (file && file->isString()) found.file = file->s;
-                const PsbValue* opts = image->get("options");
-                if (opts && opts->isObject()) {
-                    const PsbValue* d = opts->get("dress");
-                    const PsbValue* f = opts->get("face");
-                    const PsbValue* p = opts->get("pose");
-                    if (d && d->isString()) found.dress = d->s;
-                    if (f && f->isString()) found.face = f->s;
-                    if (p && p->isString()) found.pose = p->s;
-                }
-                if (found.valid()) req = found;
-            }
+        if (!redraw || !redraw->isObject()) return;
+        const PsbValue* image = redraw->get("imageFile");
+        if (!image || !image->isObject()) return;
+        SpriteRequest found;
+        found.device = name->s;   // one layer per character, not one per scene
+        const PsbValue* file = image->get("file");
+        if (file && file->isString()) found.file = file->s;
+        const PsbValue* opts = image->get("options");
+        if (opts && opts->isObject()) {
+            const PsbValue* d = opts->get("dress");
+            const PsbValue* f = opts->get("face");
+            const PsbValue* p = opts->get("pose");
+            if (d && d->isString()) found.dress = d->s;
+            if (f && f->isString()) found.face = f->s;
+            if (p && p->isString()) found.pose = p->s;
         }
+        req = found;   // even when file is empty: that means "hide this device"
     }
 }
 
@@ -464,6 +470,7 @@ void collectBgTransRecursive(const PsbValue* v, BgTrans* out) {
 // (';' between segments). The platform interpolates from there.
 
 struct AnimSegment {
+    std::string scope;  // layer name: "bg" or the character device ("レナ")
     std::string prop;
     double from = 0.0;
     double to = 0.0;
@@ -500,7 +507,7 @@ int animStartMs(const PsbValue* frame) {
 
 // Walk one `action` array. `last` holds the displayed value per property so
 // each segment starts where the previous one stopped.
-void collectAnimFromAction(const PsbValue* action,
+void collectAnimFromAction(const PsbValue* action, const std::string& scope,
                            std::map<std::string, double>* last,
                            std::vector<AnimSegment>* out) {
     if (!action || !action->isArray()) return;
@@ -513,7 +520,8 @@ void collectAnimFromAction(const PsbValue* action,
             prop != "fade" && prop != "visvalue")
             continue;   // leveloffset / order / zpos are not layer transforms
 
-        auto cur = last->find(prop);
+        const std::string key = scope + "|" + prop;
+        auto cur = last->find(key);
         double from = (cur == last->end()) ? animDefault(prop) : cur->second;
 
         // Find the keyframe list: an array whose first element is an object
@@ -530,7 +538,7 @@ void collectAnimFromAction(const PsbValue* action,
             // Static value: remember it, no animation to play.
             bool ok = false;
             double v = numOf(track.at(1), &ok);
-            if (ok) (*last)[prop] = v;
+            if (ok) (*last)[key] = v;
             continue;
         }
 
@@ -544,6 +552,7 @@ void collectAnimFromAction(const PsbValue* action,
             if (!tok || time <= 0) continue;   // "wait" frames carry no time
 
             AnimSegment seg;
+            seg.scope = scope;
             seg.prop = prop;
             seg.from = from;
             seg.ms = animStartMs(frame) + (int)time;
@@ -563,26 +572,27 @@ void collectAnimFromAction(const PsbValue* action,
             }
             out->push_back(seg);
             from = seg.to;                     // next frame continues from here
-            (*last)[prop] = seg.to;
+            (*last)[key] = seg.to;
         }
     }
 }
 
 std::string encodeAnim(const std::vector<AnimSegment>& segs) {
     std::string s;
-    char buf[160];
+    char buf[240];
     for (const AnimSegment& seg : segs) {
         if (!s.empty()) s += ';';
-        std::snprintf(buf, sizeof(buf), "%s,%.2f,%.2f,%d,%s,%.2f",
-                      seg.prop.c_str(), seg.from, seg.to, seg.ms,
+        std::snprintf(buf, sizeof(buf), "%s,%s,%.2f,%.2f,%d,%s,%.2f",
+                      seg.scope.c_str(), seg.prop.c_str(), seg.from, seg.to, seg.ms,
                       seg.kind.c_str(), seg.amp);
         s += buf;
     }
     return s;
 }
 
-// Find every state with an action array inside a row and split them by layer:
-// class "stage" drives the background, everything else the character layer.
+// Find every state with an action array inside a row and route it to its layer:
+// class "stage" drives the background, otherwise the state's own device name
+// (each character has its own layer, so two people on screen move separately).
 void collectAnimFromState(const PsbValue* state,
                           std::map<std::string, double>* lastSprite,
                           std::map<std::string, double>* lastBg,
@@ -597,10 +607,12 @@ void collectAnimFromState(const PsbValue* state,
                    (name && name->isString() &&
                     (name->s == "stage" || name->s == "stage2" ||
                      name->s == "ev" || name->s == "event"));
-    if (isStage)
-        collectAnimFromAction(action, lastBg, bg);
-    else
-        collectAnimFromAction(action, lastSprite, sprite);
+    if (isStage) {
+        collectAnimFromAction(action, "bg", lastBg, bg);
+        return;
+    }
+    if (!name || !name->isString() || name->s.empty()) return;
+    collectAnimFromAction(action, name->s, lastSprite, sprite);
 }
 
 void collectAnimRecursive(const PsbValue* v,
@@ -747,18 +759,18 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             // value equals that dialogue's line number. Walking the rows in
             // order therefore lines up with the texts array one by one, and
             // the character sprite in effect at that moment is known.
-            std::vector<SpriteRequest> spritePerText;
+            std::map<size_t, std::map<std::string, SpriteRequest>> spritePerText;
             std::map<size_t, std::vector<SeCue>> sePerText;
             std::map<size_t, BgTrans> transPerText;
-            // Keyframe animation per line. `lastSpriteVals` / `lastBgVals` keep
-            // the value each track currently shows so segments chain smoothly
-            // ("from" is what the player actually sees).
-            std::map<size_t, std::string> animSpritePerText, animBgPerText;
+            // Keyframe animation per line. Every segment names its layer
+            // (device name or "bg"), so two characters each get their own
+            // timeline instead of sharing one pose.
+            std::map<size_t, std::string> animPerText;
             std::map<std::string, double> lastSpriteVals, lastBgVals;
             {
                 const PsbValue* lines = scene.get("lines");
                 if (lines && lines->isArray()) {
-                    SpriteRequest current;
+                    std::map<std::string, SpriteRequest> devices;
                     size_t textIndex = 0;
                     for (const auto& row : lines->arr) {
                         if (!row.isArray() || row.size() == 0) continue;
@@ -767,8 +779,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                             // A statement row: it maps to the next dialogue.
                             const PsbValue* marker = (row.size() > 5) ? row.at(5) : nullptr;
                             if (marker && marker->kind == PsbValue::Kind::Int) {
-                                while (spritePerText.size() < textIndex) spritePerText.push_back(current);
-                                spritePerText.push_back(current);
+                                spritePerText[textIndex] = devices;
                                 ++textIndex;
                             }
                             continue;
@@ -781,7 +792,10 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                             (head->s == "envupdate" || head->s == "delayrun")) {
                             SpriteRequest req;
                             collectSpriteRecursive(&row, req);
-                            if (req.valid()) current = req;
+                            if (!req.device.empty()) {
+                                if (req.valid()) devices[req.device] = req;
+                                else devices.erase(req.device);   // hidden
+                            }
                             std::vector<SeCue> cues;
                             collectSeRecursive(&row, &cues);
                             if (!cues.empty()) {
@@ -795,14 +809,11 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                             std::vector<AnimSegment> asp, abg;
                             collectAnimRecursive(&row, &lastSpriteVals, &lastBgVals,
                                                  &asp, &abg);
-                            if (!asp.empty()) {
-                                std::string& dst = animSpritePerText[textIndex];
+                            if (!asp.empty() || !abg.empty()) {
+                                std::string& dst = animPerText[textIndex];
                                 if (!dst.empty()) dst += ';';
                                 dst += encodeAnim(asp);
-                            }
-                            if (!abg.empty()) {
-                                std::string& dst = animBgPerText[textIndex];
-                                if (!dst.empty()) dst += ';';
+                                if (!asp.empty() && !abg.empty()) dst += ';';
                                 dst += encodeAnim(abg);
                             }
                         }
@@ -814,6 +825,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             std::string lastBgm;        // dedupe: one [playbgm] per track change
             double lastBgmVolume = -1.0;
             std::string lastBg;         // dedupe: one Bg node per picture change
+            std::map<std::string, SpriteRequest> emittedSprites;  // device -> shown
+            int spriteCount = 0;
             std::map<std::string, std::string> lastLse;   // device -> current loop
             int seCount = 0, lseCount = 0, transCount = 0, animCount = 0;
             for (const auto& text : texts->arr) {
@@ -954,35 +967,45 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     }
                 }
 
-                // The character sprite in effect for this line.
-                SpriteRequest sprite;
-                if (textIndex < spritePerText.size()) sprite = spritePerText[textIndex];
-                ++textIndex;
-                if (sprite.valid()) {
+                // The character sprites in effect for this line: one layer per
+                // device, emitted only when that device changed (two people on
+                // screen must not be composited into a single image).
+                const auto& want = spritePerText[textIndex];
+                for (const auto& kv : want) {
+                    auto prev = emittedSprites.find(kv.first);
+                    if (prev != emittedSprites.end() && prev->second == kv.second) continue;
                     KagNode n; n.type = KagType::Image;
-                    n.storage = sprite.file; n.layer = "0";
-                    n.spriteParams = sprite.encode();
+                    n.layer = kv.first;
+                    n.storage = kv.second.file;
+                    n.spriteParams = kv.second.encode();
                     sc.nodes.push_back(n);
+                    emittedSprites[kv.first] = kv.second;
+                    ++spriteCount;
                 }
-                if (!cues.face.empty() && !sprite.valid()) {
+                for (auto it = emittedSprites.begin(); it != emittedSprites.end();) {
+                    if (want.find(it->first) == want.end()) {
+                        // Device left the scene: tell the platform to hide it.
+                        KagNode n; n.type = KagType::Image;
+                        n.layer = it->first; n.spriteParams = "hide";
+                        sc.nodes.push_back(n);
+                        it = emittedSprites.erase(it);
+                        ++spriteCount;
+                    } else {
+                        ++it;
+                    }
+                }
+                ++textIndex;
+                if (!cues.face.empty() && want.empty()) {
                     KagNode n; n.type = KagType::Image; n.storage = cues.face; n.layer = "0";
                     sc.nodes.push_back(n);
                 }
 
                 // Keyframe animation that belongs to this line: slide-in,
-                // camera push, tremble. Emitted before the dialogue so the
-                // platform can start the motion when the line appears.
-                auto itS = animSpritePerText.find(textIndex - 1);
-                if (itS != animSpritePerText.end() && !itS->second.empty()) {
+                // camera push, tremble. Each segment names its own layer.
+                auto itA = animPerText.find(textIndex - 1);
+                if (itA != animPerText.end() && !itA->second.empty()) {
                     KagNode an; an.type = KagType::Anim; an.layer = "sprite";
-                    an.text = itS->second;
-                    sc.nodes.push_back(an);
-                    ++animCount;
-                }
-                auto itB = animBgPerText.find(textIndex - 1);
-                if (itB != animBgPerText.end() && !itB->second.empty()) {
-                    KagNode an; an.type = KagType::Anim; an.layer = "bg";
-                    an.text = itB->second;
+                    an.text = itA->second;
                     sc.nodes.push_back(an);
                     ++animCount;
                 }
@@ -997,6 +1020,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             res.lseCues += lseCount;
             res.transCues += transCount;
             res.animCues += animCount;
+            res.spriteCues += spriteCount;
         }
 
         if (hasSelects) {

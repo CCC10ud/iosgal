@@ -2952,10 +2952,10 @@ ok('bool loadSpriteSheet(XP3Archive& archive' in _sl_cpp and
 ok('std::string spriteParams;' in read("native/Engine/KagEngine.hpp") and
    'pendingSprite = n.spriteParams;' in kag_cpp,
    "立绘：KagNode/Step 携带立绘参数并在运行时透传（匹配语句形态）")
-ok('SpriteRequest sprite;' in _scn_cpp and
+ok('SpriteRequest req;' in _scn_cpp and
    'collectSpriteRecursive(&row, req);' in _scn_cpp and
-   'n.spriteParams = sprite.encode();' in _scn_cpp,
-   "立绘：SCN 翻译时从 lines 的环境命令提取立绘并写进节点（匹配语句形态）")
+   'n.spriteParams = kv.second.encode();' in _scn_cpp,
+   "立绘：SCN 翻译时从 lines 的环境命令提取每个设备各自的立绘并写进节点")
 ok('+ (NSArray<NSDictionary<NSString *, id> *> *)spriteLayersForStand:' in _bridge_h and
    '+ (NSDictionary<NSString *, id> *)spriteCanvasForStand:' in _bridge_h,
    "立绘：桥接头暴露选层与画布尺寸两个接口（匹配声明形态）")
@@ -3153,40 +3153,63 @@ ok('applyBackground(bg, trans: raw["trans"] as? String ?? "",' in _gvc,
 _kag_hpp = read("native/Engine/KagEngine.hpp")
 ok('Meta, Anim' in _kag_hpp and
    'std::string animSprite;' in _kag_hpp and
-   'std::string animBg;' in _kag_hpp,
-   "动画：KagNode/Step 各带 sprite/bg 两条动画载荷，节点类型新增 Anim")
+   '"scope,prop,from,to,ms,kind,amp"' in _kag_hpp,
+   "动画：KagNode/Step 带一条按层分流的动画载荷，节点类型新增 Anim")
 ok('case KagType::Anim:' in _kag_peek and
-   'if (n.layer == "bg") pendingAnimBg = n.text;' in _kag_peek and
-   's.animSprite = pendingAnimSprite; s.animBg = pendingAnimBg;' in _kag_peek,
-   "动画：Anim 节点按层分流，并经 fillEffects 交给 Step")
-ok('void collectAnimFromAction(const PsbValue* action,' in _scn_cpp and
+   'pendingAnimSprite = n.text;' in _kag_peek and
+   's.animSprite = pendingAnimSprite;' in _kag_peek,
+   "动画：Anim 节点经 pendingAnimSprite 交给 Step")
+ok('void collectAnimFromAction(const PsbValue* action, const std::string& scope,' in _scn_cpp and
    'double numOf(const PsbValue* v, bool* ok) {' in _scn_cpp and
    'if (prop != "xpos" && prop != "ypos" && prop != "zoomx" && prop != "zoomy" &&' in _scn_cpp and
    'if (handler->s == "SinAction") seg.kind = "sin";' in _scn_cpp and
    'if (seg.kind == "sin" || seg.kind == "rand") {' in _scn_cpp,
    "动画：解析 action 轨道（位置/缩放/透明度，Move/Sin/Random 三种 handler）")
 ok('void collectAnimFromState(const PsbValue* state,' in _scn_cpp and
-   'if (isStage)' in _scn_cpp and
+   'if (isStage) {' in _scn_cpp and
+   'collectAnimFromAction(action, "bg", lastBg, bg);' in _scn_cpp and
+   'collectAnimFromAction(action, name->s, lastSprite, sprite);' in _scn_cpp and
    'std::map<std::string, double> lastSpriteVals, lastBgVals;' in _scn_cpp and
-   'collectAnimRecursive(&row, &lastSpriteVals, &lastBgVals,' in _scn_cpp and
    'res.animCues += animCount;' in _scn_cpp,
-   "动画：按行采集，记住每层上一帧的值（from 是玩家真正看到的值）")
-ok('std::snprintf(buf, sizeof(buf), "%s,%.2f,%.2f,%d,%s,%.2f",' in _scn_cpp and
-   'an.type = KagType::Anim; an.layer = "sprite";' in _scn_cpp and
-   'an.type = KagType::Anim; an.layer = "bg";' in _scn_cpp,
-   "动画：编码成 prop,from,to,ms,kind,amp 并挂到对应的层")
-ok('@"animSprite": ToNS(s.animSprite),' in _bridge_mm and
-   '@"animBg": ToNS(s.animBg),' in _bridge_mm,
-   "动画：桥接把 animSprite/animBg 交给平台层")
-ok('private func applyAnimation(_ encoded: String, to view: UIView,' in _gvc and
+   "动画：按设备分轨道采集，记住每层上一帧的值（from 是玩家真正看到的值）")
+ok('"%s,%s,%.2f,%.2f,%d,%s,%.2f",' in _scn_cpp and
+   'an.type = KagType::Anim; an.layer = "sprite";' in _scn_cpp,
+   "动画：编码成 scope,prop,from,to,ms,kind,amp 并挂到句子前")
+ok('@"animSprite": ToNS(s.animSprite),' in _bridge_mm,
+   "动画：桥接把 animSprite 交给平台层")
+ok('private func applyAnimationPayload(_ encoded: String) {' in _gvc and
    'private struct AnimSeg {' in _gvc and
+   'let scope: String' in _gvc and
    'state[seg.prop] = seg.to' in _gvc and
-   'let unit = view.bounds.width / 1280.0' in _gvc and
    'a.isAdditive = true' in _gvc,
-   "动画：Swift 按穷举状态插值 transform/alpha，SinAction 叠一层抖动")
+   "动画：Swift 按层分组插值 transform/alpha，SinAction 叠一层抖动")
 ok('if let a = raw["animSprite"] as? String, !a.isEmpty {' in _gvc and
-   'applyAnimation(a, to: fgView, state: &spriteAnimState)' in _gvc,
-   "动画：每行渲染把 sprite 动画应用到立绘层")
+   'applyAnimationPayload(a)' in _gvc,
+   "动画：每行渲染把动画载荷按 scope 分发到各层")
+
+# ---- 同屏多角色：一个设备一个图层（真实包 6 个设备、288 次显隐）----
+ok('std::string device;  // state name' in _scn_cpp and
+   'found.device = name->s;   // one layer per character, not one per scene' in _scn_cpp and
+   'std::map<size_t, std::map<std::string, SpriteRequest>> spritePerText;' in _scn_cpp and
+   'devices.erase(req.device);   // hidden' in _scn_cpp and
+   'res.spriteCues += spriteCount;' in _scn_cpp,
+   "多角色：每个 character 设备各占一条 sprite 状态，隐藏时从表里移除")
+ok('for (const auto& kv : want) {' in _scn_cpp and
+   'if (prev != emittedSprites.end() && prev->second == kv.second) continue;' in _scn_cpp and
+   'n.layer = kv.first;' in _scn_cpp and
+   'n.spriteParams = "hide";' in _scn_cpp,
+   "多角色：只在设备形象变化时发 Image 节点，离场设备发 hide")
+ok('private var charLayers: [String: UIImageView] = [:]' in _gvc and
+   'private func characterLayer(_ device: String) -> UIImageView {' in _gvc and
+   'view.insertSubview(v, belowSubview: topBar)' in _gvc and
+   'private var charAnimState: [String: [String: Double]] = [:]' in _gvc,
+   "多角色：Swift 按设备建图层池，各自带一套动画状态")
+ok('let view = (layer.isEmpty || layer == "0") ? fgView : characterLayer(layer)' in _gvc and
+   'if sprite == "hide" {' in _gvc,
+   "多角色：image 带 layer 时画到设备图层，hide 直接隐藏该层")
+ok('applyCharacter(img, sprite: raw["sprite"] as? String ?? "",' in _gvc and
+   'layer: raw["layer"] as? String ?? "0")' in _gvc,
+   "多角色：每行渲染把 layer 传进立绘绘制")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

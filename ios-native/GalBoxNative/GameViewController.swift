@@ -21,7 +21,10 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
     private var bgCurrentName = ""
     private var bgImageCache: [String: UIImage] = [:]
     // Live animation state per layer (xpos/ypos/zoomx/zoomy/fade/visvalue).
-    private var spriteAnimState: [String: Double] = [:]
+    // Character layers are keyed by device name, so two people on screen keep
+    // their own pose.
+    private var charLayers: [String: UIImageView] = [:]
+    private var charAnimState: [String: [String: Double]] = [:]
     private var bgAnimState: [String: Double] = [:]
     private let fgView = UIImageView()
     private let clockLabel = UILabel()
@@ -370,12 +373,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         // marker belong to the old one.
         bgImageCache.removeAll()
         bgCurrentName = ""
-        spriteAnimState.removeAll()
-        bgAnimState.removeAll()
-        fgView.transform = .identity
-        fgView.alpha = 1
-        bgView.transform = .identity
-        bgView.alpha = 1
+        resetAnimationLayers()
         let files = GBEngineBridge.fileList()
         let isTJS2 = GBEngineBridge.hasTJS2Startup()
         toast("包内 \(files.count) 个文件 · Kirikiri XP3")
@@ -479,13 +477,14 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
                             ms: raw["transMs"] as? Int ?? 0)
         }
         if let img = raw["image"] as? String, !img.isEmpty {
-            applyCharacter(img, sprite: raw["sprite"] as? String ?? "")
-        }
-        if let a = raw["animBg"] as? String, !a.isEmpty {
-            applyAnimation(a, to: bgView, state: &bgAnimState)
+            applyCharacter(img, sprite: raw["sprite"] as? String ?? "",
+                           layer: raw["layer"] as? String ?? "0")
+        } else if let hide = raw["sprite"] as? String, hide == "hide",
+                  let layer = raw["layer"] as? String, !layer.isEmpty {
+            applyCharacter("", sprite: "hide", layer: layer)
         }
         if let a = raw["animSprite"] as? String, !a.isEmpty {
-            applyAnimation(a, to: fgView, state: &spriteAnimState)
+            applyAnimationPayload(a)
         }
 
         if type == "Error" {
@@ -561,10 +560,13 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     /// Keyframe animation, as emitted by the engine:
-    ///   "xpos,0,150,300,move,0;fade,100,0,300,move,0"
-    /// KAG coordinates live in the 1280x720 stage space, so both translation
-    /// and the shake amplitude are scaled by the view's width.
+    ///   "レナ,xpos,0,150,300,move,0;bg,zoomx,100,120,500,move,0"
+    /// The first field is the layer ("bg" or a device name), then property,
+    /// from, to, duration in ms, handler kind and amplitude.
+    /// KAG coordinates live in the 1280x720 stage space, so translation and the
+    /// shake amplitude are scaled by the view's width.
     private struct AnimSeg {
+        let scope: String
         let prop: String
         let from: Double
         let to: Double
@@ -577,19 +579,31 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         var out: [AnimSeg] = []
         for chunk in s.split(separator: ";") {
             let f = chunk.split(separator: ",").map(String.init)
-            guard f.count >= 6, let from = Double(f[1]), let to = Double(f[2]),
-                  let ms = Int(f[3]), let amp = Double(f[5]) else { continue }
-            out.append(AnimSeg(prop: f[0], from: from, to: to, ms: ms, kind: f[4], amp: amp))
+            guard f.count >= 7, let from = Double(f[2]), let to = Double(f[3]),
+                  let ms = Int(f[4]), let amp = Double(f[6]) else { continue }
+            out.append(AnimSeg(scope: f[0], prop: f[1], from: from, to: to,
+                               ms: ms, kind: f[5], amp: amp))
         }
         return out
     }
 
-    /// Animates a layer to the state the scenario asked for. The running
+    /// Routes every segment to its own layer and animates it. The running
     /// values are kept per layer, so a line that only moves `ypos` keeps the
     /// `xpos` it already had instead of snapping back to zero.
-    private func applyAnimation(_ encoded: String, to view: UIView,
+    private func applyAnimationPayload(_ encoded: String) {
+        var groups: [String: [AnimSeg]] = [:]
+        for seg in parseAnimation(encoded) { groups[seg.scope, default: []].append(seg) }
+        for (scope, segs) in groups {
+            let isBg = (scope == "bg" || scope.isEmpty)
+            let target = isBg ? bgView : characterLayer(scope)
+            var state = isBg ? bgAnimState : (charAnimState[scope] ?? [:])
+            applyAnimation(segs, to: target, state: &state)
+            if isBg { bgAnimState = state } else { charAnimState[scope] = state }
+        }
+    }
+
+    private func applyAnimation(_ segs: [AnimSeg], to view: UIView,
                                 state: inout [String: Double]) {
-        let segs = parseAnimation(encoded)
         guard !segs.isEmpty else { return }
         var duration = 0.0
         var shake: AnimSeg?
@@ -602,17 +616,19 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             duration = max(duration, Double(seg.ms) / 1000.0)
         }
 
-        let unit = view.bounds.width / 1280.0
+        // Stage space is 1280x720; use the screen, not the layer, so a layer
+        // whose constraints have not been laid out yet still gets real units.
+        let unit = (view.superview?.bounds.width ?? self.view.bounds.width) / 1280.0
         let tx = CGFloat(state["xpos"] ?? 0) * unit
         let ty = CGFloat(state["ypos"] ?? 0) * unit
         let sx = CGFloat((state["zoomx"] ?? 100) / 100.0)
         let sy = CGFloat((state["zoomy"] ?? 100) / 100.0)
-        var target = CGAffineTransform(translationX: tx, y: ty)
-        target = target.scaledBy(x: sx, y: sy)
+        var transform = CGAffineTransform(translationX: tx, y: ty)
+        transform = transform.scaledBy(x: sx, y: sy)
         let alpha = CGFloat((state["fade"] ?? state["visvalue"] ?? 100) / 100.0)
 
         let apply = {
-            view.transform = target
+            view.transform = transform
             view.alpha = alpha
         }
         if duration > 0 {
@@ -632,21 +648,63 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
+    /// Drops every character layer and its pose: a new package or a load means
+    /// different pictures and an arbitrary position in the script.
+    private func resetAnimationLayers() {
+        for (_, v) in charLayers { v.removeFromSuperview() }
+        charLayers.removeAll()
+        charAnimState.removeAll()
+        bgAnimState.removeAll()
+        fgView.isHidden = false
+        fgView.transform = .identity
+        fgView.alpha = 1
+        bgView.transform = .identity
+        bgView.alpha = 1
+    }
+
+    /// One character layer per device ("レナ", "芳乃", …). Kirikiri shows
+    /// several characters at once; compositing them into one image leaves only
+    /// the last speaker on screen, at a single position.
+    private func characterLayer(_ device: String) -> UIImageView {
+        if let v = charLayers[device] { return v }
+        let v = UIImageView()
+        v.contentMode = .scaleAspectFill
+        v.clipsToBounds = true
+        v.translatesAutoresizingMaskIntoConstraints = false
+        // Same geometry as fgView, but kept under the UI chrome.
+        view.insertSubview(v, belowSubview: topBar)
+        NSLayoutConstraint.activate([
+            v.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            v.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.78),
+            v.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.58),
+            v.bottomAnchor.constraint(equalTo: textBox.topAnchor, constant: -6),
+        ])
+        charLayers[device] = v
+        return v
+    }
+
     /// Draws a character sprite.
     ///
     /// Kirikiri splits a sprite into layers: the outfit, the hair and one or
     /// more face layers selected by the scenario's (dress, face) pair. The
     /// engine reports the layer list, this method blends them on the canvas
-    /// the character's layer table declares.
-    private func applyCharacter(_ name: String, sprite: String) {
+    /// the character's layer table declares. `layer` is the device name; "0"
+    /// (or empty) keeps the legacy single-layer path on fgView.
+    private func applyCharacter(_ name: String, sprite: String, layer: String) {
+        let view = (layer.isEmpty || layer == "0") ? fgView : characterLayer(layer)
+        if sprite == "hide" {
+            view.isHidden = true
+            return
+        }
+        view.isHidden = false
         if !sprite.isEmpty, let img = composeSprite(sprite) {
-            fgView.image = img
+            view.image = img
             return
         }
         if let d = GBEngineBridge.data(forFile: name), let img = UIImage(data: d) {
-            fgView.image = img
-        } else {
-            fgView.image = UIImage(systemName: "person.fill")?
+            view.image = img
+        } else if view === fgView {
+            view.image = UIImage(systemName: "person.fill")?
                 .withTintColor(.white.withAlphaComponent(0.35), renderingMode: .alwaysOriginal)
         }
     }
@@ -931,12 +989,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
                 // A load jumps to an arbitrary line; the "already shown" marker
                 // must not make the restored background a no-op.
                 bgCurrentName = ""
-                spriteAnimState.removeAll()
-                bgAnimState.removeAll()
-                fgView.transform = .identity
-                fgView.alpha = 1
-                bgView.transform = .identity
-                bgView.alpha = 1
+                resetAnimationLayers()
                 render(GBEngineBridge.currentStep())
                 toast("已读取槽位 \(i + 1)")
             } else { toast("读档失败：\(GBEngineBridge.lastError())") }

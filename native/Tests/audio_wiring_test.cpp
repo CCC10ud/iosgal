@@ -415,21 +415,18 @@ int selftest(const std::string& fixtures) {
     {
         KagScript sc;
         KagNode a1;
-        a1.type = KagType::Anim; a1.layer = "sprite"; a1.text = "xpos,0,150,300,move,0";
-        KagNode a2;
-        a2.type = KagType::Anim; a2.layer = "bg"; a2.text = "zoomx,100,120,500,move,0";
+        a1.type = KagType::Anim; a1.layer = "sprite";
+        a1.text = "レナ,xpos,0,150,300,move,0;bg,zoomx,100,120,500,move,0";
         KagNode say;
         say.type = KagType::Say; say.who = "x"; say.text = "一句";
-        sc.nodes = {a1, a2, say};
+        sc.nodes = {a1, say};
 
         KagRuntime rt;
         std::string aerr;
         check(rt.load(sc, &aerr), "动画夹具脚本载入: " + aerr);
         const Step s = rt.current();
-        std::snprintf(buf, sizeof(buf), "立绘动画 %s / 背景动画 %s",
-                      s.animSprite.c_str(), s.animBg.c_str());
-        check(s.animSprite == "xpos,0,150,300,move,0" &&
-              s.animBg == "zoomx,100,120,500,move,0", buf);
+        std::snprintf(buf, sizeof(buf), "动画载荷 %s", s.animSprite.c_str());
+        check(s.animSprite == "レナ,xpos,0,150,300,move,0;bg,zoomx,100,120,500,move,0", buf);
     }
 
     std::printf("%s wiring selftest 结束: %d FAIL\n", gFails ? "FAIL" : "PASS", gFails);
@@ -712,6 +709,17 @@ int fixRun(const std::string& packagePath) {
             std::snprintf(buf, sizeof(buf), "真实 .scn 的关键帧动画：%d 条（%d 句对白）",
                           res.animCues, res.textCount);
             check(res.animCues > 0, buf);
+
+            std::set<std::string> layers;
+            for (const KagNode& n : res.script.nodes) {
+                if (n.type != KagType::Image || n.spriteParams == "hide") continue;
+                if (n.layer == "0" || n.layer.empty()) continue;
+                layers.insert(n.layer);
+            }
+            std::snprintf(buf, sizeof(buf),
+                          "真实 .scn 的立绘：%d 个设备各自成层（%d 次显示/隐藏事件）",
+                          (int)layers.size(), res.spriteCues);
+            check(layers.size() >= 2 && res.spriteCues > 0, buf);
 
             gCues.clear();
             KagRuntime rt;

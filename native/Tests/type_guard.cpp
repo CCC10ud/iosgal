@@ -231,17 +231,24 @@ int main() {
     expect(sr.transCues == 3, "ScnResult counts transition cues as int");
 
     // Keyframe animation payloads travel the same way.
-    st.animSprite = "xpos,0,150,300,move,0";
-    st.animBg = "zoomx,100,120,500,move,0";
-    expect(st.animSprite == "xpos,0,150,300,move,0" && !st.animBg.empty(),
-           "Step keeps sprite/bg animation payloads");
+    st.animSprite = "レナ,xpos,0,150,300,move,0";
+    expect(st.animSprite == "レナ,xpos,0,150,300,move,0",
+           "Step keeps the per-layer animation payload");
     galbox::KagNode anim;
     anim.type = galbox::KagType::Anim;
     anim.layer = "sprite";
     expect(anim.type == galbox::KagType::Anim && anim.layer == "sprite",
            "KagType::Anim exists and carries its layer");
+    galbox::KagNode slice;
+    slice.type = galbox::KagType::Image;
+    slice.layer = "レナ";
+    slice.spriteParams = "hide";
+    expect(slice.layer == "レナ" && slice.spriteParams == "hide",
+           "per-device sprite layer + hide marker fit on KagNode");
     sr.animCues = 2;
-    expect(sr.animCues == 2, "ScnResult counts animation cues as int");
+    sr.spriteCues = 3;
+    expect(sr.animCues == 2 && sr.spriteCues == 3,
+           "ScnResult counts animation and sprite cues as int");
 
     std::printf("type guard: %s\n", g_fail == 0 ? "ALL PASS" : "HAS FAILURES");
     return g_fail == 0 ? 0 : 1;
