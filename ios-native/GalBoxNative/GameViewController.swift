@@ -70,6 +70,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         view.backgroundColor = UIColor(red: 0.04, green: 0.05, blue: 0.09, alpha: 1)
         navigationController?.setNavigationBarHidden(true, animated: false)
         buildUI()
+        applySettings()
         audioOut.start()
         if let err = audioOut.lastError { toast(err) }
         NotificationCenter.default.addObserver(
@@ -224,6 +225,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         view.addSubview(toolBar)
 
         buildScenePanel()
+        buildFloatingButtons()
 
         endPanel.backgroundColor = UIColor(red: 0.08, green: 0.09, blue: 0.15, alpha: 0.95)
         endPanel.layer.cornerRadius = 18
@@ -451,7 +453,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             // 完整引擎执行第二步：没有可直接播放的 .ks 时，回退到编译场景
             // .scn —— 由 C++ ScnEngine 直接解析 PSB 并翻译成 KagScript 执行，
             // 不再依赖 Python 预处理切片。中文对白取 language[2]。
-            if GBEngineBridge.loadScnFromPackage(lang: 2) {
+            if GBEngineBridge.loadScnFromPackage(lang: GalBoxSettings.langIndex) {
                 toast("载入编译场景（.scn → 引擎直读）")
                 render(GBEngineBridge.currentStep())
                 return
@@ -925,8 +927,63 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         render(GBEngineBridge.advance())
     }
 
-    // MARK: - toolbar
+    // MARK: - floating entry points (settings / CG gallery)
 
+    /// Two round buttons pinned under the top bar. The 9-button tool row has no
+    /// room left, and these are the two screens a player opens mid-read.
+    private func buildFloatingButtons() {
+        let column = UIStackView()
+        column.axis = .vertical
+        column.spacing = 10
+        column.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(column)
+
+        for (icon, sel, label) in [("gearshape.fill", #selector(onSettings), "设置"),
+                                   ("photo.on.rectangle", #selector(onCGGallery), "CG 图库")] {
+            let b = UIButton(type: .system)
+            b.setImage(UIImage(systemName: icon), for: .normal)
+            b.tintColor = .white
+            b.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+            b.layer.cornerRadius = 20
+            b.accessibilityLabel = label
+            b.addTarget(self, action: sel, for: .touchUpInside)
+            b.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            column.addArrangedSubview(b)
+        }
+
+        NSLayoutConstraint.activate([
+            column.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 40)
+        ])
+    }
+
+    @objc private func onSettings() {
+        let s = SettingsViewController()
+        s.onChange = { [weak self] in self?.applySettings() }
+        let nav = UINavigationController(rootViewController: s)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
+    }
+
+    @objc private func onCGGallery() {
+        let nav = UINavigationController(rootViewController: CGGalleryViewController())
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
+    }
+
+    /// Pushes the stored preferences into the live UI. Called on entry and
+    /// whenever the settings sheet changes something.
+    private func applySettings() {
+        let d = UserDefaults.standard
+        let size = d.double(forKey: GalBoxSettings.fontSize)
+        textLabel.font = .systemFont(ofSize: CGFloat(size > 0 ? size : 17))
+        GBEngineBridge.setMasterVolume(d.double(forKey: GalBoxSettings.volume))
+        // Re-render the current line so a font/colour change is visible at once.
+        if typeTimer == nil, let rich = fullRich { textLabel.attributedText = rich }
+    }
+
+    // MARK: - toolbar
     // MARK: - scene catalogue (compiled .scn chapters)
 
     /// Builds the overlay that lists the game's compiled scenarios so the
@@ -1049,8 +1106,9 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         autoOn.toggle()
         autoTimer?.invalidate()
         if autoOn {
-            toast("AUTO 已开启")
-            autoTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            let delay = max(0.5, UserDefaults.standard.double(forKey: GalBoxSettings.autoDelay))
+            toast("AUTO 已开启（\(String(format: "%.1f", delay)) 秒/句）")
+            autoTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: true) { [weak self] _ in
                 guard let self = self else { return }
                 if self.typeTimer != nil { self.finishTyping(); return }
                 let t = self.step["type"] as? String ?? ""
@@ -1232,7 +1290,7 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         let target = (row["target"] as? String) ?? ""
         guard !path.isEmpty else { return }
         scenePanel.isHidden = true
-        guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else {
+        guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: GalBoxSettings.langIndex) else {
             showError("场景载入失败：\(GBEngineBridge.lastError())")
             return
         }

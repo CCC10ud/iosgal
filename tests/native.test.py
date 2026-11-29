@@ -2822,9 +2822,9 @@ ok('#include "ScnEngine.hpp"' in _bridge_mm and
 ok('if ([low hasSuffix:@".ks.scn"] || [low hasSuffix:@".scn"])' in _bridge_mm and
    'SetError("包内没有可运行的 .scn 编译场景")' in _bridge_mm,
    "第二步：包内找不到 .ks 时按 .ks.scn/.scn 后缀找编译场景并回报缺失（匹配语句形态）")
-ok('if GBEngineBridge.loadScnFromPackage(lang: 2)' in _gv and
+ok('if GBEngineBridge.loadScnFromPackage(lang: GalBoxSettings.langIndex)' in _gv and
    'toast("载入编译场景（.scn → 引擎直读）")' in _gv,
-   "第二步：GameViewController 在无 .ks 时回退 loadScnFromPackage(lang:2)（匹配调用语句）")
+   "第二步：GameViewController 在无 .ks 时回退 loadScnFromPackage(lang: 玩家所选语言)（匹配调用语句）")
 ok('A10000000000000000000013 /* ScnEngine.cpp */ = {isa = PBXFileReference' in _pbx and
    'B1000000000000000000000B /* ScnEngine.cpp in Sources */ = {isa = PBXBuildFile' in _pbx and
    'B1000000000000000000000B /* ScnEngine.cpp in Sources */,' in _pbx,
@@ -2895,7 +2895,7 @@ ok('run(exe, "--scnlist", scnlist_fixture)' in _vn3 and
 ok('+ (NSArray<NSDictionary<NSString *, id> *> *)scnList;' in _bh3 and
    '+ (BOOL)loadScnAtPath:(NSString *)archivePath' in _bh3,
    "第三步：桥接头暴露场景列表与按路径载入（匹配声明形态）")
-ok('guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: 2) else {' in _gv3 and
+ok('guard GBEngineBridge.loadScn(atPath: path, startLabel: target, lang: GalBoxSettings.langIndex) else {' in _gv3 and
    'let list = GBEngineBridge.scnList()' in _gv3 and
    '("章节", #selector(onChapters))' in _gv3,
    "第三步：章节按钮列出场景并按 target 载入（匹配调用语句）")
@@ -3235,6 +3235,55 @@ ok('private let autoSlot = 3' in _gvc and
 ok('let engineText = rows.filter { !$0.hasPrefix("GBCHAR ") }.joined(separator: "\\n")' in _gvc and
    'restoreCharacters(rows)' in _gvc,
    "存档：读档时平台段与引擎段分开，各自恢复")
+
+# ---- ⑦ 产品外装：zip 直读 / CG 图库 / 设置 ----
+_zip_swift = read("ios-native/GalBoxNative/ZipArchive.swift")
+_cg_swift = read("ios-native/GalBoxNative/CGGalleryViewController.swift")
+_settings_swift = read("ios-native/GalBoxNative/SettingsViewController.swift")
+_lib_swift = read("ios-native/GalBoxNative/LibraryViewController.swift")
+_pbx = read("ios-native/GalBoxNative.xcodeproj/project.pbxproj")
+
+ok("0x0605_4b50" in _zip_swift and "0x0201_4b50" in _zip_swift and "0x0403_4b50" in _zip_swift,
+   "zip：按 EOCD / 中央目录 / 本地头三个签名逐层解析")
+ok("compression_decode_buffer" in _zip_swift and "COMPRESSION_ZLIB" in _zip_swift,
+   "zip：deflate 用系统 Compression 框架解，不引第三方库")
+ok('parts.contains("..")' in _zip_swift and "url.path.hasPrefix(root.path)" in _zip_swift,
+   "zip：解压前拒绝绝对路径与 .. 越界（条目名是攻击者可控字符串）")
+ok("GB_18030_2000" in _zip_swift and ".mappedIfSafe" in _zip_swift,
+   "zip：无 UTF-8 标志时按 GB18030 兜底解名，整包 mmap 不整读进内存")
+ok("case .zip64" in _zip_swift and "case .encrypted" in _zip_swift,
+   "zip：Zip64 / 加密条目明确报错而不是半途写出坏文件")
+ok("ZipArchive.extract(url, to: dest)" in _lib_swift and
+   '解压中 \\(done)/\\(total)' in _lib_swift and
+   "请先在电脑上解压" not in _lib_swift,
+   "zip：导入 .zip 直接解压到 Documents/<包名>/，带逐条进度，不再让用户去电脑解压")
+
+ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
+   "SettingsViewController.swift" in _pbx and
+   _pbx.count("in Sources */,") >= 12,
+   "工程：三个新 Swift 源文件真的进了 Sources 构建阶段")
+ok("cgEntries" in _bridge_h and "thumbnailForFile" in _bridge_h and
+   'dir.find("evimage")' in _bridge_mm and 'dir.find("thum")' in _bridge_mm,
+   "CG：桥接只列平台能解的 evimage/thum 图片，.tlg 不进列表")
+ok("CGImageSourceCreateThumbnailAtIndex" in _bridge_mm and "kCGImageSourceThumbnailMaxPixelSize" in _bridge_mm,
+   "CG：缩略图交给 ImageIO 下采样，不为每个格子解一张 1280x720")
+ok("GBEngineBridge.cgEntries()" in _cg_swift and
+   "GBEngineBridge.thumbnail(forFile: name, maxPixel: 480)" in _cg_swift and
+   "viewForZooming" in _cg_swift,
+   "CG：网格走缩略图、点开看原图并可缩放")
+ok("GalBoxSettings.registerDefaults()" in read("ios-native/GalBoxNative/AppDelegate.swift"),
+   "设置：启动时注册默认值，老包升级后也有确定初始态")
+ok(all(k in _settings_swift for k in ("GalBoxTypeSpeed", "GalBoxFontSize",
+                                     "GalBoxAutoDelay", "GalBoxLangIndex", "GalBoxVolume")),
+   "设置：五个偏好键集中定义，不散落成魔法字符串")
+ok("UserDefaults.standard.double(forKey: GalBoxSettings.autoDelay)" in _gvc and
+   "forKey: GalBoxSettings.fontSize" in _gvc and
+   "forKey: GalBoxSettings.volume" in _gvc and
+   _gvc.count("GalBoxSettings.langIndex") == 2,
+   "设置：字号/音量/AUTO 间隔即时生效，语言在两条载入路径上都读同一键")
+ok("buildFloatingButtons" in _gvc and "#selector(onSettings)" in _gvc and
+   "#selector(onCGGallery)" in _gvc,
+   "外装：设置与 CG 从悬浮按钮进入，9 个按钮的工具栏不再挤")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

@@ -31,7 +31,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
 
         let header = UILabel()
-        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n导入 .xp3 游戏包，按特征文件判定引擎后启动"
+        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n导入 .xp3 / .zip 游戏包（zip 自动解压），按特征文件判定引擎后启动"
         header.numberOfLines = 0
         header.textColor = .secondaryLabel
         header.font = .systemFont(ofSize: 13)
@@ -106,6 +106,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     // MARK: - import (background copy so the UI never freezes on big games)
 
     private var importHUD: UIView?
+    private var importLabel: UILabel?
 
     private func showImportHUD() {
         guard importHUD == nil else { return }
@@ -120,6 +121,8 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         label.text = "导入中…"
         label.textColor = .white
         label.font = .systemFont(ofSize: 14)
+        label.numberOfLines = 2
+        label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         hud.addSubview(spinner)
         hud.addSubview(label)
@@ -132,28 +135,54 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             spinner.centerXAnchor.constraint(equalTo: hud.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: hud.centerYAnchor, constant: -12),
             label.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 10),
-            label.centerXAnchor.constraint(equalTo: hud.centerXAnchor)
+            label.centerXAnchor.constraint(equalTo: hud.centerXAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: hud.widthAnchor, multiplier: 0.8)
         ])
         importHUD = hud
+        importLabel = label
     }
 
     private func hideImportHUD() {
         importHUD?.removeFromSuperview()
         importHUD = nil
+        importLabel = nil
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
         let fm = FileManager.default
-        // .zip archives are not opened directly; ask the user to unzip first.
         let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
-        let valid = urls.filter { $0.pathExtension.lowercased() != "zip" }
+        let plain = urls.filter { $0.pathExtension.lowercased() != "zip" }
+        guard !urls.isEmpty else { return }
 
         showImportHUD()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var copied = 0
             var failed: String?
-            for url in valid {
+
+            for url in zips {
+                guard url.startAccessingSecurityScopedResource() else { continue }
+                let stem = url.deletingPathExtension().lastPathComponent
+                let dest = (self?.documentsURL() ?? URL(fileURLWithPath: NSTemporaryDirectory()))
+                    .appendingPathComponent(stem, isDirectory: true)
+                do {
+                    try? fm.removeItem(at: dest)
+                    // Nested .zip layouts are common (game.zip → game/data.xp3);
+                    // extract flats into the stem-named folder and let the
+                    // engine detector decide whether the result is playable.
+                    _ = try ZipArchive.extract(url, to: dest) { done, total, name in
+                        DispatchQueue.main.async {
+                            self?.importLabel?.text = "解压中 \(done)/\(total)\n\(name)"
+                        }
+                    }
+                    copied += 1
+                } catch {
+                    failed = error.localizedDescription
+                }
+                url.stopAccessingSecurityScopedResource()
+            }
+
+            for url in plain {
                 guard url.startAccessingSecurityScopedResource() else { continue }
                 let ok = autoreleasepool { () -> Bool in
                     guard let dest = self?.documentsURL()
@@ -170,17 +199,15 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 url.stopAccessingSecurityScopedResource()
                 if ok { copied += 1 }
             }
+
             DispatchQueue.main.async {
                 self?.hideImportHUD()
                 self?.reload()
                 if let failed = failed {
                     self?.showMessage("导入失败", failed)
-                } else if !zips.isEmpty {
-                    self?.showMessage("提示",
-                        "检测到 \(zips.count) 个 .zip 压缩包未导入。请先在电脑上解压成文件夹或 .xp3 文件，再导入。")
                 } else if copied == 0 {
                     self?.showMessage("导入",
-                        "没有可导入的内容（请选择 .xp3 文件或解压后的游戏文件夹）。")
+                        "没有可导入的内容（请选择 .xp3 / .zip 或解压后的游戏文件夹）。")
                 }
             }
         }

@@ -14,6 +14,16 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<NSDictionary<NSString *, id> *> *)fileList;
 + (nullable NSData *)dataForFile:(NSString *)name NS_SWIFT_NAME(data(forFile:));
 
+// Pictures of the open package that the platform can actually decode, so the
+// CG gallery lists only what it can show (Kirikiri's .tlg needs a decoder we
+// do not ship). Every item has: name (archive path) / dir / bytes.
++ (NSArray<NSDictionary<NSString *, id> *> *)cgEntries NS_SWIFT_NAME(cgEntries());
+
+// Downsampled JPEG of one archive picture, decoded off the caller's back with
+// ImageIO so a gallery never materialises a 1280x720 bitmap per cell.
++ (nullable NSData *)thumbnailForFile:(NSString *)name maxPixel:(NSInteger)maxPixel
+    NS_SWIFT_NAME(thumbnail(forFile:maxPixel:));
+
 + (BOOL)loadScript:(NSString *)ksText;
 
 // 完整引擎执行第二步：从已打开的游戏包里找一个编译场景 (.scn)，

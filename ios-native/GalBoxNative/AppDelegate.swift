@@ -8,6 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Galgame reading is a long idle activity: keep the screen awake.
         application.isIdleTimerDisabled = true
+        GalBoxSettings.registerDefaults()
 
         let window = UIWindow(frame: UIScreen.main.bounds)
         let nav = UINavigationController(rootViewController: LibraryViewController())

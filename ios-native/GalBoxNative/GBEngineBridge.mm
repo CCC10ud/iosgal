@@ -1,10 +1,12 @@
 #import "GBEngineBridge.h"
+#import <ImageIO/ImageIO.h>
 #include "XP3Archive.hpp"
 #include "KagEngine.hpp"
 #include "ScnEngine.hpp"
 #include "SpriteLoader.hpp"
 #include <vector>
 #include <string>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -159,6 +161,49 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     std::string err;
     if (!gArchive.read(ToStd(name), bytes, &err)) { SetError(err); return nil; }
     return [NSData dataWithBytes:bytes.data() length:bytes.size()];
+}
+
+// Lower-case an archive path so the filters below stay ASCII-only.
+static std::string lowerAscii(std::string s) {
+    for (auto &c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)cgEntries {
+    if (!gPackageOpen) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (const auto &e : gArchive.entries()) {
+        std::string low = lowerAscii(e.name);
+        bool picture = low.size() > 4 &&
+            (low.compare(low.size() - 4, 4, ".png") == 0 ||
+             low.compare(low.size() - 4, 4, ".jpg") == 0 ||
+             low.compare(low.size() - 5, 5, ".jpeg") == 0);
+        if (!picture) continue;
+        size_t sep = low.find_last_of("\\/");
+        std::string dir = sep == std::string::npos ? std::string() : low.substr(0, sep);
+        if (dir.find("evimage") == std::string::npos &&
+            dir.find("thum") == std::string::npos) continue;
+        [out addObject:@{@"name": ToNS(e.name),
+                         @"dir": ToNS(dir),
+                         @"bytes": @(e.orgSize)}];
+    }
+    return out;
+}
+
++ (NSData *)thumbnailForFile:(NSString *)name maxPixel:(NSInteger)maxPixel {
+    NSData *raw = [self dataForFile:name];
+    if (!raw) return nil;
+    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)raw, NULL);
+    if (!src) { SetError("图片无法解码：" + ToStd(name)); return nil; }
+    NSDictionary *opts = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                           (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                           (id)kCGImageSourceThumbnailMaxPixelSize: @(MAX(64, maxPixel))};
+    CGImageRef img = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+    CFRelease(src);
+    if (!img) { SetError("生成缩略图失败：" + ToStd(name)); return nil; }
+    UIImage *ui = [UIImage imageWithCGImage:img];
+    CGImageRelease(img);
+    return UIImageJPEGRepresentation(ui, 0.82);
 }
 
 + (BOOL)loadScript:(NSString *)ksText {
