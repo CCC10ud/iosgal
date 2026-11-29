@@ -63,6 +63,14 @@ void AudioSystem::setResourceLoader(ResourceLoader fn) {
     // A different loader means a different package: cached clips belong to the
     // old archive and must not be served for the new one.
     clearSeCacheLocked();
+    // Same for ambient loops: the rain of the previous game must not keep
+    // falling into the next one.
+    for (auto& kv : seLoops_) {
+        kv.second.target = kv.second.gain = 0.0f;
+        kv.second.active = false;
+        kv.second.source.reset();
+        kv.second.bytes.reset();
+    }
 }
 
 void AudioSystem::startFadeOut(Channel& ch, int fadeMs) {
@@ -426,6 +434,67 @@ void AudioSystem::stopSe(int fadeMs) {
     for (auto& c : se_) startFadeOut(c, fadeMs);
 }
 
+bool AudioSystem::playSeLoop(const std::string& device, const std::string& name, float volume) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    err_.clear();
+    if (device.empty() || name.empty()) return false;
+
+    auto& ch = seLoops_[device];
+    if (ch.active && ch.name == name) {
+        // Same track on the same device: the snapshot is just repeating itself.
+        ch.target = clamp01(volume);
+        ch.fadingOut = false;
+        return true;
+    }
+
+    if (!loader_) { err_ = "没有设置资源加载器"; return false; }
+    std::unique_ptr<std::vector<uint8_t>> bytes(new std::vector<uint8_t>());
+    if (!loader_(name, *bytes)) { err_ = "读不到循环音效资源: " + name; return false; }
+    if (bytes->size() < 4 || std::memcmp(bytes->data(), "OggS", 4) != 0) {
+        err_ = "不是 Ogg 循环音效资源: " + name;
+        return false;
+    }
+    OggReader probe;
+    std::string probeErr;
+    if (!probe.parse(bytes->data(), bytes->size(), &probeErr)) { err_ = probeErr; return false; }
+
+    ch.source.reset();
+    ch.bytes.reset();
+    if (probe.opusHead().valid) {
+        auto opus = std::unique_ptr<OpusTrack>(new OpusTrack());
+        if (!opus->open(bytes->data(), bytes->size(), &err_)) return false;
+        opus->setLoop(true);
+        ch.source = std::move(opus);
+        ch.bytes = std::move(bytes);
+    } else {
+        auto vorbis = std::unique_ptr<VorbisTrack>(new VorbisTrack());
+        if (!vorbis->open(bytes->data(), bytes->size(), &err_)) return false;
+        ch.source = std::move(vorbis);
+        ch.bytes = std::move(bytes);
+    }
+    ch.name = name;
+    ch.looping = true;
+    ch.active = true;
+    ch.fadingOut = false;
+    ch.perFrame = 0.0f;
+    ch.gain = clamp01(volume);
+    ch.target = clamp01(volume);
+    ch.startedAt = nextStart_++;
+    return true;
+}
+
+void AudioSystem::stopSeLoop(const std::string& device, int fadeMs) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = seLoops_.find(device);
+    if (it == seLoops_.end() || !it->second.active) return;
+    startFadeOut(it->second, fadeMs);
+}
+
+void AudioSystem::stopAllSeLoops(int fadeMs) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& kv : seLoops_) startFadeOut(kv.second, fadeMs);
+}
+
 void AudioSystem::stopAll() {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto* ch : {&bgm_, &bgmPrev_, &voice_}) {
@@ -439,6 +508,12 @@ void AudioSystem::stopAll() {
         c.active = false;
         c.source.reset();
         c.bytes.reset();
+    }
+    for (auto& kv : seLoops_) {
+        kv.second.gain = kv.second.target = 0.0f;
+        kv.second.active = false;
+        kv.second.source.reset();
+        kv.second.bytes.reset();
     }
 }
 
@@ -520,6 +595,10 @@ void AudioSystem::render(float* out, int frames) {
         mixChannel(c, out, frames, scratch);
         tickFade(c, frames);
     }
+    for (auto& kv : seLoops_) {
+        mixChannel(kv.second, out, frames, scratch);
+        tickFade(kv.second, frames);
+    }
     // Hard clip: a stack of full-volume channels must never produce garbage
     // that the platform mixer would have to deal with.
     for (int i = 0; i < frames * 2; ++i) {
@@ -540,6 +619,12 @@ AudioSystem::Snapshot AudioSystem::snapshot() const {
     s.bgmName = bgm_.name;
     s.voiceName = voice_.name;
     for (const auto& c : se_) if (c.active) ++s.se;
+    for (const auto& kv : seLoops_) {
+        if (!kv.second.active) continue;
+        ++s.seLoops;
+        if (!s.seLoopNames.empty()) s.seLoopNames += ",";
+        s.seLoopNames += kv.first + "=" + kv.second.name;
+    }
     if (auto* opus = dynamic_cast<OpusTrack*>(bgm_.source.get())) {
         s.bgmSeconds = (double)opus->decodedSamples() / (double)kOutputRate;
         s.bgmLength = (double)opus->totalFrames() / (double)kOutputRate;

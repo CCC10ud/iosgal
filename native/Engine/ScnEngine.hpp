@@ -49,6 +49,8 @@ struct ScnResult {
     int sceneCount = 0;      // scenes that actually carried texts/selects
     int textCount = 0;       // dialogue lines translated
     int choiceCount = 0;     // select choices translated
+    int seCues = 0;          // one-shot sound effects emitted ([playse])
+    int lseCues = 0;         // ambient loop starts/stops emitted (lse/lse2/lse3)
 };
 
 // Parse a raw PSB/SCN blob and translate it into an executable KagScript.

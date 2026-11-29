@@ -3099,6 +3099,27 @@ ok('os.path.join(AUDIO, "SliLoop.cpp")' in read("tools/audio_build.py") and
    'for f in "$AUDIO"/*.cpp; do' in _bo_au,
    "sli：本地构建与 iOS 交叉编译都自动带上 SliLoop.cpp（后者按目录通配）")
 
+# ---- 音效链：一次性 se + 循环 lse（审计里 1 202 次 se / 261 次 lse）----
+_scn_cpp = read("native/Engine/ScnEngine.cpp")
+ok('void collectSeFromState(const PsbValue* state, std::vector<SeCue>* out) {' in _scn_cpp and
+   'if (name->s != "se" && name->s != "se2") return;' in _scn_cpp and
+   'n.audioVerb = "playse";' in _scn_cpp and
+   'res.seCues += seCount;' in _scn_cpp,
+   "se：编译场景里的 se/se2 条目按行序变成 [playse]（\"装了就丢\" 最典型的缺口）")
+ok('return "sound\\\\" + stem + ".ogg";' in _scn_cpp and
+   'n.audioVerb = "play" + dev->s;' in _scn_cpp and
+   'n.audioVerb = "stop" + dev->s;' in _scn_cpp and
+   'std::map<std::string, std::string> lastLse;' in _scn_cpp,
+   "lse：环境循环按设备名起停，且用 lastLse 去重（每行快照都重复同一首）")
+ok('bool AudioSystem::playSeLoop(const std::string& device, const std::string& name, float volume) {' in _asys and
+   'if (ch.active && ch.name == name) {' in _asys and
+   'std::unordered_map<std::string, Channel> seLoops_;' in _asys_h and
+   'mixChannel(kv.second, out, frames, scratch);' in _asys,
+   "lse：混音器按设备各占一条通道，同名请求不重启")
+ok('audio.playSeLoop(verb.substr(4), storage, v);' in _bridge_mm and
+   'audio.stopSeLoop(verb.substr(4), fadeMs > 0 ? fadeMs : 250);' in _bridge_mm,
+   "lse：桥接层把 playlse/playlse2/stoplse 路由到设备通道")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

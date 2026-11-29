@@ -387,6 +387,59 @@ void collectSpriteRecursive(const PsbValue* v, SpriteRequest& req) {
     for (const auto& kv : v->obj) collectSpriteRecursive(&kv.second, req);
 }
 
+// A one-shot sound effect requested by a command row. The compiled scenario
+// stores a *bare stem* ("☆抱く"); the archive keeps it as sound\<stem>.ogg.
+struct SeCue {
+    std::string name;
+    double volume = -1.0;
+};
+
+void collectSeFromState(const PsbValue* state, std::vector<SeCue>* out) {
+    if (!state || !state->isObject() || !out) return;
+    const PsbValue* name = state->get("name");
+    if (!name || !name->isString()) return;
+    if (name->s != "se" && name->s != "se2") return;
+    const PsbValue* replay = state->get("replay");
+    if (!replay || !replay->isObject()) return;
+    const PsbValue* file = replay->get("filename");
+    if (!file || !file->isString() || file->s.empty()) return;
+    SeCue cue;
+    cue.name = file->s;
+    const PsbValue* vol = replay->get("volume");
+    if (vol) {
+        if (vol->kind == PsbValue::Kind::Double) cue.volume = vol->d;
+        else if (vol->kind == PsbValue::Kind::Int) cue.volume = (double)vol->i;
+    }
+    for (const SeCue& existing : *out)
+        if (existing.name == cue.name) return;   // same row, don't double-fire
+    out->push_back(cue);
+}
+
+void collectSeRecursive(const PsbValue* v, std::vector<SeCue>* out) {
+    if (!v) return;
+    if (v->isArray()) {
+        if (v->size() >= 3) collectSeFromState(v->at(2), out);
+        for (const auto& child : v->arr) collectSeRecursive(&child, out);
+        return;
+    }
+    if (!v->isObject()) return;
+    collectSeFromState(v, out);
+    for (const auto& kv : v->obj) collectSeRecursive(&kv.second, out);
+}
+
+// A bare sound stem -> archive path. Names that already carry a directory or
+// an extension are left alone.
+std::string soundPath(const std::string& stem) {
+    if (stem.empty()) return stem;
+    if (stem.find('\\') != std::string::npos || stem.find('/') != std::string::npos) return stem;
+    const size_t dot = stem.rfind('.');
+    if (dot != std::string::npos && dot + 1 < stem.size() &&
+        stem.substr(dot + 1).find('\\') == std::string::npos &&
+        stem.size() - dot <= 5)
+        return stem;
+    return "sound\\" + stem + ".ogg";
+}
+
 std::string stripStar(const std::string& s) {
     return (!s.empty() && s[0] == '*') ? s.substr(1) : s;
 }
@@ -460,6 +513,7 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             // order therefore lines up with the texts array one by one, and
             // the character sprite in effect at that moment is known.
             std::vector<SpriteRequest> spritePerText;
+            std::map<size_t, std::vector<SeCue>> sePerText;
             {
                 const PsbValue* lines = scene.get("lines");
                 if (lines && lines->isArray()) {
@@ -480,12 +534,19 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                         }
                         // A command row: "envupdate" / "delayrun" carry a new
                         // environment. Any character entry inside updates the
-                        // sprite in effect.
+                        // sprite in effect; any "se" entry is a one-shot sound
+                        // effect the player must hear before this next line.
                         if (head && head->isString() &&
                             (head->s == "envupdate" || head->s == "delayrun")) {
                             SpriteRequest req;
                             collectSpriteRecursive(&row, req);
                             if (req.valid()) current = req;
+                            std::vector<SeCue> cues;
+                            collectSeRecursive(&row, &cues);
+                            if (!cues.empty()) {
+                                auto& bucket = sePerText[textIndex];
+                                for (const SeCue& c : cues) bucket.push_back(c);
+                            }
                         }
                     }
                 }
@@ -494,6 +555,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
             size_t textIndex = 0;
             std::string lastBgm;        // dedupe: one [playbgm] per track change
             double lastBgmVolume = -1.0;
+            std::map<std::string, std::string> lastLse;   // device -> current loop
+            int seCount = 0, lseCount = 0;
             for (const auto& text : texts->arr) {
                 if (!text.isArray() || text.size() < 3) continue;
                 std::string speaker = text.at(0)->isString() ? text.at(0)->s : "";
@@ -503,7 +566,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                 if (zh.empty()) continue;
 
                 EnvCues cues;
-                envCues(text.size() > 5 ? text.at(5) : nullptr, cues);
+                const PsbValue* env = (text.size() > 5) ? text.at(5) : nullptr;
+                envCues(env, cues);
                 // Bare stems become real archive paths when a resolver is given.
                 if (resolver) {
                     if (!cues.bg.empty()) { std::string r = resolver(cues.bg); if (!r.empty()) cues.bg = r; }
@@ -548,6 +612,80 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     n.audioStorage = path;
                     sc.nodes.push_back(n);
                 }
+                // One-shot sound effects that the command rows asked for
+                // between the previous line and this one. Without these the
+                // game is silent apart from music and voices: doors, footsteps,
+                // rain and every "clack" of the UI live here.
+                {
+                    auto it = sePerText.find(textIndex);
+                    if (it != sePerText.end()) {
+                        for (const SeCue& cue : it->second) {
+                            std::string path = soundPath(cue.name);
+                            if (resolver) {
+                                std::string r = resolver(path);
+                                if (!r.empty()) path = r;
+                            }
+                            KagNode n; n.type = KagType::Meta;
+                            n.audioVerb = "playse";
+                            n.audioStorage = path;
+                            n.audioVolume = cue.volume;
+                            sc.nodes.push_back(n);
+                            ++seCount;
+                        }
+                    }
+                }
+
+                // Ambient loops: `lse` / `lse2` / `lse3` are separate devices and
+                // keep sounding until the snapshot clears them. Only a change
+                // starts or stops one, otherwise the loop would restart on
+                // every click.
+                if (env) {
+                    const PsbValue* data = env->get("data");
+                    if (data && data->isArray()) {
+                        for (const auto& entry : data->arr) {
+                            if (!entry.isArray() || entry.size() < 3) continue;
+                            const PsbValue* dev = entry.at(0);
+                            if (!dev->isString() || dev->s.rfind("lse", 0) != 0) continue;
+                            const PsbValue* state = entry.at(2);
+                            if (!state->isObject()) continue;
+                            const PsbValue* replay = state->get("replay");
+                            std::string file;
+                            double vol = -1.0;
+                            if (replay && replay->isObject()) {
+                                const PsbValue* f = replay->get("filename");
+                                if (f && f->isString()) file = f->s;
+                                const PsbValue* v = replay->get("volume");
+                                if (v) {
+                                    if (v->kind == PsbValue::Kind::Double) vol = v->d;
+                                    else if (v->kind == PsbValue::Kind::Int) vol = (double)v->i;
+                                }
+                            }
+                            std::string& last = lastLse[dev->s];
+                            if (!file.empty() && file != last) {
+                                std::string path = soundPath(file);
+                                if (resolver) {
+                                    std::string r = resolver(path);
+                                    if (!r.empty()) path = r;
+                                }
+                                KagNode n; n.type = KagType::Meta;
+                                n.audioVerb = "play" + dev->s;   // playlse / playlse2 ...
+                                n.audioStorage = path;
+                                n.audioVolume = vol;
+                                n.audioLoop = true;
+                                sc.nodes.push_back(n);
+                                last = file;
+                                ++lseCount;
+                            } else if (file.empty() && !last.empty()) {
+                                KagNode n; n.type = KagType::Meta;
+                                n.audioVerb = "stop" + dev->s;   // stoplse / stoplse2 ...
+                                sc.nodes.push_back(n);
+                                last.clear();
+                                ++lseCount;
+                            }
+                        }
+                    }
+                }
+
                 // The character sprite in effect for this line.
                 SpriteRequest sprite;
                 if (textIndex < spritePerText.size()) sprite = spritePerText[textIndex];
@@ -569,6 +707,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                 sc.nodes.push_back(n);
                 ++textCount;
             }
+            res.seCues += seCount;
+            res.lseCues += lseCount;
         }
 
         if (hasSelects) {

@@ -484,6 +484,12 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
         audio.playSe(storage, v);
     } else if (verb == "stopse") {
         audio.stopSe(fadeMs);
+    } else if (verb.compare(0, 4, "play") == 0 && verb.find("lse") == 4) {
+        // Ambient loops: playlse / playlse2 / playlse3, one channel per device,
+        // because rain and wind must be able to sound at the same time.
+        audio.playSeLoop(verb.substr(4), storage, v);
+    } else if (verb.compare(0, 4, "stop") == 0 && verb.find("lse") == 4) {
+        audio.stopSeLoop(verb.substr(4), fadeMs > 0 ? fadeMs : 250);
     }
 }
 

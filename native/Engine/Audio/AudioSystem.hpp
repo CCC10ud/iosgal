@@ -60,6 +60,15 @@ public:
     bool playSe(const std::string& name, float volume);
     void stopSe(int fadeMs = 0);
 
+    // Ambient / looping sound effects. KAG's `lse`, `lse2`, `lse3` are separate
+    // devices (rain, wind, cicadas ...) that keep playing until the game clears
+    // them, so each device owns one channel instead of sharing the one-shot
+    // SE pool. Re-requesting the same file on the same device is a no-op: the
+    // compiled scenario repeats the whole environment snapshot on every line.
+    bool playSeLoop(const std::string& device, const std::string& name, float volume);
+    void stopSeLoop(const std::string& device, int fadeMs = 0);
+    void stopAllSeLoops(int fadeMs = 0);
+
     // Sound effects are short, finite and repeat constantly (footsteps, page
     // turns, slaps). Decoding one costs ~23 ms on a desktop CPU — and several
     // times that on a phone — so [playse] used to stall the main thread every
@@ -84,6 +93,8 @@ public:
         bool bgm = false;
         bool voice = false;
         int se = 0;
+        int seLoops = 0;             // ambient loops (`lse`/`lse2`/`lse3`) sounding
+        std::string seLoopNames;     // "lse=sound\\雨.ogg,lse2=..."
         int seCache = 0;             // decoded sound effects held in memory
         bool bgmSliLoop = false;     // `.sli` intro/loop region is in use
         bool bgmCrossfade = false;   // an outgoing track is still fading out
@@ -141,6 +152,7 @@ private:
     Channel bgmPrev_;          // outgoing track during a cross-fade
     Channel voice_;
     std::vector<Channel> se_;
+    std::unordered_map<std::string, Channel> seLoops_;  // device name -> channel
     std::unordered_map<std::string, SeClip> seClips_;
     std::list<std::string> seOrder_;
     size_t seClipBytes_ = 0;

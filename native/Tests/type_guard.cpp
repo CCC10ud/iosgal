@@ -51,6 +51,8 @@ using RenderSig = void (AudioSystem::*)(float *, int);
 using StopAllSig = void (AudioSystem::*)();
 using SnapshotSig = Snapshot (AudioSystem::*)() const;
 using PreloadVoiceSig = bool (AudioSystem::*)(const std::string &);
+using SeLoopSig = bool (AudioSystem::*)(const std::string &, const std::string &, float);
+using StopSeLoopSig = void (AudioSystem::*)(const std::string &, int);
 using CrossfadeSig = void (AudioSystem::*)(int);
 using ClearSeCacheSig = void (AudioSystem::*)();
 
@@ -97,6 +99,16 @@ static_assert(std::is_same<decltype(static_cast<ClearSeCacheSig>(&AudioSystem::c
                            ClearSeCacheSig>::value,
               "clearSeCache() 签名变了");
 
+// Ambient loops: `lse` / `lse2` / `lse3` each own a channel, so the bridge must
+// be able to name the device. A silent signature drift here means rain never
+// plays on device while everything looks fine locally.
+static_assert(std::is_same<decltype(static_cast<SeLoopSig>(&AudioSystem::playSeLoop)),
+                           SeLoopSig>::value,
+              "playSeLoop(device, name, volume) 签名变了");
+static_assert(std::is_same<decltype(static_cast<StopSeLoopSig>(&AudioSystem::stopSeLoop)),
+                           StopSeLoopSig>::value,
+              "stopSeLoop(device, fadeMs) 签名变了");
+
 // 运行时把「下一句的语音」交给桥接层预解码，返回值必须是 std::string 且可 const 调用。
 static_assert(std::is_same<decltype(std::declval<const galbox::KagRuntime &>().peekNextVoice()),
                            std::string>::value,
@@ -127,6 +139,8 @@ static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmSliLoop)
               "Snapshot::bgmSliLoop 必须是 bool");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmGain), float>::value,
               "Snapshot::bgmGain 必须是 float");
+static_assert(std::is_same<decltype(std::declval<const Snapshot &>().seLoops), int>::value,
+              "Snapshot::seLoops 必须是 int");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().bgmSeconds), double>::value,
               "Snapshot::bgmSeconds 必须是 double");
 static_assert(std::is_same<decltype(std::declval<const Snapshot &>().lastError), std::string>::value,

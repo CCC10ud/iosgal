@@ -83,6 +83,10 @@ void HandleCue(const std::string& verb, const std::string& storage, double volum
     else if (verb == "stopvoice") audio.stopVoice(fadeMs);
     else if (verb == "playse" || verb == "wave") audio.playSe(storage, v);
     else if (verb == "stopse") audio.stopSe(fadeMs);
+    else if (verb.compare(0, 4, "play") == 0 && verb.find("lse") == 4)
+        audio.playSeLoop(verb.substr(4), storage, v);
+    else if (verb.compare(0, 4, "stop") == 0 && verb.find("lse") == 4)
+        audio.stopSeLoop(verb.substr(4), fadeMs > 0 ? fadeMs : 250);
 }
 
 // Render `seconds` of mixed audio in mixer-sized chunks; returns RMS.
@@ -240,6 +244,33 @@ int selftest(const std::string& fixtures) {
     check(loads == loadsSecond, "缓存命中后完全不读资源（实际读了 " +
                                     std::to_string(loads - loadsSecond) + " 次）");
     check(AudioSystem::instance().seCacheBytes() == cachedBytes, "重复播放不重复占用缓存");
+
+    // Ambient loops (`lse`/`lse2`/`lse3`): one channel per device, so rain and
+    // wind can sound together, and re-requesting the same clip must not restart
+    // it (the compiled scenario repeats the snapshot on every line).
+    AudioSystem::instance().stopAllSeLoops(0);
+    const int loadsLoop = loads;
+    check(AudioSystem::instance().playSeLoop("lse", "sound\\rain.ogg", 0.4f), "环境循环起播");
+    check(loads == loadsLoop + 1, "环境循环首次起播读 1 次资源（实际 " +
+                                     std::to_string(loads - loadsLoop) + "）");
+    check(AudioSystem::instance().playSeLoop("lse2", "sound\\wind.ogg", 0.3f),
+          "第二个设备可以同时起播（lse2）");
+    check(AudioSystem::instance().snapshot().seLoops == 2,
+          "两个环境循环同时在响（实际 " + std::to_string(AudioSystem::instance().snapshot().seLoops) + "）");
+    const int loadsRepeat = loads;
+    check(AudioSystem::instance().playSeLoop("lse", "sound\\rain.ogg", 0.4f), "同设备同名重复请求");
+    check(loads == loadsRepeat, "同名循环请求不重新读资源（实际读了 " +
+                                    std::to_string(loads - loadsRepeat) + " 次）");
+    float loopPeak = 0.0f;
+    double loopRms = renderSeconds(0.3, &loopPeak);
+    std::snprintf(buf, sizeof(buf), "环境循环渲染有电平 (RMS %.3f, peak %.2f)", loopRms, loopPeak);
+    check(loopRms > 0.01, buf);
+    // A loop must keep sounding beyond its own length.
+    renderSeconds(2.0);
+    check(AudioSystem::instance().snapshot().seLoops == 2, "循环跨过自身长度后仍在响");
+    AudioSystem::instance().stopSeLoop("lse", 0);
+    AudioSystem::instance().stopSeLoop("lse2", 0);
+    check(AudioSystem::instance().snapshot().seLoops == 0, "stopSeLoop 之后两个循环都停");
 
     // 换包（桥接层每次打开新包都会重设 loader）必须把旧包的缓存丢掉。
     AudioSystem::instance().setResourceLoader([&](const std::string& name,
@@ -597,6 +628,52 @@ int fixRun(const std::string& packagePath) {
                                     "取决于曲目自身的瞬态）", hardJump, xfadeJump);
     std::printf("info %s\n", buf);
     AudioSystem::instance().setCrossfadeMs(250);
+
+    // ---- real .scn: one-shot SE + ambient loops -----------------------------
+    // The audit (tools/audit_scn_coverage.py) says this game asks for 1 202
+    // one-shot effects and 261 ambient-loop starts over 45 188 lines. Before
+    // this round ScnEngine emitted neither: the game had music and voices but
+    // no doors, footsteps or rain.
+    {
+        AudioSystem::instance().stopAll();
+        AudioSystem::instance().stopAllSeLoops(0);
+        const std::string scnName = "scn\\415レナ・欠片吸収.ks.scn";
+        std::vector<uint8_t> scnBytes;
+        if (!archive.read(scnName, scnBytes, &err)) {
+            check(false, "读取真实 .scn 失败: " + err);
+        } else {
+            ScnResult res = scnToKagScript(scnBytes, 2, [&](const std::string& bare) -> std::string {
+                return archive.resolveResource(bare);
+            });
+            check(res.ok, "真实 .scn 翻译成功（" + std::to_string(res.textCount) + " 句）");
+            std::snprintf(buf, sizeof(buf),
+                          "真实 .scn 的音频命令：一次性音效 %d 条、环境循环起停 %d 条",
+                          res.seCues, res.lseCues);
+            check(res.seCues > 0 && res.lseCues > 0, buf);
+
+            gCues.clear();
+            KagRuntime rt;
+            rt.setAudioSink(&HandleCue);
+            std::string lerr;
+            if (!rt.load(res.script, &lerr)) {
+                check(false, "真实 .scn 装载失败: " + lerr);
+            } else {
+                int walked = 0;
+                for (int i = 0; i < 400; ++i) {
+                    Step st = rt.advance();
+                    if (st.type == StepType::End || st.type == StepType::Choice) break;
+                    ++walked;
+                }
+                std::snprintf(buf, sizeof(buf), "真实场景走过 %d 句后：一次性音效 %d 个在响、"
+                                                "环境循环 %d 条在响（%s）", walked,
+                              AudioSystem::instance().snapshot().se,
+                              AudioSystem::instance().snapshot().seLoops,
+                              AudioSystem::instance().snapshot().seLoopNames.c_str());
+                check(cueSeen("playse") && AudioSystem::instance().snapshot().se > 0, buf);
+                check(AudioSystem::instance().snapshot().seLoops > 0, buf);
+            }
+        }
+    }
 
     // ---- voice preload ------------------------------------------------------
     // Real line from the test scene: preload it, then the "tap" that plays it
