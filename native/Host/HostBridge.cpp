@@ -1831,6 +1831,20 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "  var r = kag.mainConductor.handlers[\"ch\"](fe);"
             "  d = d + \";call_ch=ok:\" + r;"
             " } catch(e) { d = d + \";call_ch=THROW:\" + e.message; }"
+            // M2i-3：直接调用成功 ⇒ handler 没问题。真路径的差别只有两点：
+            // (1) 句柄先存进**局部变量**再调；(2) 经由 Conductor.onTag 派发。
+            // 分开测，才能判断是闭包赋值丢 ObjThis 还是 onTag 内部另有缺口。
+            " try {"
+            "  var h1 = kag.mainConductor.handlers[\"ch\"];"
+            "  var fe2 = %[tagname : \"ch\", text : \"Y\"];"
+            "  var r1 = h1(fe2);"
+            "  d = d + \";local_h=ok:\" + r1;"
+            " } catch(e) { d = d + \";local_h=THROW:\" + e.message; }"
+            " try {"
+            "  var fe3 = %[tagname : \"ch\", text : \"Z\"];"
+            "  var r2 = kag.mainConductor.onTag(fe3);"
+            "  d = d + \";via_ontag=ok:\" + r2;"
+            " } catch(e) { d = d + \";via_ontag=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
