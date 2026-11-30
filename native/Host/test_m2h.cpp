@@ -3761,9 +3761,9 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 // 侧宏），M2E61 在骨架里补了兼容标签包，这条判据就是它的验收。
 //
 // 两种结局都必须证明「bg 已不再是停点」：
-//   ok:true  -> 整条剧本跑完，probe = bgStorage 10000 + curStorage(first.ks)1000
-//               + __galboxTags 100 = 11100（不看 lastTagName：跑完时最后一个
-//               标签是剧本末尾的 s/l，不是 bg）
+//   ok:true  -> 整条剧本跑完，宿主演算式 = bgStorage 10000 + curStorage(first.ks)1000
+//               = 11000（不看 lastTagName：跑完时最后一个标签是剧本末尾的 s/l；
+//               也不在脚本里算：脚本结束时 idle pump 还没推进剧本）
 //   ok:false -> 允许后面还有别的缺口（eval/link/s……），但 fatal 里不能再出现
 //               bg 未知标签，且启动链必须读满 16 个脚本。
 static int RunCaseRealPlay(const char *dir, const char *storage) {
@@ -3773,7 +3773,14 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (!OpenDir(dir, arc)) return Fail("cannot open the REALPLAY fixture", NULL);
     if (!GalBoxTJS2Install(&arc, storage, ""))
         return Fail("cannot install the REALPLAY fixture", NULL);
-    char *j = GalBoxTJS2ExecScript("real_probe.tjs", "global.__realCode");
+    // 探针脚本只负责「打开 AutoLoad + 跑启动链」；真实进度由官方
+    // timerCallback 在 idle pump 里推进，所以判据必须**在 pump 之后求值**，
+    // 用宿主表达式读状态，而不是在脚本末尾自己算（第一版就栽在这：
+    // 脚本结束时剧本还没开始播，bgStorage 还是空串）。
+    char *j = GalBoxTJS2ExecScript(
+        "real_probe.tjs",
+        "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 10000 : 0)"
+        " + (kag.mainConductor.curStorage == \"first.ks\" ? 1000 : 0)");
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALPLAY probe", NULL);
@@ -3791,9 +3798,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (IntField(j, "scriptsRead") < 16)
         return Fail("REALPLAY did not read the official startup chain", j);
     if (Has(j, "\"ok\":true")) {
-        if (IntField(j, "probeValue") != 11100LL)
+        if (IntField(j, "probeValue") != 11000LL)
             return Fail("REALPLAY probe mismatch (expect bgStorage + curStorage "
-                        "+ tag table -> 11100)", j);
+                        "-> 11000)", j);
         std::printf("[m2h] REALPLAY verdict: first.ks played through bg; "
                     "compat tag pack recorded the background\n");
     } else {

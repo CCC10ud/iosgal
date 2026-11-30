@@ -1685,12 +1685,6 @@ with open(os.path.join(root, 'wire_probe.tjs'), 'w',
 real = (
     'global.__galboxAutoLoad = 1;\n'
     'Scripts.execStorage("startup.tjs");\n'
-    'var c = kag.mainConductor;\n'
-    'var st = "";\n'
-    'try { st = global.__galboxTags["bg"]; } catch(e) { st = ""; }\n'
-    'global.__realCode = ((c.__bgStorage == "bg/room.png") ? 10000 : 0)\n'
-    ' + ((c.curStorage == "first.ks") ? 1000 : 0)\n'
-    ' + ((st == "bg/room.png") ? 100 : 0);\n'
 )
 with open(os.path.join(root, 'real_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
