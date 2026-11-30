@@ -168,20 +168,37 @@ class KAGParser
 	var __bgStorage = "";   // M2E61 兼容 bg 标签记录的最后一张背景
 	var __scPos = 0;        // 当前字符位置
 
+	// ⚠️ 两条实测得来的硬约束（run 46362856198 的 REALPLAY 段错误）：
+	//   1) 官方 `kag.process("first.ks")` 传的是**裸名**，auto path 在
+	//      Storages 层解析；直接 isExistentStorage("first.ks") 是 false。
+	//      先 getPlacedPath() 拿真实路径，再读。
+	//   2) TJS2 的空串是**空指针字符串**：只要把 "" 存进 __scText，
+	//      `__scText.length` 就 SIGSEGV（GetStringProperty 里 s->GetLength()）。
+	//      所以读不到内容时 __scText 必须保持 void，绝不能落成 ""。
 	function open(storage)
 	{
 		curStorage = storage;
-		__scText = "";
+		__scText = void;
 		__scPos = 0;
 		curLine = 0;
+		var st = storage;
 		try
 		{
-			if(Storages.isExistentStorage(storage))
-				__scText = Storages.readText(storage);
+			var placed = Storages.getPlacedPath(storage);
+			if(typeof placed == "String" && placed != "") st = placed;
+		}
+		catch(e) {}
+		try
+		{
+			if(Storages.isExistentStorage(st))
+			{
+				var body = Storages.readText(st);
+				if(typeof body == "String" && body != "") __scText = body;
+			}
 		}
 		catch(e)
 		{
-			__scText = "";
+			__scText = void;
 		}
 		return 1;
 	}
@@ -207,7 +224,7 @@ class KAGParser
 			__scPos++;
 			curLine++;
 		}
-		if(line.length > 0 && line.substring(line.length - 1, 1) == "\r")
+		if(line != "" && line.substring(line.length - 1, 1) == "\r")
 			line = line.substring(0, line.length - 1);
 		return line;
 	}
@@ -263,7 +280,7 @@ class KAGParser
 			{
 				var k = tok.substring(0, eq);
 				var v = tok.substring(eq + 1);
-				if(v.length >= 2)
+				if(v != "" && v.length >= 2)
 				{
 					var q0 = v.substring(0, 1);
 					var q1 = v.substring(v.length - 1, 1);
@@ -279,6 +296,7 @@ class KAGParser
 
 	function __scNextTag()
 	{
+		if(__scText === void) return void;
 		while(true)
 		{
 			if(__scPos >= __scText.length) return void;
@@ -334,14 +352,14 @@ class KAGParser
 			var e = __scText.indexOf("\n", i);
 			if(e < 0) e = __scText.length;
 			var body = __scText.substring(i, e - i);
-			if(body.length > 0 && body.substring(body.length - 1, 1) == "\r")
+			if(body != "" && body.substring(body.length - 1, 1) == "\r")
 				body = body.substring(0, body.length - 1);
-			if(body.length > 0 && body.substring(0, 1) == "*")
+			if(body != "" && body.substring(0, 1) == "*")
 			{
 				var nm = body.substring(1);
 				// 去掉名字后面的空白（`*yes   ; 注釈` 这种写法）
 				var j = 0;
-				while(j < nm.length && (nm.substring(j, 1) == " " || nm.substring(j, 1) == "\t"))
+				while(nm != "" && j < nm.length && (nm.substring(j, 1) == " " || nm.substring(j, 1) == "\t"))
 					nm = nm.substring(j + 1, nm.length - j - 1);
 				if(nm == name)
 					return %["pos" => (e < __scText.length ? e + 1 : e), "line" => ln + 1];

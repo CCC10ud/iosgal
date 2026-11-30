@@ -2673,8 +2673,11 @@ ok('Member \\"open\\" does not exist' in m2h_test,
    "M2e-59：NOSCNPARSE 判据要求复现缺失 open() 的 Member 错")
 ok('function __isScenarioConductor()' in kagparser_shim and
    '__scText !== void' in kagparser_shim and
-   'Storages.readText(storage)' in kagparser_shim,
+   'Storages.readText(st)' in kagparser_shim,
    "M2e-59：KAGParser 骨架里有场景判定 + 真解析入口（open 读全文）")
+ok('Storages.getPlacedPath(storage)' in kagparser_shim and
+   '__scText = void;' in kagparser_shim,
+   "M3a：open 先走 auto path 解析裸名，且空剧本绝不落成空串（TJS2 空串 .length 会段错误）")
 ok('M2H_WIRE="$OUT/m2h_wire"' in test_sh and
    'wire_probe.tjs' in test_sh,
    "M2e-60：构建脚本生成官方驱动接线的 wire 夹具")
