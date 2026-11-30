@@ -57,7 +57,7 @@ jobs:
 
   build:
     name: 在 macOS runner 上编译原生 arm64 App 并打 ipa
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 45
     env:
       WANTED_XCODE: ${{ inputs.xcode }}
