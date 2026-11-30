@@ -110,6 +110,21 @@ class KAGParser
 	// return 0; // 0 is always void`；ReturnFromFunc() 里 `if(!node)`
 	// 无 return 表达式时返回 register #0 = void。写 `return void;` 是
 	// 显式版本，与官方脚本里 `return void;` 的写法一致。
+	// 判定「本 Conductor 是不是主场景 Conductor」：主场景由 MainWindow 构造，
+	// owner 是 MainWindow 且它把自己的 mainConductor 字段指回本实例；
+	// AnimationConductor 的 owner 是图层，没有 mainConductor 字段。
+	function __isScenarioConductor()
+	{
+		var r = 0;
+		try {
+			if(this.owner !== void && this.owner.mainConductor !== void
+			   && this.owner.mainConductor === this) r = 1;
+		} catch(e) {
+			r = 0;
+		}
+		return r;
+	}
+
 	function getNextTag()
 	{
 		// M2E44_BEGIN —— NOTAG44 负向对照按此标记整段删除
@@ -134,6 +149,17 @@ class KAGParser
 		// ch handler 前置状态全部已声明：updateBeforeCh=0（跳过 -5 事件分支）、
 		// currentWithBack=false（跳过 comp 行）、autoWCEnabled=false（跳过
 		// 自动等待）、current=fore.messages[0]（MainWindow 构造器 371 行）。
+		// M2E58_BEGIN —— NOSCENARIOGUARD 负向对照按此标记整段删除
+		// 只有「主场景 Conductor」才继续发 ch / l。AnimationConductor（行末
+		// glyph 等动画用的 Conductor）也继承本骨架，会把同一个队列当成自己的
+		// 剧本，于是 onTag 派发到 AnimationLayer.tjs:288 的
+		// `owner[obj.tagname]` —— 在 Layer 派生实例上不存在 `ch`，就是 run
+		// 46344775880 的停点 `Member "ch" does not exist`（fatal 里 file 为空、
+		// 行 1，正是没有 scenario 可报的动画 Conductor 指纹）。
+		// clickskip 段保留给所有 Conductor（M2e-56 的 owner["clickskip"] 缺口
+		// 就是靠动画 Conductor 发一拍 clickskip 才验得出来的），ch 之后只给主场景。
+		if(!__isScenarioConductor()) return void;
+		// M2E58_END
 		if(gp45Left == 0)
 		{
 			gp45Left = 1;
