@@ -181,6 +181,7 @@ class KAGParser
 		__scText = void;
 		__scPos = 0;
 		curLine = 0;
+		__scStackLen = 0;
 		var st = storage;
 		try
 		{
@@ -299,7 +300,12 @@ class KAGParser
 		if(__scText === void) return void;
 		while(true)
 		{
-			if(__scPos >= __scText.length) return void;
+			if(__scPos >= __scText.length)
+			{
+				// M2E63：展开体读完就弹回上一层（嵌套宏靠这个栈）
+				if(__scStackLen > 0) { __scPopText(); continue; }
+				return void;
+			}
 			var c = __scChar();
 			if(c == "\n") { __scPos++; curLine++; continue; }
 			if(c == "\r" || c == " " || c == "\t") { __scPos++; continue; }
@@ -309,9 +315,17 @@ class KAGParser
 			{
 				__scPos++;
 				var ln = __scToEol();
+				if(ln == "") continue;
 				var sp = ln.indexOf(" ");
-				if(sp < 0) return __scTag(ln, "");
-				return __scTag(ln.substring(0, sp), ln.substring(sp + 1));
+				if(sp < 0)
+				{
+					var t0 = __scMacroAware(ln, "");
+					if(t0 !== void) return t0;
+					continue;
+				}
+				var t1 = __scMacroAware(ln.substring(0, sp), ln.substring(sp + 1));
+				if(t1 !== void) return t1;
+				continue;
 			}
 			if(c == "[")                                  // 行内标签
 			{
@@ -324,9 +338,17 @@ class KAGParser
 					body += cc;
 					__scPos++;
 				}
+				if(body == "") continue;
 				var sp2 = body.indexOf(" ");
-				if(sp2 < 0) return __scTag(body, "");
-				return __scTag(body.substring(0, sp2), body.substring(sp2 + 1));
+				if(sp2 < 0)
+				{
+					var t2 = __scMacroAware(body, "");
+					if(t2 !== void) return t2;
+					continue;
+				}
+				var t3 = __scMacroAware(body.substring(0, sp2), body.substring(sp2 + 1));
+				if(t3 !== void) return t3;
+				continue;
 			}
 			__scPos++;
 			return %["tagname" => "ch", "text" => c, "line" => curLine];
@@ -400,6 +422,146 @@ class KAGParser
 	// __compatInstalled 做幂等。
 	var __compatInstalled = 0;
 
+	// M2E63_BEGIN —— NOMACRO 负向对照按此标记整段删除
+	// M2e-63：宏（macro / endmacro）与展开栈。
+	//
+	// 官方 KAGParser 是**原生**实现，`macro`/`endmacro` 不在 MainWindow 的
+	// getHandlers() 表里 —— run 46363267826 的 REALPLAY 实测停在：
+	//     first.ks 行1 タグ l → system/LineBreak.asd 行5 タグ macro
+	//     Member "macro" does not exist
+	// 也就是 `l`（行クリック待ち）内部会 loadScenario 一个 `.asd`，
+	// 而 `.asd` 就是宏定义文件（`@macro name=copyone … @endmacro`，
+	// 调用形如 `@copyone x=0`，体内用 `%x` 取参）。
+	//
+	// 这里补最小语义：
+	//   1. `macro name=X` 捕获到 `endmacro` 之前的**原文**，存进 __macroDic；
+	//   2. 遇到已定义的宏名，把体内 `%参数` 替换成调用给的实参，整段压栈展开；
+	//   3. 展开文本读完自动弹回上一层（嵌套宏天然支持）。
+	//
+	// ⚠️ 空串雷（M3a 的 SIGSEGV 之后又踩过一遍）：__scText / 展开体一律
+	// 不允许是 `""`，否则 `.length` 直接段错误。空宏体不登记。
+	var __macroDic = %[];
+	var __scStack = [];
+	var __scStackLen = 0;
+
+	function __scReplaceAll(src, pat, rep)
+	{
+		if(src === void || src == "" || pat === void || pat == "") return src;
+		var out = "";
+		var i = 0;
+		while(i < src.length)
+		{
+			var p = src.indexOf(pat, i);
+			if(p < 0)
+			{
+				out += src.substring(i, src.length - i);
+				break;
+			}
+			out += src.substring(i, p - i);
+			out += rep;
+			i = p + pat.length;
+		}
+		return out;
+	}
+
+	// 捕获 `macro` 之后的原文直到 `endmacro` 那一行；返回宏名（失败返回 void）。
+	function __scCaptureMacro(args)
+	{
+		var dic = __scTag("macro", args);
+		var nm = dic["name"];
+		if(nm === void || typeof nm != "String" || nm == "") return void;
+		var start = __scPos;
+		var bodyEnd = -1;
+		while(__scPos < __scText.length)
+		{
+			var lineStart = __scPos;
+			var line = __scToEol();
+			if(line == "@endmacro" || line == "[endmacro]"
+			   || line == "@endmacro " || line == "[endmacro] ")
+			{
+				bodyEnd = lineStart;
+				break;
+			}
+		}
+		if(bodyEnd < 0) return void;
+		var body = "";
+		if(bodyEnd > start) body = __scText.substring(start, bodyEnd - start);
+		if(body == "") body = " ";   // 空宏体：给一个空格占位，绝不落成空串
+		__macroDic[nm] = body;
+		return nm;
+	}
+
+	function __scPushText(t)
+	{
+		if(t === void || t == "") return;
+		__scStack[__scStackLen] = %["text" => __scText, "pos" => __scPos,
+			"line" => curLine, "storage" => curStorage];
+		__scStackLen++;
+		__scText = t;
+		__scPos = 0;
+	}
+
+	function __scPopText()
+	{
+		if(__scStackLen <= 0) return;
+		__scStackLen--;
+		var d = __scStack[__scStackLen];
+		__scText = d["text"];
+		__scPos = d["pos"];
+		curLine = d["line"];
+		curStorage = d["storage"];
+	}
+
+	// 把宏体里的 `%k` 换成调用实参；返回展开后的文本（保证非空）。
+	function __scExpandMacro(nm, args)
+	{
+		var body = __macroDic[nm];
+		if(body === void || body == "") return void;
+		var toks = __scSplitArgs(args);
+		var out = body;
+		var i = 0;
+		while(i < toks.count)
+		{
+			var tok = toks[i];
+			var eq = tok.indexOf("=");
+			if(eq > 0)
+			{
+				var k = tok.substring(0, eq);
+				var v = tok.substring(eq + 1);
+				if(v != "" && v.length >= 2)
+				{
+					var q0 = v.substring(0, 1);
+					var q1 = v.substring(v.length - 1, 1);
+					if((q0 == "\"" || q0 == "'") && q1 == q0)
+						v = v.substring(1, v.length - 2);
+				}
+				out = __scReplaceAll(out, "%" + k, v);
+			}
+			i++;
+		}
+		if(out == "") return void;
+		return out;
+	}
+
+	// 返回 tag 对象，或 void 表示「已消费、继续扫」。
+	function __scMacroAware(nm, args)
+	{
+		if(nm == "macro")
+		{
+			__scCaptureMacro(args);
+			return void;
+		}
+		if(nm == "endmacro") return void;
+		if(__macroDic[nm] !== void)
+		{
+			var ex = __scExpandMacro(nm, args);
+			if(ex !== void) __scPushText(ex);
+			return void;
+		}
+		return __scTag(nm, args);
+	}
+	// M2E63_END
+
 	function __compatTagBg(elm)
 	{
 		var st = (elm.storage === void) ? "" : elm.storage;
@@ -412,6 +574,16 @@ class KAGParser
 	{
 		var st = (elm.storage === void) ? "" : elm.storage;
 		try { global.__galboxTags["bgm"] = st; } catch(e) {}
+		return 0;
+	}
+
+	function __compatTagSeq(elm, nm)
+	{
+		try
+		{
+			global.__galboxTags[nm] = (elm === void) ? 1 : 1;
+		}
+		catch(e) {}
 		return 0;
 	}
 
@@ -430,11 +602,15 @@ class KAGParser
 		if(h === void) return;
 		__compatInstalled = 1;
 		try { if(global.__galboxTags === void) global.__galboxTags = %[]; } catch(e) {}
-		var pair = [["bg", "__compatTagBg"], ["bgm", "__compatTagBgm"], ["se", "__compatTagSe"]];
+		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
+		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
+		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
+		// 换个名字继续炸。
+		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];
 		var i = 0;
-		while(i < pair.count)
+		while(i < names.count)
 		{
-			var nm = pair[i][0];
+			var nm = names[i];
 			if(h[nm] === void)
 			{
 				// 用 incontextof this 绑定到 conductor 自身，方法体里就能
@@ -443,8 +619,14 @@ class KAGParser
 					h[nm] = function(elm) { return __compatTagBg(elm); } incontextof this;
 				else if(nm == "bgm")
 					h[nm] = function(elm) { return __compatTagBgm(elm); } incontextof this;
-				else
+				else if(nm == "se")
 					h[nm] = function(elm) { return __compatTagSe(elm); } incontextof this;
+				else if(nm == "loadcell")
+					h[nm] = function(elm) { return __compatTagSeq(elm, "loadcell"); } incontextof this;
+				else if(nm == "loop")
+					h[nm] = function(elm) { return __compatTagSeq(elm, "loop"); } incontextof this;
+				else
+					h[nm] = function(elm) { return __compatTagSeq(elm, "copy"); } incontextof this;
 			}
 			i++;
 		}

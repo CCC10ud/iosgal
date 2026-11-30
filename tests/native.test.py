@@ -840,7 +840,7 @@ ok("LEAK verdict" in m2h_test and "LEAK REPRODUCED" in m2h_test,
 ok("LEAK2" in m2h_test and "warmup" in m2h_test,
    "自测带「先跑一个抛异常的脚本」的变体（区分异常污染与多引擎问题）")
 # 每个场景必须独立进程 —— 否则前一个场景的污染会让负向对照假红。
-ok("for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY XP3 LEAK LEAK2" in test_sh,
+ok("for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3 LEAK LEAK2" in test_sh,
    "构建脚本把六十二个场景拆成独立进程跑（五十四个负向对照 + 两个正向 A/B + SCNPARSE 解析 + SCNWIRE 接线 + GEO 几何诊断 + XP3 容器等价场景 + 两个泄漏诊断）")
 
 # ---- M2e-6：UpdateConfig.tjs 配置升级路径（Pad + getLocalName + exec）----
@@ -2607,9 +2607,9 @@ ok('if grep -q "M2E54_BEGIN\\|function clearCallStack"' in test_sh and
    "M2e-54：NOCLEARSTACK 夹具检查真的在查 clearCallStack 段（检查语句形态）")
 ok('"$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK"' in test_sh,
    "M2e-54：m2h 调用参数加了 $M2H_NOCLEARSTACK")
-ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY XP3" in test_sh,
+ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
    "M2e-54：场景循环 for 行加了 NOCLEARSTACK")
-ok("NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|XP3" in test_sh,
+ok("NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
    "M2e-54：OK 判定清单加了 NOCLEARSTACK")
 ok("KAGParser.clearCallStack 清空调用栈" in test_sh,
    "M2e-54：构建脚本 M2e-54 文案同步")
@@ -2701,9 +2701,9 @@ ok('if (Has(j, "\\"ok\\":true"))' in m2h_test,
    "M2e-58：负向对照先否掉 ok:true（守卫失效后链路不该走通）")
 ok('"$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT"' in test_sh,
    "M2e-55：m2h 调用参数加了 $M2H_NOBRINGTOFRONT")
-ok("NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY XP3" in test_sh,
+ok("NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
    "M2e-55：场景循环 for 行加了 NOBRINGTOFRONT")
-ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|XP3" in test_sh,
+ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
    "M2e-55：OK 判定清单加了 NOBRINGTOFRONT")
 ok("Layer.bringToFront 提到最前面" in test_sh,
    "M2e-55：构建脚本 M2e-55 文案同步")
@@ -2747,9 +2747,9 @@ ok('if grep -q "M2E56_BEGIN\\|function clickskip"' in test_sh and
    "M2e-56：NOCLICKSKIP 夹具检查真的在查 clickskip 段（检查语句形态）")
 ok('"$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP"' in test_sh,
    "M2e-56：m2h 调用参数加了 $M2H_NOCLICKSKIP")
-ok("NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY XP3" in test_sh,
+ok("NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
    "M2e-56：场景循环 for 行加了 NOCLICKSKIP")
-ok("NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|XP3" in test_sh,
+ok("NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
    "M2e-56：OK 判定清单加了 NOCLICKSKIP")
 ok("Layer.clickskip handler" in test_sh,
    "M2e-56：构建脚本 M2e-56 文案同步")
@@ -3482,14 +3482,11 @@ ok(all(k in _m1v_test for k in ("window root is not the host screen size",
                                 "finalized layer still in the snapshot")),
    "M1：自测覆盖窗口根/父子关系/几何/绘制指令/finalize 五类判据")
 
-print("\n========================================")
-print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
-sys.exit(0 if F == 0 else 1)
 
 # ---- M3a：兼容标签包 + 标签跳转表 -------------------------------------------
 ok('// M2E61_BEGIN' in kagparser_shim and '// M2E61_END' in kagparser_shim,
    "M3a：KAGParser 有 M2E61 兼容标签包（bg/bgm/se）")
-ok('h["bg"] = function(elm) { return __compatTagBg(elm); } incontextof this;' in kagparser_shim,
+ok('h[nm] = function(elm) { return __compatTagBg(elm); } incontextof this;' in kagparser_shim,
    "M3a：bg 标签绑到 conductor 自身（incontextof this）")
 ok('__installCompatTags();' in kagparser_shim,
    "M3a：getNextTag 入口安装兼容标签（早于第一拍派发）")
@@ -3501,3 +3498,32 @@ ok('real_probe.tjs' in test_sh and 'global.__galboxAutoLoad = 1;' in test_sh,
 ok('static int RunCaseRealPlay' in m2h_test and
    '"REALPLAY") == 0' in m2h_test,
    "M3a：REALPLAY 用例落地并在分发里挂上")
+
+# ---- M3b：宏定义捕获 + 参数替换 + 展开栈 -----------------------------------
+ok('// M2E63_BEGIN' in kagparser_shim and '// M2E63_END' in kagparser_shim,
+   "M3b：KAGParser 有 M2E63 宏段")
+ok('function __scCaptureMacro(args)' in kagparser_shim and
+   'function __scExpandMacro(nm, args)' in kagparser_shim and
+   'function __scPushText(t)' in kagparser_shim and
+   'function __scPopText()' in kagparser_shim,
+   "M3b：宏捕获 / 展开 / 压栈 / 弹栈四个函数齐")
+ok('__macroDic[nm] = body;' in kagparser_shim and
+   'if(body == "") body = " ";' in kagparser_shim,
+   "M3b：宏体登记，空体用空格占位（绝不落成空串）")
+ok('out = __scReplaceAll(out, "%" + k + v)' in kagparser_shim or
+   'out = __scReplaceAll(out, "%" + k, v)' in kagparser_shim,
+   "M3b：宏体 %参数 用调用实参替换")
+ok('if(__scStackLen > 0) { __scPopText(); continue; }' in kagparser_shim,
+   "M3b：展开体读完自动弹回上层（嵌套宏）")
+ok('var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];' in kagparser_shim,
+   "M3b：.asd 的 loadcell/loop/copy 也补了占位 handler")
+ok('static int RunCaseMacro' in m2h_test and
+   '104220LL' in m2h_test,
+   "M3b：MACRO 判据用精确整数（2 ch + 2 l -> 104220）")
+ok('scenario/macro.scn' in test_sh and
+   '@macro name=pair' in test_sh,
+   "M3b：构建脚本生成宏夹具")
+
+print("\n========================================")
+print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
+sys.exit(0 if F == 0 else 1)

@@ -3723,6 +3723,37 @@ static int RunCaseScnWire(const char *dir, const char *storage) {
     return 0;
 }
 
+// ---- 场景 MACRO：宏定义捕获 + 参数替换 + 展开入流（M3b）------------------
+// 夹具 scenario/macro.scn：
+//     @macro name=pair
+//     [ch text="A"][l]
+//     @endmacro
+//     @pair
+//     @pair
+// 期望：macro/endmacro 本身不产出标签，两次调用共展开出 2 ch + 2 l ⇒ 4 个标签。
+// 判据压成 (curStorage ok?100000) + n*1000 + nch*100 + nl*10 = 104220。
+static int RunCaseMacro(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/macro_probe.tjs"))
+        return Fail("MACRO fixture missing macro_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the MACRO fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the MACRO fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("macro_probe.tjs", "global.__macroCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the MACRO probe", NULL);
+    std::printf("[m2h] MACRO -> %s\n", j);
+    if (!Has(j, "\"ok\":true"))
+        return Fail("MACRO probe did not finish the startup chain", j);
+    if (IntField(j, "probeValue") != 104220LL)
+        return Fail("MACRO expansion mismatch (expect 4 tags: 2 ch + 2 l -> 104220)", j);
+    std::printf("[m2h] MACRO verdict: @macro body expanded twice, macro/endmacro "
+                "themselves produced no tags\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
 // ---- 场景 REALPLAY：真剧本开跑（M3a）--------------------------------------
 // 唯一开关：global.__galboxAutoLoad=1，让官方 Initialize.tjs:279 的
 // `kag.process("first.ks")` 真的打开夹具剧本。夹具 first.ks 第 2 行是
@@ -4374,6 +4405,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "SCNWIRE") == 0) {
         if (RunCaseScnWire(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "MACRO") == 0) {
+        if (RunCaseMacro(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
