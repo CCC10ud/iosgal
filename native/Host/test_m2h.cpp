@@ -3783,6 +3783,7 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 10000 : 0)"
         " + (kag.mainConductor.__bgStorage == \"\" ? 2000 : 0)"
         " + (kag.mainConductor.handlers[\"bg\"] === void ? 1000 : 0)"
+        " + (global.__galboxBgCalls > 0 ? 100000 : 0)"
         " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)");
     GalBoxTJS2Uninstall();
     arc.close();

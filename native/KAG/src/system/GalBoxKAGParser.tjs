@@ -601,7 +601,10 @@ class KAGParser
 		try { h = this.handlers; } catch(e) { h = void; }
 		if(h === void) return;
 		__compatInstalled = 1;
-		try { if(global.__galboxTags === void) global.__galboxTags = %[]; } catch(e) {}
+		// 无条件赋值（不去读）：TJS2 里读一个不存在的全局成员在某些实现下会抛，
+		// 而这里的 try 会把它吞掉，最后连字典都没建起来（M3c 实测）。
+		try { global.__galboxTags = %[]; } catch(e) {}
+		try { global.__galboxBgCalls = 0; } catch(e) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
 		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
 		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
@@ -625,6 +628,7 @@ class KAGParser
 				if(nm == "bg")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
+						try { global.__galboxBgCalls = global.__galboxBgCalls + 1; } catch(e) {}
 						try { global.__galboxTags["bg"] = st; } catch(e) {}
 						try { kag.mainConductor.__bgStorage = st; } catch(e) {}
 						return 0;
