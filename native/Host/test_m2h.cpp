@@ -3784,7 +3784,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (kag.mainConductor.__tagCount > 0 ? 1000 : 0)"
         " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)"
         " + (kag.mainConductor.__openCalls > 0 ? 10 : 0)"
-        " + (kag.mainConductor.__nextCalls > 1 ? 1 : 0)");
+        " + (kag.mainConductor.__nextCalls > 1 ? 1 : 0)"
+        " + (kag.mainConductor.__bgmPlaying == \"bgm/tone.ogg\" ? 1000000 : 0)"
+        " + (kag.mainConductor.__sePlaying == \"se/click.ogg\" ? 100000 : 0)");
 
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3806,9 +3808,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 111111LL) {
+        if (rp != 1211111LL) {
             std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111: "
-                        "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1)\n", rp);
+                        "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);
         }
         std::printf("[m2h] REALPLAY verdict: official kag.process(\"first.ks\") "

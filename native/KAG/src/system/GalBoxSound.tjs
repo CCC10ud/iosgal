@@ -29,6 +29,38 @@ class MIDISoundBuffer
 	// `this.xxx` 代理返回 void 不同）、链路真实停止。
 	var paused = false;
 	// M2E29A_END
+	// M2E66_BEGIN —— MIDI 缓冲的收尾面
+	// `BGM.changeDevice("Wave")` 先 freeBuffers()（`invalidate buf1`），
+	// 而 invalidate 要求对象上有 finalize —— MIDI 骨架缺它时实测报
+	// `Member "finalize" does not exist`，切设备整条失败。
+	// GalBox 只支持 Wave；这里补齐收尾/停止面，让切设备这条路能走完。
+	var __storage = "";
+	var __playing = "";
+	var __loop = false;
+	var __volume = 0;
+	var __samplePos = 0;
+	property looping
+	{
+		getter { return __loop; }
+		setter(v) { __loop = v ? true : false; }
+	}
+	property volume
+	{
+		getter { return __volume; }
+		setter(v) { __volume = v; }
+	}
+	property samplePosition
+	{
+		getter { return __samplePos; }
+		setter(v) { __samplePos = v; }
+	}
+	function open(storage) { __storage = (storage === void) ? "" : "" + storage; return 1; }
+	function play() { __playing = __storage; }
+	function stop() { __playing = ""; }
+	function stopFade() {}
+	function finalize() {}
+	// M2E66_END
+
 	function MIDISoundBuffer(o)
 	{
 		owner = o;
@@ -72,6 +104,68 @@ class WaveSoundBuffer
 	// `buf1.paused = true/false;` 在 pause/resume 路径上）。
 	var paused = false;
 	// M2E29B_END
+	// M2E65_BEGIN —— BGM/SE 生命周期面
+	// 官方 BGM.playBuffer（BGM.tjs:233）与 SE.play（SE.tjs:31）会对缓冲区调
+	// open(storage) / play() / stop() / looping / volume / paused / labels /
+	// samplePosition / stopFade；缺一个就在 try 里被吞成
+	// `BGM の停止に失敗しました : Member "stop" does not exist`（本地实测）。
+	// 骨架不真出声（音频后端留给后续接入），但必须把**状态**收下来：
+	// playingStorage 让上层能断言「这条 bgm/se 真的走到了播放」。
+	var __storage = "";
+	var __playing = "";
+	var __openCalls = 0;
+	var __playCalls = 0;
+	var __stopCalls = 0;
+	var __loop = false;
+	var __volume = 0;
+	var __samplePos = 0;
+	var labels = %[];
+	property playingStorage
+	{
+		getter { return __playing; }
+	}
+	property looping
+	{
+		getter { return __loop; }
+		setter(v) { __loop = v ? true : false; }
+	}
+	property volume
+	{
+		getter { return __volume; }
+		setter(v) { __volume = v; }
+	}
+	property samplePosition
+	{
+		getter { return __samplePos; }
+		setter(v) { __samplePos = v; }
+	}
+	property storageName
+	{
+		getter { return __storage; }
+	}
+	function open(storage)
+	{
+		__storage = (storage === void) ? "" : "" + storage;
+		__openCalls++;
+		return 1;
+	}
+	function play()
+	{
+		__playing = __storage;
+		__playCalls++;
+	}
+	function stop()
+	{
+		__playing = "";
+		__stopCalls++;
+	}
+	function stopFade() {}
+	function fade(to, time, wait = true) { __volume = to; }
+	function onFadeCompleted() {}
+	function onStatusChanged() {}
+	function finalize() {}
+	// M2E65_END
+
 	function WaveSoundBuffer(o)
 	{
 		owner = o;

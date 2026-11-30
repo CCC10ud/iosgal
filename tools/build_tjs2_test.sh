@@ -1652,7 +1652,7 @@ PYSCN
   M2H_WIRE="$OUT/m2h_wire"
   rm -rf "$M2H_WIRE"
   cp -R "$M2H_SCN" "$M2H_WIRE"
-  python3 - "$M2H_WIRE" <<'PYWIRE'
+  python3 - "$M2H_WIRE" "$ROOT/dist/fixtures/audio-tone.ogg" <<'PYWIRE'
 import os, sys
 root = sys.argv[1]
 with open(os.path.join(root, 'scenario', 'wire.scn'), 'w',
@@ -1695,10 +1695,37 @@ with open(os.path.join(root, 'real_probe.tjs'), 'w',
 # 解不到 → readText 读空 → 静默退回固定队列，probe 只剩 readEmpty 位）。
 ks = ('*start\n'
       '[bg storage="bg/room.png" time=200]\n'
-      'ゆず「おはよう」[l][r]\n')
+      '[bgm storage="bgm/tone.ogg" loop=true]\n'
+      '[se storage="se/click.ogg"]\n'
+      'ゆず「おはよう」[l]\n'
+      '[r]\n'
+      '[wait time=100]\n'
+      '[end]\n')
+import shutil
+# M3d：bgm/se 夹具用现成的 audio-tone.ogg（仓库 dist/fixtures），
+# 路径由构建脚本显式传进来，避免相对层级猜错（第一次就是猜错、文件没生成，
+# 报 '効果音 se/click.ogg が見つかりません'）。
+_fx = sys.argv[2]
+if os.path.exists(_fx):
+    for sub, nm in (('bgm', 'tone.ogg'), ('se', 'click.ogg')):
+        d = os.path.join(root, sub)
+        os.makedirs(d, exist_ok=True)
+        shutil.copyfile(_fx, os.path.join(d, nm))
+else:
+    print('[tjs2] M3d 音频夹具缺失: ' + _fx)
 with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(ks)
+
+# M3d：官方 Config.tjs 里 `type` 默认是 MIDI（历史默认值），商业游戏/KAGEX
+# 一律用 Wave。夹具跟着改，否则 BGM 走 KAGMIDISoundBuffer，会去查 .mid 文件
+# 并在 MIDISoundBuffer 骨架上撞 `Member "stop" does not exist`（本地实测）。
+_cfg = os.path.join(root, 'system', 'Config.tjs')
+if os.path.exists(_cfg):
+    raw = open(_cfg, 'rb').read().decode('cp932', 'surrogateescape')
+    if ';type = "MIDI";' in raw:
+        raw = raw.replace(';type = "MIDI";', 'type = "Wave";', 1)
+        open(_cfg, 'wb').write(raw.encode('cp932', 'surrogateescape'))
 
 # M3b：宏夹具 —— 定义 @macro name=pair 后连续调用两次，期望展开出
 # 2 个 ch + 2 个 l（macro/endmacro 本身不产出标签）。

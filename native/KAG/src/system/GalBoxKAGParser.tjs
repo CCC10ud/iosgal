@@ -176,6 +176,18 @@ class KAGParser
 	var __placeEmpty = 0;
 	var __noExist = 0;
 	var __readEmpty = 0;
+	// M3d：真实后端调用记账（兼容标签从「只记状态」升级为「真调官方 handler」）
+	var __bgLoads = 0;
+	var __bgLoadErrs = 0;
+	var __bgErrMsg = "";
+	var __bgmCalls = 0;
+	var __bgmErrs = 0;
+	var __bgmErrMsg = "";
+	var __bgmPlaying = "";
+	var __seCalls = 0;
+	var __seErrs = 0;
+	var __seErrMsg = "";
+	var __sePlaying = "";
 	var __scPos = 0;        // 当前字符位置
 
 	// ⚠️ 两条实测得来的硬约束（run 46362856198 的 REALPLAY 段错误）：
@@ -195,6 +207,22 @@ class KAGParser
 		var st = storage;
 		__openCalls++;
 		__installCompatTags(1);
+		// M3d：GalBox 音频后端只有 Wave（libopus + stb_vorbis）。官方 Config 的
+		// `type` 在部分夹具/合成脚本里会残留成 MIDI，BGM 就会 new KAGMIDISoundBuffer
+		// 并去查 .mid；MIDI 骨架没有真正播放面，整条 bgm 静默失效。
+		// 这里一次性切到 Wave。⚠️ 不能用 changeDevice：它先 `invalidate buf1`，
+		// 要求 MIDI 缓冲有 finalize，实测报 `Member "finalize" does not exist`；
+		// 直接改 type + createBuffers 更稳（本地实测 init=MIDI → set=Wave →
+		// play=[bgm/tone.ogg]）。
+		try
+		{
+			if(this.owner !== void && this.owner.bgm !== void && this.owner.bgm.type != "Wave")
+			{
+				this.owner.bgm.type = "Wave";
+				this.owner.bgm.createBuffers();
+			}
+		}
+		catch(e) {}
 		try
 		{
 			var placed = Storages.getPlacedPath(storage);
@@ -635,11 +663,44 @@ class KAGParser
 			var nm = names[i];
 			if(force == 1 || h[nm] === void)
 			{
+				// M3d：从「只记状态」升级为「真调官方后端」——
+				//   bg  → owner.getLayerFromElm(elm).loadImages(elm)（图层侧收图）
+				//   bgm → owner.bgm.play(elm)（BGM.play，含 loop / 停止旧音轨）
+				//   se  → owner.se[+elm.buf].play(elm)（SE.play）
+				// 失败只记账不抛：商业游戏脚本里标签很多，一条挂掉不该中断全链。
 				if(nm == "bg")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
 						__bgCalls++;
 						__bgStorage = st;
+						try { this.owner.getLayerFromElm(elm).loadImages(elm); __bgLoads++; }
+						catch(e) { __bgLoadErrs++; __bgErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "bgm")
+					h[nm] = function(elm) {
+						__bgmCalls++;
+						try
+						{
+							this.owner.bgm.play(elm);
+							__bgmPlaying = "" + this.owner.bgm.playingStorage;
+						}
+						catch(e) { __bgmErrs++; __bgmErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "se")
+					h[nm] = function(elm) {
+						__seCalls++;
+						try
+						{
+							var buf = (elm.buf === void) ? 0 : +elm.buf;
+							this.owner.se[buf].play(elm);
+							// ⚠️ SE.play 在 loop=false 时会把 currentStorage 清成 ""（单发
+							// 语义），所以**不能**拿它做「是否真的播了」的判据；这里直接
+							// 记标签自己的 storage。
+							__sePlaying = (elm.storage === void) ? "" : "" + elm.storage;
+						}
+						catch(e) { __seErrs++; __seErrMsg = "" + e.message; }
 						return 0;
 					} incontextof this;
 				else

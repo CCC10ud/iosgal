@@ -3538,12 +3538,32 @@ ok(kagparser_shim.count("{") == kagparser_shim.count("}"),
 ok("scenario', 'first.ks'" in test_sh and
    '[bg storage="bg/room.png" time=200]' in test_sh,
    "M3c：REALPLAY 夹具真生成 scenario/first.ks（官方 process 走裸名）")
-ok('111111LL' in m2h_test and
+ok('1211111LL' in m2h_test and
    '__bgStorage == \\"bg/room.png\\" ? 100000 : 0' in m2h_test,
-   "M3c：REALPLAY 判据是严格六位恒值 111111，不再是分段诊断")
+   "M3c/M3d：REALPLAY 判据是严格恒值（七位 1211111），不再是分段诊断")
 ok('REALPLAY probe mismatch' in m2h_test and
    'staged diag' not in m2h_test,
    "M3c：REALPLAY 不再有分段诊断逃生口，读数不符直接红")
+
+# ---- M3d：兼容标签从「只记状态」升级为「真调官方后端」---------------------
+sound_shim = read("native/KAG/src/system/GalBoxSound.tjs")
+ok('this.owner.getLayerFromElm(elm).loadImages(elm)' in kagparser_shim and
+   'this.owner.bgm.play(elm)' in kagparser_shim and
+   'this.owner.se[buf].play(elm)' in kagparser_shim,
+   "M3d：bg/bgm/se 真调到 owner 的官方后端（不是空 return 0）")
+ok('1211111LL' in m2h_test and
+   '__bgmPlaying == \\"bgm/tone.ogg\\"' in m2h_test,
+   "M3d：REALPLAY 判据加 bgm/se 两位（1211111）")
+ok('// M2E65_BEGIN' in sound_shim and 'function open(storage)' in sound_shim and
+   'property playingStorage' in sound_shim,
+   "M3d：WaveSoundBuffer 补生命周期面（open/play/stop/looping/volume/labels）")
+ok('// M2E66_BEGIN' in sound_shim and 'function finalize() {}' in sound_shim,
+   "M3d：MIDISoundBuffer 补 finalize/stop（changeDevice 的 invalidate 需要它）")
+ok('audio-tone.ogg' in test_sh and "('bgm', 'tone.ogg')" in test_sh,
+   "M3d：夹具复制真音频到 bgm/se")
+ok('this.owner.bgm.type = "Wave"' in kagparser_shim and
+   'this.owner.bgm.createBuffers();' in kagparser_shim,
+   "M3d：open() 把 BGM 切到 Wave（不用 changeDevice，避免 invalidate 要 finalize）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
