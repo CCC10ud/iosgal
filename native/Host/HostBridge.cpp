@@ -1858,6 +1858,19 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "  var r4 = kag.conductor.onTag(fe4);"
             "  d = d + \";c_ontag=ok:\" + r4;"
             " } catch(e) { d = d + \";c_ontag=THROW:\" + e.message; }"
+            // M2i-5：真路径唯一没被复现的变量是「tag 对象来自解析器」。用
+            // getNextTag() 拿一个真对象，先记它的类型/标签名/正文类型，再交给
+            // onTag 派发；失败就地把 message 记下来。
+            " try {"
+            "  var nobj = kag.mainConductor.getNextTag();"
+            "  if(nobj === void) { d = d + \";next=void\"; }"
+            "  else {"
+            "   d = d + \";next_tag=\" + nobj.tagname;"
+            "   d = d + \",next_text=\" + (typeof nobj.text);"
+            "   try { var rr = kag.mainConductor.onTag(nobj); d = d + \",next_disp=ok:\" + rr; }"
+            "   catch(e2) { d = d + \",next_disp=THROW:\" + e2.message; }"
+            "  }"
+            " } catch(e) { d = d + \";next=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
