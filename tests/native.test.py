@@ -429,7 +429,7 @@ ok('\\"kagDiag\\"' in bridge_cpp and "__galbox_kagdiag" in bridge_cpp,
    "fatal 后的 kag 尸检探针已实现并进 JSON")
 ok('if (!reason.empty() && engine)' in bridge_cpp,
    "尸检只在失败后跑：成功路径不额外执行脚本")
-ok("h_ch=\" + (typeof kag.mainConductor.handlers" in bridge_cpp,
+ok("h_ch" in bridge_cpp and "mainConductor.handlers[\\\"ch" in bridge_cpp,
    "尸检直查 handlers[\"ch\"] 的类型（标签派发缺成员的直接证据）")
 
 # 自测必须两个场景都覆盖，且明确接受 ok=false（不假装跑通）。

@@ -248,11 +248,6 @@ bool gIdlePumpEnabled = true;
 // 出来」这类问题，而不是靠错误文案猜。空串表示没跑或没产出。
 std::string gKagDiag;
 
-// M2i：fatal 之后的「尸检探针」结果。脚本链失败时引擎还没析构，这时对 kag
-// 做一次只读的类型探针，能直接回答「handlers 是不是忘了赋值 / 键是不是没建
-// 出来」这类问题，而不是靠错误文案猜。空串表示没跑或没产出。
-std::string gKagDiag;
-
 // M2e：脚本读取轨迹。只记「流已成功打开且正文已读到」的短名；
 // execStorage 的存在性检查失败不会写进来，因此 trace 里出现 KAGLayer.tjs
 // 就等于「文件真在包里、真被解码了」，而不是「碰巧名字对上了」。
