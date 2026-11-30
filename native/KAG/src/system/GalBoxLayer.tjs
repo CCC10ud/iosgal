@@ -39,6 +39,17 @@ class Layer
 	var absolute = 0;
 	var type = 0;
 
+	// M2E57_BEGIN —— NONODEVISIBLE 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 nodeVisible：图层节点自身是否可见（与 KAG 的
+	// visible 属性是两回事，后者还可能被 AnimationLayer 的 property 覆写挡住）。
+	// 官方 MainWindow.tjs:4105/4143/4181 在行/页点击等待里读
+	// `current.nodeVisible`（current 是 MessageLayer 实例，继承链
+	// MessageLayer → KAGLayer → 本 Layer 骨架）；run 46344288606 的尸检
+	// 重放 l 路径实测 `Member "nodeVisible" does not exist`。
+	// 骨架不做节点树，只给一个可读占位 true（当前不做隐藏层的告警 dm）。
+	var nodeVisible = true;
+	// M2E57_END
+
 	// M1（⑧ 第 1 步）：可视化场景图身份。平台侧拿 _gid 建一一对应的视图对象；
 	// 这一层只记几何与绘制指令，不做像素合成（渲染留给 M1b）。
 	// 用 `!== void` 兜底：宿主未注册 GalBoxVisual 时（例如只装骨架的单元夹具）
