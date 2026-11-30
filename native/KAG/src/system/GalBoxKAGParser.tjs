@@ -173,6 +173,9 @@ class KAGParser
 	var __tagCount = 0;
 	var __firstTag = "";
 	var __nextCalls = 0;
+	var __placeEmpty = 0;
+	var __noExist = 0;
+	var __readEmpty = 0;
 	var __scPos = 0;        // 当前字符位置
 
 	// ⚠️ 两条实测得来的硬约束（run 46362856198 的 REALPLAY 段错误）：
@@ -196,6 +199,7 @@ class KAGParser
 		{
 			var placed = Storages.getPlacedPath(storage);
 			if(typeof placed == "String" && placed != "") st = placed;
+			else __placeEmpty++;
 		}
 		catch(e) {}
 		try
@@ -204,7 +208,9 @@ class KAGParser
 			{
 				var body = Storages.readText(st);
 				if(typeof body == "String" && body != "") __scText = body;
+				else __readEmpty++;
 			}
+			else __noExist++;
 		}
 		catch(e)
 		{
