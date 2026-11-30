@@ -1871,6 +1871,19 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "   catch(e2) { d = d + \",next_disp=THROW:\" + e2.message; }"
             "  }"
             " } catch(e) { d = d + \";next=THROW:\" + e.message; }"
+            // M2i-6：真路径的 tag 来自 KAGParser 骨架的队列（gp44/45/49），
+            // 不是解析器的真实输出。把队列指针倒回「下一条是 ch」，再用队列
+            // 生产的对象派发；同时把 ch 体依赖的 MainWindow 状态一并记下来。
+            " try { d = d + \";st_upd=\" + kag.updateBeforeCh + \",st_acs=\" + kag.actualChSpeed"
+            " + \",st_cur=\" + (typeof kag.current) + \",st_wb=\" + kag.currentWithBack; }"
+            " catch(e) { d = d + \";st=THROW:\" + e.message; }"
+            " try {"
+            "  kag.conductor.gp44Left = 1; kag.conductor.gp45Left = 0; kag.conductor.gp49Left = 0;"
+            "  var o2 = kag.conductor.getNextTag();"
+            "  d = d + \";o2=\" + o2.tagname;"
+            "  var r5 = kag.conductor.handlers[o2.tagname](o2);"
+            "  d = d + \";ch_real=ok:\" + r5;"
+            " } catch(e) { d = d + \";ch_real=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
