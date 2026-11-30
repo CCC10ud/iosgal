@@ -417,6 +417,12 @@ ok("CaptureCurrentException()" in bridge_cpp,
    "execStorage 的 catch 不再吞掉内层脚本的真实异常")
 ok("ClearEngineScopedDiagnostics" in bridge_cpp,
    "引擎销毁前清掉持有 TJS 对象的字段（避免变量比引擎活得久）")
+# M2i：只导最后一条 dm 不够定位标签派发（一拍一个标签，前面若干拍会丢）。
+# debugTail 必须是**环形缓冲整段**，不是把 lastDebug 再抄一遍。
+ok('\\"debugTail\\":[' in bridge_cpp and "gDbg.lines" in bridge_cpp,
+   "Debug.dm 环形缓冲整段导出（M2i 标签派发排查）")
+ok("kDebugKeep" in bridge_cpp and "erase(gDbg.lines.begin())" in bridge_cpp,
+   "debugTail 有长度上限，不会随长跑无限增长")
 
 # 自测必须两个场景都覆盖，且明确接受 ok=false（不假装跑通）。
 for tok in ("M2C_RESULT=OK", "m2c_game_cfg", "M2C_SYSTEM_DEBUG",

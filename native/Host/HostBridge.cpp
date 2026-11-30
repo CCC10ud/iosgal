@@ -280,7 +280,9 @@ void ClearEngineScopedDiagnostics() {
     gSys.exceptionHandler.Clear();
 }
 
-void PushDebugLine(const std::string &line, bool notice) {    if (notice) ++gDbg.noticeCalls; else ++gDbg.messageCalls;
+void PushDebugLine(const std::string &line, bool notice) {
+    if (notice) ++gDbg.noticeCalls;
+    else ++gDbg.messageCalls;
     gDbg.last = line;
     gDbg.lines.push_back(line);
     if (gDbg.lines.size() > kDebugKeep) gDbg.lines.erase(gDbg.lines.begin());
@@ -395,6 +397,15 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"debugNotices\":" + std::to_string(gDbg.noticeCalls);
     s += ",\"logAsErrorCalls\":" + std::to_string(gDbg.logAsErrorCalls);
     s += ",\"lastDebug\":\"" + JsonEscape(gDbg.last.c_str()) + "\"";
+    // M2i：把 Debug.dm 的环形缓冲整段吐出来。KAG 的标签派发是「一拍一个标签」，
+    // 只看最后一条 dm 会把前面若干拍（以及 tag 上下文、trace 行）全丢掉 ——
+    // 排查 ch/l 这类「Member xxx does not exist」必须有整段序列。
+    s += ",\"debugTail\":[";
+    for (size_t i = 0; i < gDbg.lines.size(); ++i) {
+        if (i) s += ",";
+        s += "\"" + JsonEscape(gDbg.lines[i].c_str()) + "\"";
+    }
+    s += "]";
     s += ",\"lastInformMsg\":\"" + JsonEscape(gSys.lastInform.c_str()) + "\"";
 
     // ---- 异常定位：停在哪一句、什么原因 ----
