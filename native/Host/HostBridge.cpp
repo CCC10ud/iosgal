@@ -1884,6 +1884,15 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "  var r5 = kag.conductor.handlers[o2.tagname](o2);"
             "  d = d + \";ch_real=ok:\" + r5;"
             " } catch(e) { d = d + \";ch_real=THROW:\" + e.message; }"
+            // M2i-7：把队列倒回 ch，然后**直接重放 timerCallback()**（泵调用的
+            // 就是它）。如果这里能复现 `Member "ch"`，就说明差异在 timerCallback
+            // 内部的上下文/状态，而不是 handler 或字典。
+            " try {"
+            "  kag.conductor.gp44Left = 1; kag.conductor.gp45Left = 0; kag.conductor.gp49Left = 0;"
+            "  kag.conductor.status = 1;"
+            "  var tc = kag.conductor.timerCallback();"
+            "  d = d + \";tc=ok:\" + tc;"
+            " } catch(e) { d = d + \";tc=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
