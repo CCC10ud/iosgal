@@ -1,1 +1,5 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+tjsdate.tab.c: In function ‘int TJS::dpparse(void*)’:
+tjsdate.tab.c:1641:20: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
+tjsdate.tab.c:241:22: note: in definition of macro ‘YY_’
+tjsdate.tab.c:1784:16: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
+tjsdate.tab.c:241:22: note: in definition of macro ‘YY_’

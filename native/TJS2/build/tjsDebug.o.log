@@ -1,1 +1,16 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.cpp:14:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.h:19:8: warning: extra tokens at end of #endif directive [-Wendif-labels]
+   19 | #endif ENABLE_DEBUGGER
+      |        ^~~~~~~~~~~~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.cpp:60:1: error: explicit template specialization cannot have a storage class
+   60 | static void TJSStoreLog<ttstr>(const ttstr & which)
+      | ^~~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.cpp:70:1: error: explicit template specialization cannot have a storage class
+   70 | static ttstr TJSRestoreLog<ttstr>()
+      | ^~~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.cpp:84:1: error: explicit template specialization cannot have a storage class
+   84 | static void TJSStoreLog<tTJSObjectHashMapLogItemId>(const tTJSObjectHashMapLogItemId & id)
+      | ^~~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.cpp:92:1: error: explicit template specialization cannot have a storage class
+   92 | static tTJSObjectHashMapLogItemId TJSRestoreLog<tTJSObjectHashMapLogItemId>()
+      | ^~~~~~

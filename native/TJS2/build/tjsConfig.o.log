@@ -1,1 +1,10 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.h:33,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsCommHead.h:41,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.cpp:13:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.cpp: In constructor ‘TJS::tTJSNarrowStringHolder::tTJSNarrowStringHolder(const wchar_t*)’:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.cpp:359:29: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_nchar*’ {aka ‘char*’} [-Wwrite-strings]
+  359 |                 Buf = TJS_N("");
+      |                             ^~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:150:18: note: in definition of macro ‘TJS_N’
+  150 | #define TJS_N(X) X
+      |                  ^

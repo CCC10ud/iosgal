@@ -1,1 +1,4 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDictionary.cpp:17:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.h:19:8: warning: extra tokens at end of #endif directive [-Wendif-labels]
+   19 | #endif ENABLE_DEBUGGER
+      |        ^~~~~~~~~~~~~~~

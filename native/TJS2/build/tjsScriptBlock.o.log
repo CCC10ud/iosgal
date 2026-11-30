@@ -1,1 +1,10 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.h:33,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsCommHead.h:41,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsScriptBlock.cpp:11:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsScriptBlock.cpp: In member function ‘TJS::tjs_char* TJS::tTJSScriptBlock::GetLine(TJS::tjs_int, TJS::tjs_int*) const’:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsScriptBlock.cpp:149:24: note: in expansion of macro ‘TJS_W’
+  149 |                 return TJS_W("Bytecode.");
+      |                        ^~~~~

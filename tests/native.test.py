@@ -2675,6 +2675,8 @@ ok('function __isScenarioConductor()' in kagparser_shim and
    '__scText !== void' in kagparser_shim and
    'Storages.readText(storage)' in kagparser_shim,
    "M2e-59：KAGParser 骨架里有场景判定 + 真解析入口（open 读全文）")
+ok('if(str == "") return out;' in kagparser_shim,
+   "M2e-59：解析器入口拦掉空串实参（TJS2 对空串参数取 length 会 SIGSEGV）")
 ok('TJS_BEGIN_NATIVE_METHOD_DECL(readText)' in bridge_cpp and
    'readTextCalls' in bridge_cpp,
    "M2e-59：宿主 Storages.readText 原生方法注册并计数")

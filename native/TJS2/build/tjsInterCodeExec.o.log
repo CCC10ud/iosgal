@@ -1,1 +1,85 @@
-tools/build_tjs2_test.sh: line 97: clang++: command not found
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:22:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsDebug.h:19:8: warning: extra tokens at end of #endif directive [-Wendif-labels]
+   19 | #endif ENABLE_DEBUGGER
+      |        ^~~~~~~~~~~~~~~
+In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsConfig.h:33,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsCommHead.h:41,
+                 from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:12:
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2517:9: note: in expansion of macro ‘TJS_W’
+ 2517 |         TJS_W("charAt"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2518:9: note: in expansion of macro ‘TJS_W’
+ 2518 |         TJS_W("indexOf"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2519:9: note: in expansion of macro ‘TJS_W’
+ 2519 |         TJS_W("toUpperCase"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2520:9: note: in expansion of macro ‘TJS_W’
+ 2520 |         TJS_W("toLowerCase"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2521:9: note: in expansion of macro ‘TJS_W’
+ 2521 |         TJS_W("substring"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2522:9: note: in expansion of macro ‘TJS_W’
+ 2522 |         TJS_W("substr"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2523:9: note: in expansion of macro ‘TJS_W’
+ 2523 |         TJS_W("sprintf"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2524:9: note: in expansion of macro ‘TJS_W’
+ 2524 |         TJS_W("replace"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2525:9: note: in expansion of macro ‘TJS_W’
+ 2525 |         TJS_W("escape"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2526:9: note: in expansion of macro ‘TJS_W’
+ 2526 |         TJS_W("split"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2527:9: note: in expansion of macro ‘TJS_W’
+ 2527 |         TJS_W("trim"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2528:9: note: in expansion of macro ‘TJS_W’
+ 2528 |         TJS_W("reverse"),
+      |         ^~~~~
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsTypes.h:149:18: warning: ISO C++ forbids converting a string constant to ‘TJS::tjs_char*’ {aka ‘wchar_t*’} [-Wwrite-strings]
+  149 | #define TJS_W(X) L##X
+      |                  ^
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsInterCodeExec.cpp:2529:9: note: in expansion of macro ‘TJS_W’
+ 2529 |         TJS_W("repeat")
+      |         ^~~~~

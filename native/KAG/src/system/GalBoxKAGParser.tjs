@@ -183,9 +183,14 @@ class KAGParser
 	}
 
 	// 按空白切参数，引号内不切（`text="a b"` 是一个 token）。
+	// ⚠️ TJS2 雷（M2e-59 实测 SIGSEGV）：把空串字面量 `""` 当实参传进函数后，
+	// 函数里对形参取 `str.length` 会崩在 GetStringProperty（不是抛异常，是
+	// 段错误）。`[l]`/`[r]` 这种无参标签正好走这条路径 —— 所以入口先按
+	// 字符串比较拦掉空串，绝不对它取 length。
 	function __scSplitArgs(str)
 	{
 		var out = [];
+		if(str == "") return out;
 		var cur = "";
 		var q = "";
 		var i = 0;
