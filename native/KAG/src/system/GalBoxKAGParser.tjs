@@ -166,6 +166,13 @@ class KAGParser
 	//   - 不处理 `[tag]` 打断文本后的续行重排与 `#` 前缀宏。
 	var __scText = void;    // open() 读入的全文；void = 没 open 过（走骨架队列）
 	var __bgStorage = "";   // M2E61 兼容 bg 标签记录的最后一张背景
+	// M3c：诊断/状态一律放实例成员。实测在**类方法里**对 global 写成员会
+	// 静默失败（try 吞掉），所以之前几轮诊断位全是 0、bg 也只落在别人身上。
+	var __bgCalls = 0;
+	var __openCalls = 0;
+	var __tagCount = 0;
+	var __firstTag = "";
+	var __nextCalls = 0;
 	var __scPos = 0;        // 当前字符位置
 
 	// ⚠️ 两条实测得来的硬约束（run 46362856198 的 REALPLAY 段错误）：
@@ -183,16 +190,12 @@ class KAGParser
 		curLine = 0;
 		__scStackLen = 0;
 		var st = storage;
-		try { global.__galboxOpenCalls = global.__galboxOpenCalls + 1; } catch(e) {}
+		__openCalls++;
+		__installCompatTags(1);
 		try
 		{
 			var placed = Storages.getPlacedPath(storage);
-			if(typeof placed == "String" && placed != "")
-				st = placed;
-			else
-			{
-				try { global.__galboxPlaceEmpty = global.__galboxPlaceEmpty + 1; } catch(e2) {}
-			}
+			if(typeof placed == "String" && placed != "") st = placed;
 		}
 		catch(e) {}
 		try
@@ -201,10 +204,6 @@ class KAGParser
 			{
 				var body = Storages.readText(st);
 				if(typeof body == "String" && body != "") __scText = body;
-				else
-				{
-					try { global.__galboxReadEmpty = global.__galboxReadEmpty + 1; } catch(e3) {}
-				}
 			}
 		}
 		catch(e)
@@ -604,70 +603,41 @@ class KAGParser
 		return 0;
 	}
 
-	function __installCompatTags()
+	function __installCompatTags(force = 0)
 	{
-		if(__compatInstalled == 1) return;
+		if(__compatInstalled == 1 && force != 1) return;
 		var h = void;
 		try { h = this.handlers; } catch(e) { h = void; }
 		if(h === void) return;
 		__compatInstalled = 1;
-		// 无条件赋值（不去读）：TJS2 里读一个不存在的全局成员在某些实现下会抛，
-		// 而这里的 try 会把它吞掉，最后连字典都没建起来（M3c 实测）。
-		try { global.__galboxTags = %[]; } catch(e) {}
-		try { global.__galboxBgCalls = 0; } catch(e) {}
-		try { global.__galboxOpenCalls = 0; } catch(e) {}
-		try { global.__galboxPlaceEmpty = 0; } catch(e) {}
-		try { global.__galboxReadEmpty = 0; } catch(e) {}
-		try { global.__galboxNextCalls = 0; } catch(e) {}
-		try { global.__galboxTagCount = 0; } catch(e) {}
-		try { global.__galboxFirstBg = 0; } catch(e) {}
-		try { global.__galboxFirstTag = ""; } catch(e) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
-		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
-		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
-		// 换个名字继续炸。
-		// ⚠️ 绑定时机的坑（run 46366027088 实测）：handlers 字典是
-		// mainConductor 与 extraConductor **共用**的同一个对象，而
-		// `incontextof this` 在**安装那一刻**就把上下文固定下来 ——
-		// 如果先调 getNextTag 的是动画 Conductor，bg 就会被写到它身上，
-		// 主 Conductor 的 __bgStorage 永远是空串（判据 11000 变 1000）。
-		// 所以这里不在安装时绑上下文，而是在**调用时**解析目标：
-		//   - 状态统一记到 global.__galboxTags（无上下文依赖，最稳）；
-		//   - 主 Conductor 的 __bgStorage 通过 kag.mainConductor 显式写。
-		// 两个 try 都是必需的：单测夹具里没有 `kag` 全局。
+		// AnimationLayer 的原生标签，不在 handler 表里，先收成空操作。
+		//
+		// ⚠️ 两轮实测换来的结论（run 46366027088 / 46368722970）：
+		//   1) handlers 字典是 mainConductor 与 extraConductor **共用**的同一个
+		//      对象，`incontextof this` 在安装那一刻就把上下文固定下来 ——
+		//      先装的是谁，bg 就写到谁身上；
+		//   2) 在**类方法里**给 `global.xxx` 写成员会静默失败（try 全吞），
+		//      所以「写全局再读」这条路根本不通，诊断位连续几轮都是 0。
+		// 结论：状态一律放实例成员，绑定一律用 `incontextof this`；
+		// open()（只有主 Conductor 会调）用 force=1 强制重绑一次，
+		// 保证最终生效的上下文一定是主 Conductor。
 		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];
 		var i = 0;
 		while(i < names.count)
 		{
 			var nm = names[i];
-			if(h[nm] === void)
+			if(force == 1 || h[nm] === void)
 			{
 				if(nm == "bg")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
-						try { global.__galboxBgCalls = global.__galboxBgCalls + 1; } catch(e) {}
-						try { global.__galboxTags["bg"] = st; } catch(e) {}
-						try { kag.mainConductor.__bgStorage = st; } catch(e) {}
+						__bgCalls++;
+						__bgStorage = st;
 						return 0;
-					};
-				else if(nm == "bgm")
-					h[nm] = function(elm) {
-						var st = (elm.storage === void) ? "" : elm.storage;
-						try { global.__galboxTags["bgm"] = st; } catch(e) {}
-						return 0;
-					};
-				else if(nm == "se")
-					h[nm] = function(elm) {
-						var st = (elm.storage === void) ? "" : elm.storage;
-						try { global.__galboxTags["se"] = st; } catch(e) {}
-						return 0;
-					};
-				else if(nm == "loadcell")
-					h[nm] = function(elm) { return 0; };
-				else if(nm == "loop")
-					h[nm] = function(elm) { return 0; };
+					} incontextof this;
 				else
-					h[nm] = function(elm) { return 0; };
+					h[nm] = function(elm) { return 0; } incontextof this;
 			}
 			i++;
 		}
@@ -681,20 +651,12 @@ class KAGParser
 		// M2E59T_BEGIN
 		if(__scText !== void)
 		{
-			try { global.__galboxNextCalls = global.__galboxNextCalls + 1; } catch(e) {}
+			__nextCalls++;
 			var tg = __scNextTag();
 			if(tg !== void)
 			{
-				try
-				{
-					if(global.__galboxTagCount == 0)
-					{
-						global.__galboxFirstTag = tg.tagname;
-						if(tg.tagname == "bg") global.__galboxFirstBg = 1;
-					}
-					global.__galboxTagCount = global.__galboxTagCount + 1;
-				}
-				catch(e2) {}
+				if(__tagCount == 0) __firstTag = tg.tagname;
+				__tagCount++;
 			}
 			return tg;
 		}

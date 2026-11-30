@@ -3779,21 +3779,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     // 脚本结束时剧本还没开始播，bgStorage 还是空串）。
     char *j = GalBoxTJS2ExecScript(
         "real_probe.tjs",
-        // 诊断编码（本轮临时）：分清楚「handler 没装上」「bg 写错对象」两种可能
         "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 10000 : 0)"
-        " + (kag.mainConductor.__bgStorage == \"\" ? 2000 : 0)"
-        " + (kag.mainConductor.handlers[\"bg\"] === void ? 1000 : 0)"
-        " + (global.__galboxBgCalls > 0 ? 100000 : 0)"
-        " + (global.__galboxOpenCalls > 0 ? 1000000 : 0)"
-        " + (global.__galboxReadEmpty > 0 ? 400000 : 0)"
-        " + (global.__galboxPlaceEmpty > 0 ? 800000 : 0)"
-        " + (global.__galboxNextCalls > 0 ? 2000000 : 0)"
-        " + (global.__galboxTagCount > 0 ? 4000000 : 0)"
-        " + (global.__galboxFirstBg > 0 ? 8000000 : 0)"
-        " + (global.__galboxFirstTag == \"ch\" ? 16000000 : 0)"
-        " + (global.__galboxFirstTag == \"l\" ? 32000000 : 0)"
-        " + (global.__galboxFirstTag == \"clickskip\" ? 64000000 : 0)"
-        " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)");
+        " + (kag.mainConductor.curStorage == \"first.ks\" ? 1000 : 0)"
+        " + (kag.mainConductor.__bgCalls > 0 ? 100000 : 0)"
+        " + (kag.mainConductor.__tagCount > 0 ? 200000 : 0)");
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALPLAY probe", NULL);
@@ -3811,9 +3800,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (IntField(j, "scriptsRead") < 16)
         return Fail("REALPLAY did not read the official startup chain", j);
     if (Has(j, "\"ok\":true")) {
-        if (IntField(j, "probeValue") != 10100LL)
+        if (IntField(j, "probeValue") != 311000LL)
             return Fail("REALPLAY probe mismatch (expect bgStorage + curStorage "
-                        "-> 10100 diag: bgStore10k + empty2k + noHandler1k + curStorage100)", j);
+                        "-> 311000: bgStorage 10k + curStorage 1k + bgCalls 100k + tagCount 200k)", j);
         std::printf("[m2h] REALPLAY verdict: first.ks played through bg; "
                     "compat tag pack recorded the background\n");
     } else {
