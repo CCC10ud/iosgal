@@ -78,7 +78,9 @@ class KAGParser
 
 	function loadScenario(storage)
 	{
-		if(__scLoadEnabled != 1) return void;
+		var auto = 0;
+		try { if(global.__galboxAutoLoad == 1) auto = 1; } catch(e) { auto = 0; }
+		if(__scLoadEnabled != 1 && auto != 1) return void;
 		if(typeof storage == "String" && storage != "")
 			this.open(storage);
 		return void;
@@ -163,6 +165,7 @@ class KAGParser
 	//   - 属性只解析 `k=v` / `k="v"`，不求值、不支持 `%[]`；
 	//   - 不处理 `[tag]` 打断文本后的续行重排与 `#` 前缀宏。
 	var __scText = void;    // open() 读入的全文；void = 没 open 过（走骨架队列）
+	var __bgStorage = "";   // M2E61 兼容 bg 标签记录的最后一张背景
 	var __scPos = 0;        // 当前字符位置
 
 	function open(storage)
@@ -313,8 +316,127 @@ class KAGParser
 	}
 	// M2E59_END
 
+	// M2E62_BEGIN —— NOLABELJUMP 负向对照按此标记整段删除
+	// M2e-62：标签跳转表。官方 `*label` 定义在剧本里，原生 KAGParser 在
+	// goToLabel() 里把读取位置挪到该标签之后。M2E59 段此前只把 `*label`
+	// 整行跳过、不记位置，所以 `link target=*yes` / `processCall(file,label)`
+	// 这类路径一旦真的发生就无处可跳。
+	//
+	// 实现选择「扫全文找行首 *label」而不是维护增量标签表：本版剧本总量
+	// 只有几百 KB，一次全扫可接受，而且不需要在 open() 之后还要处理
+	// 「标签还没解析到」的前向跳转。
+	function __scLabelPos(name)
+	{
+		var i = 0;
+		var ln = 0;
+		while(i <= __scText.length)
+		{
+			var e = __scText.indexOf("\n", i);
+			if(e < 0) e = __scText.length;
+			var body = __scText.substring(i, e - i);
+			if(body.length > 0 && body.substring(body.length - 1, 1) == "\r")
+				body = body.substring(0, body.length - 1);
+			if(body.length > 0 && body.substring(0, 1) == "*")
+			{
+				var nm = body.substring(1);
+				// 去掉名字后面的空白（`*yes   ; 注釈` 这种写法）
+				var j = 0;
+				while(j < nm.length && (nm.substring(j, 1) == " " || nm.substring(j, 1) == "\t"))
+					nm = nm.substring(j + 1, nm.length - j - 1);
+				if(nm == name)
+					return %["pos" => (e < __scText.length ? e + 1 : e), "line" => ln + 1];
+			}
+			if(e >= __scText.length) break;
+			i = e + 1;
+			ln++;
+		}
+		return -1;
+	}
+
+	function goToLabel(label)
+	{
+		if(__scText === void) return -1;
+		if(typeof label != "String" || label == "") return -1;
+		var hit = __scLabelPos(label);
+		if(typeof hit != "Object") return -1;
+		__scPos = hit["pos"];
+		curLine = hit["line"];
+		return 1;
+	}
+	// M2E62_END
+
+	// M2E61_BEGIN —— NOCOMPATTAG 负向对照按此标记整段删除
+	// M2e-61：兼容标签包。官方 KAG3 的 getHandlers()（MainWindow.tjs:4695
+	// 起的那个大 %[] 表）**没有 bg / bgm / se** —— 这三条是 KAGEX 与商业
+	// 游戏在**游戏侧脚本**里注册的宏，核心包里只有 playbgm/playse/image。
+	// 于是 `Initialize.tjs:279 kag.process("first.ks")` 真跑起来后，第一行
+	// `[bg storage="bg/room.png"]` 直接撞「タグ/マクロ "bg" は存在しません」
+	// （run 46359027684 实测）。
+	//
+	// 这里在 conductor 的 handlers 字典里补最小实现：只记状态、不真出图
+	// （出图属 M1b/M3b 的视觉接线）。安装点选在 getNextTag() 首次调用：
+	// 那时 Conductor 构造已完成（handlers 已赋值），而且早于第一个标签派发。
+	//
+	// handlers 字典是 mainConductor 与 extraConductor **共用**的同一个对象
+	// （MainWindow.tjs:398 传的是同一个 tagHandlers），所以只装一次即可；
+	// __compatInstalled 做幂等。
+	var __compatInstalled = 0;
+
+	function __compatTagBg(elm)
+	{
+		var st = (elm.storage === void) ? "" : elm.storage;
+		try { kag.mainConductor.__bgStorage = st; } catch(e) {}
+		try { global.__galboxTags["bg"] = st; } catch(e) {}
+		return 0;
+	}
+
+	function __compatTagBgm(elm)
+	{
+		var st = (elm.storage === void) ? "" : elm.storage;
+		try { global.__galboxTags["bgm"] = st; } catch(e) {}
+		return 0;
+	}
+
+	function __compatTagSe(elm)
+	{
+		var st = (elm.storage === void) ? "" : elm.storage;
+		try { global.__galboxTags["se"] = st; } catch(e) {}
+		return 0;
+	}
+
+	function __installCompatTags()
+	{
+		if(__compatInstalled == 1) return;
+		var h = void;
+		try { h = this.handlers; } catch(e) { h = void; }
+		if(h === void) return;
+		__compatInstalled = 1;
+		try { if(global.__galboxTags === void) global.__galboxTags = %[]; } catch(e) {}
+		var pair = [["bg", "__compatTagBg"], ["bgm", "__compatTagBgm"], ["se", "__compatTagSe"]];
+		var i = 0;
+		while(i < pair.count)
+		{
+			var nm = pair[i][0];
+			if(h[nm] === void)
+			{
+				// 用 incontextof this 绑定到 conductor 自身，方法体里就能
+				// 直接写成员（官方表里同样是 `} incontextof this` 的形态）。
+				if(nm == "bg")
+					h[nm] = function(elm) { return __compatTagBg(elm); } incontextof this;
+				else if(nm == "bgm")
+					h[nm] = function(elm) { return __compatTagBgm(elm); } incontextof this;
+				else
+					h[nm] = function(elm) { return __compatTagSe(elm); } incontextof this;
+			}
+			i++;
+		}
+	}
+	// M2E61_END
+
 	function getNextTag()
 	{
+		// M2E61T —— 与 M2E61 同生共死（负向对照按同标记删除）
+		__installCompatTags();
 		// M2E59T_BEGIN
 		if(__scText !== void) return __scNextTag();
 		// M2E59T_END

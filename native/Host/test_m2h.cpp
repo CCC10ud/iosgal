@@ -3723,6 +3723,51 @@ static int RunCaseScnWire(const char *dir, const char *storage) {
     return 0;
 }
 
+// ---- 场景 REALPLAY：真剧本开跑（M3a）--------------------------------------
+// 唯一开关：global.__galboxAutoLoad=1，让官方 Initialize.tjs:279 的
+// `kag.process("first.ks")` 真的打开夹具剧本。夹具 first.ks 第 2 行是
+// `[bg storage="bg/room.png"]` —— KAG3 核心 handler 表里没有 bg（KAGEX/游戏
+// 侧宏），M2E61 在骨架里补了兼容标签包，这条判据就是它的验收。
+//
+// 两种结局都必须证明「bg 已不再是停点」：
+//   ok:true  -> 整条剧本跑完，probe = lastTagName(bg)100000 + bgStorage 10000
+//               + curStorage(first.ks)1000 + __galboxTags 100 = 111100
+//   ok:false -> 允许后面还有别的缺口（eval/link/s……），但 fatal 里不能再出现
+//               bg 未知标签，且启动链必须读满 16 个脚本。
+static int RunCaseRealPlay(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/real_probe.tjs"))
+        return Fail("REALPLAY fixture missing real_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALPLAY fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the REALPLAY fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("real_probe.tjs", "global.__realCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALPLAY probe", NULL);
+    std::printf("[m2h] REALPLAY -> %s\n", j);
+    const std::string fatal = StrField(j, "fatal");
+    if (fatal.find("\"bg\"") != std::string::npos ||
+        fatal.find("タグ : bg") != std::string::npos) {
+        return Fail("REALPLAY still stops at the bg tag (compat tag pack not installed)", j);
+    }
+    if (IntField(j, "scriptsRead") < 16)
+        return Fail("REALPLAY did not read the official startup chain", j);
+    if (Has(j, "\"ok\":true")) {
+        if (IntField(j, "probeValue") != 111100LL)
+            return Fail("REALPLAY probe mismatch (expect bg + bgStorage + curStorage "
+                        "+ tag table -> 111100)", j);
+        std::printf("[m2h] REALPLAY verdict: first.ks played through bg; "
+                    "compat tag pack recorded the background\n");
+    } else {
+        const std::string tag = StrField(j, "fatal");
+        std::printf("[m2h] REALPLAY verdict: bg passed; next stop is outside the "
+                    "compat pack -> %.80s\n", tag.c_str());
+    }
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
 // ---- 场景 NOLOADSCEN：删掉 M2e-60 的接线 -----------------------------------
 // 唯一变量是 M2E60 段。删掉后 KAGParser 没有 loadScenario ⇒ 探针第二句撞
 // `Member "loadScenario" does not exist`。
@@ -4329,6 +4374,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "SCNWIRE") == 0) {
         if (RunCaseScnWire(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALPLAY") == 0) {
+        if (RunCaseRealPlay(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
