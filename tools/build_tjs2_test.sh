@@ -1725,7 +1725,8 @@ PYSCN
     echo "[tjs2] M2e-45 NOTAG45 夹具里 l 段还在（不连带删会让链落到 l tag，对照失效）"
     exit 1
   fi
-  if grep -qF '%["tagname" => "ch"' "$M2H_NOTAG45/system/GalBoxKAGParser.tjs"; then
+  # 精确串：M2e-59 的解析器也会发 %["tagname" => "ch", ...]，裸 "ch" 会误判。
+  if grep -qF '%["tagname" => "ch", "text" => "A"]' "$M2H_NOTAG45/system/GalBoxKAGParser.tjs"; then
     echo "[tjs2] M2e-45 NOTAG45 夹具里 ch 字典字面量还在"
     exit 1
   fi
