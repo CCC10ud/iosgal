@@ -178,6 +178,8 @@ class KAGParser
 	var __readEmpty = 0;
 	// M3d：真实后端调用记账（兼容标签从「只记状态」升级为「真调官方 handler」）
 	var __bgLoads = 0;
+	var __bgW = 0;
+	var __bgH = 0;
 	var __bgLoadErrs = 0;
 	var __bgErrMsg = "";
 	var __bgmCalls = 0;
@@ -673,7 +675,21 @@ class KAGParser
 						var st = (elm.storage === void) ? "" : elm.storage;
 						__bgCalls++;
 						__bgStorage = st;
-						try { this.owner.getLayerFromElm(elm).loadImages(elm); __bgLoads++; }
+						try
+						{
+							// ⚠️ `bg` 是游戏侧宏，标签上没有 layer 属性；官方
+							// getLayerFromElm 直接读 elm.layer，void 时落到 `layer[0]`
+							// 抛 `Cannot convert the variable type ((void) to Object)`。
+							// 补一个 layer="base" 的 elm 代理（page 缺省 fore）再查。
+							var e2 = %[];
+							e2.page = (elm.page === void) ? "fore" : elm.page;
+							e2.layer = (elm.layer === void) ? "base" : elm.layer;
+							var layer = this.owner.getLayerFromElm(e2);
+							layer.loadImages(elm);
+							__bgW = layer.imageWidth;
+							__bgH = layer.imageHeight;
+							__bgLoads++;
+						}
 						catch(e) { __bgLoadErrs++; __bgErrMsg = "" + e.message; }
 						return 0;
 					} incontextof this;

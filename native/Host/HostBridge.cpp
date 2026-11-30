@@ -62,6 +62,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <zlib.h>
 
 // 官方 TJS_BEGIN_NATIVE_METHOD_DECL 等宏展开时使用未限定的 tjs_error /
 // tTJSVariant / TJSCreateNativeClassMethod，因此需要在本编译单元引入 TJS 命名空间。
@@ -247,6 +248,10 @@ bool gIdlePumpEnabled = true;
 // 做一次只读的类型探针，能直接回答「handlers 是不是忘了赋值 / 键是不是没建
 // 出来」这类问题，而不是靠错误文案猜。空串表示没跑或没产出。
 std::string gKagDiag;
+// M3e 图像解码计数：MakeExecResult（本文件前段）要读，所以定义放在这里。
+unsigned int gImagesDecoded = 0;
+unsigned int gImageFailures = 0;
+std::string gLastImageError;
 
 // M2e：脚本读取轨迹。只记「流已成功打开且正文已读到」的短名；
 // execStorage 的存在性检查失败不会写进来，因此 trace 里出现 KAGLayer.tjs
@@ -428,6 +433,9 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     // 不该被当成整体失败，但也不能让它消失在诊断里。
     s += ",\"lastScriptError\":\"" + JsonEscape(gLastScriptError.c_str()) + "\"";
     s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
+    s += ",\"imageDecoded\":" + std::to_string(gImagesDecoded) +
+         ",\"imageFailures\":" + std::to_string(gImageFailures) +
+         ",\"imageError\":\"" + JsonEscape(gLastImageError.c_str()) + "\"";
 
     s += ",\"error\":\"" + JsonEscape(reason ? reason : "") + "\"";
     s += "}";
@@ -1193,6 +1201,12 @@ struct VisualLayer {
     bool visible = true;
     int seq = 0;              // 创建顺序 = 叠放顺序（后建的在上面）
     std::vector<VisualOp> ops;
+    // M3e：背景/立绘图像。解码后是 RGBA8888，imgW/imgH 供官方
+    // setImageSize / setSizeToImageSize 使用；imagePath 是原始 storage 名。
+    int imgW = 0, imgH = 0;
+    std::string imagePath;
+    std::vector<unsigned char> image;
+    bool hasImage() const { return imgW > 0 && imgH > 0 && !image.empty(); }
 };
 
 struct VisualScene {
@@ -1205,6 +1219,178 @@ struct VisualScene {
 };
 
 VisualScene gVisual;
+
+// ---- M3e：PNG 解码（最小实现） -----------------------------------------
+// 只做 KAG 实际用到的子集：8bit、非隔行、灰度/灰度+alpha/RGB/RGBA/调色板。
+// 解码链路 = 解析 IHDR/PLTE/IDAT → zlib inflate → 逐行反滤波 → RGBA8888。
+// 商业游戏里还有 JPEG/WebP/动画 PNG，留给后续；这里先让 bg 真的产出像素。
+struct DecodedImage {
+    int w = 0, h = 0;
+    bool ok = false;
+    std::string err;
+    std::vector<unsigned char> rgba;
+};
+
+static unsigned long PngBE32(const unsigned char *p) {
+    return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+           ((unsigned long)p[2] << 8) | (unsigned long)p[3];
+}
+
+static bool InflateAll(const std::vector<unsigned char> &in,
+                       std::vector<unsigned char> &out, size_t hint,
+                       std::string &err) {
+    z_stream zs;
+    std::memset(&zs, 0, sizeof(zs));
+    if (inflateInit(&zs) != Z_OK) { err = "inflateInit"; return false; }
+    zs.next_in = const_cast<Bytef *>(in.data());
+    zs.avail_in = (uInt)in.size();
+    out.clear();
+    out.resize(hint ? hint : 65536);
+    size_t off = 0;
+    bool ok = false;
+    for (int guard = 0; guard < 4096; ++guard) {
+        if (off + 65536 > out.size()) out.resize(out.size() * 2 + 65536);
+        zs.next_out = reinterpret_cast<Bytef *>(out.data() + off);
+        zs.avail_out = (uInt)(out.size() - off);
+        int rc = inflate(&zs, Z_NO_FLUSH);
+        off = out.size() - zs.avail_out;
+        if (rc == Z_STREAM_END) { ok = true; break; }
+        if (rc != Z_OK) {
+            if (rc == Z_BUF_ERROR && zs.avail_in == 0) err = "truncated";
+            else err = "inflate=" + std::to_string(rc);
+            break;
+        }
+    }
+    inflateEnd(&zs);
+    out.resize(off);
+    return ok;
+}
+
+static DecodedImage DecodePNG(std::vector<unsigned char> &bytes) {
+    DecodedImage img;
+    const size_t n = bytes.size();
+    if (n < 8 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) != 0) {
+        img.err = "not-png";
+        return img;
+    }
+    size_t pos = 8;
+    int w = 0, h = 0, depth = 0, ctype = 0, interlace = 0;
+    std::vector<unsigned char> idat;
+    std::vector<unsigned char> plte;
+    std::vector<unsigned char> trns;
+    int seenIhdr = 0;
+    while (pos + 8 <= n) {
+        unsigned long len = PngBE32(&bytes[pos]);
+        std::string type(bytes.begin() + pos + 4, bytes.begin() + pos + 8);
+        if (pos + 12 + len > n) { img.err = "chunk-overflow"; return img; }
+        const unsigned char *data = &bytes[pos + 8];
+        if (type == "IHDR") {
+            if (len < 13) { img.err = "ihdr-short"; return img; }
+            w = (int)PngBE32(data);
+            h = (int)PngBE32(data + 4);
+            depth = data[8];
+            ctype = data[9];
+            interlace = data[12];
+            seenIhdr = 1;
+        } else if (type == "PLTE") {
+            plte.assign(data, data + len);
+        } else if (type == "tRNS") {
+            trns.assign(data, data + len);
+        } else if (type == "IDAT") {
+            idat.insert(idat.end(), data, data + len);
+        } else if (type == "IEND") {
+            break;
+        }
+        pos += 12 + len;
+    }
+    if (!seenIhdr || w <= 0 || h <= 0) { img.err = "no-ihdr"; return img; }
+    if (depth != 8) { img.err = "depth=" + std::to_string(depth); return img; }
+    if (interlace != 0) { img.err = "interlaced"; return img; }
+    int channels = 0;
+    switch (ctype) {
+        case 0: channels = 1; break;
+        case 2: channels = 3; break;
+        case 3: channels = 1; break;
+        case 4: channels = 2; break;
+        case 6: channels = 4; break;
+        default: img.err = "colortype=" + std::to_string(ctype); return img;
+    }
+    if (ctype == 3 && plte.empty()) { img.err = "palette-missing"; return img; }
+    std::vector<unsigned char> raw;
+    size_t stride = (size_t)w * channels;
+    std::string zerr;
+    if (!InflateAll(idat, raw, (stride + 1) * (size_t)h, zerr)) {
+        img.err = "inflate:" + zerr;
+        return img;
+    }
+    if (raw.size() < (stride + 1) * (size_t)h) { img.err = "raw-short"; return img; }
+    std::vector<unsigned char> pixels(stride * (size_t)h, 0);
+    int bpp = channels;
+    size_t rp = 0;
+    for (int y = 0; y < h; ++y) {
+        int filter = raw[rp++];
+        const unsigned char *src = &raw[rp];
+        unsigned char *dst = &pixels[(size_t)y * stride];
+        rp += stride;
+        for (size_t x = 0; x < stride; ++x) {
+            int a = (x >= (size_t)bpp) ? dst[x - bpp] : 0;
+            int b = (y > 0) ? pixels[(size_t)(y - 1) * stride + x] : 0;
+            int c = (y > 0 && x >= (size_t)bpp) ? pixels[(size_t)(y - 1) * stride + x - bpp] : 0;
+            int v = src[x];
+            switch (filter) {
+                case 0: break;
+                case 1: v += a; break;
+                case 2: v += b; break;
+                case 3: v += (a + b) / 2; break;
+                case 4: {
+                    int p = a + b - c;
+                    int pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
+                    v += (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+                    break;
+                }
+                default: img.err = "filter=" + std::to_string(filter); return img;
+            }
+            dst[x] = (unsigned char)(v & 0xFF);
+        }
+    }
+    img.w = w;
+    img.h = h;
+    img.rgba.resize((size_t)w * h * 4);
+    for (size_t i = 0, npix = (size_t)w * h; i < npix; ++i) {
+        unsigned char *o = &img.rgba[i * 4];
+        const unsigned char *p = &pixels[i * channels];
+        if (ctype == 0) { o[0] = o[1] = o[2] = p[0]; o[3] = 255; }
+        else if (ctype == 4) { o[0] = o[1] = o[2] = p[0]; o[3] = p[1]; }
+        else if (ctype == 2) { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = 255; }
+        else if (ctype == 6) { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = p[3]; }
+        else {  // ctype 3：调色板
+            unsigned idx = p[0];
+            if ((size_t)idx * 3 + 2 < plte.size()) {
+                o[0] = plte[idx * 3]; o[1] = plte[idx * 3 + 1]; o[2] = plte[idx * 3 + 2];
+                o[3] = (idx < trns.size()) ? trns[idx] : 255;
+            } else { o[0] = o[1] = o[2] = 0; o[3] = 255; }
+        }
+    }
+    img.ok = true;
+    return img;
+}
+
+// 从 storage 读整块字节（走宿主自己的流实现，XP3 / 散文件都能读）。
+static bool ReadStorageBytes(const std::string &storage,
+                             std::vector<unsigned char> &out,
+                             std::string &err) {
+    ttstr name(Utf8ToWide(storage.c_str()).c_str());
+    tTJSBinaryStream *stream = TJS::TJSCreateBinaryStreamForRead(name, ttstr());
+    if (!stream) { err = "cannot-open"; return false; }
+    tjs_uint64 size = stream->GetSize();
+    out.resize((size_t)size);
+    if (size) {
+        tjs_uint got = stream->Read(out.data(), (tjs_uint)size);
+        out.resize((size_t)got);
+    }
+    delete stream;
+    return true;
+}
 
 std::string JsonEscape(const std::string &s) {
     std::string out;
@@ -1308,6 +1494,67 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(drawText)
+
+        // M3e：从 storage 解码一张 PNG 贴到图层上（背景/立绘第一步）。
+        // 返回 1 成功 / 0 失败，失败原因放 gLastImageError 给诊断。
+        TJS_BEGIN_NATIVE_METHOD_DECL(decodeImage)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            int gid = (int)(*param[0]);
+            std::string storage = WideToUtf8(ttstr(*param[1]).c_str());
+            auto it = gVisual.layers.find(gid);
+            if (it == gVisual.layers.end()) {
+                gLastImageError = "no-layer:" + std::to_string(gid);
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            std::vector<unsigned char> bytes;
+            std::string err;
+            DecodedImage img;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                ++gImageFailures;
+                gLastImageError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            img = DecodePNG(bytes);
+            if (!img.ok) {
+                ++gImageFailures;
+                gLastImageError = "decode:" + img.err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            VisualLayer &L = it->second;
+            L.imgW = img.w;
+            L.imgH = img.h;
+            L.imagePath = storage;
+            L.image.swap(img.rgba);
+            ++gImagesDecoded;
+            gLastImageError.clear();
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(decodeImage)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(imageWidth)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            int gid = (int)(*param[0]);
+            auto it = gVisual.layers.find(gid);
+            if (result) *result = tTJSVariant((tjs_int)(it == gVisual.layers.end() ? 0 : it->second.imgW));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(imageWidth)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(imageHeight)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            int gid = (int)(*param[0]);
+            auto it = gVisual.layers.find(gid);
+            if (result) *result = tTJSVariant((tjs_int)(it == gVisual.layers.end() ? 0 : it->second.imgH));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(imageHeight)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(setWindow)
         {

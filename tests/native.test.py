@@ -3547,7 +3547,8 @@ ok('REALPLAY probe mismatch' in m2h_test and
 
 # ---- M3d：兼容标签从「只记状态」升级为「真调官方后端」---------------------
 sound_shim = read("native/KAG/src/system/GalBoxSound.tjs")
-ok('this.owner.getLayerFromElm(elm).loadImages(elm)' in kagparser_shim and
+ok('this.owner.getLayerFromElm(e2)' in kagparser_shim and
+   'layer.loadImages(elm)' in kagparser_shim and
    'this.owner.bgm.play(elm)' in kagparser_shim and
    'this.owner.se[buf].play(elm)' in kagparser_shim,
    "M3d：bg/bgm/se 真调到 owner 的官方后端（不是空 return 0）")
@@ -3564,6 +3565,26 @@ ok('audio-tone.ogg' in test_sh and "('bgm', 'tone.ogg')" in test_sh,
 ok('this.owner.bgm.type = "Wave"' in kagparser_shim and
    'this.owner.bgm.createBuffers();' in kagparser_shim,
    "M3d：open() 把 BGM 切到 Wave（不用 changeDevice，避免 invalidate 要 finalize）")
+
+# ---- M3e：真图像（PNG 解码 + 图层尺寸）------------------------------------
+bridge_cpp2 = read("native/Host/HostBridge.cpp")
+ok('static DecodedImage DecodePNG' in bridge_cpp2 and
+   'TJS_BEGIN_NATIVE_METHOD_DECL(decodeImage)' in bridge_cpp2 and
+   'PNG' in bridge_cpp2 and 'DecodePNG' in bridge_cpp2,
+   "M3e：宿主有 PNG 解码器与 GalBoxVisual.decodeImage")
+ok('case 4:' in bridge_cpp2 and 'case 3: channels = 1' in bridge_cpp2,
+   "M3e：PNG 反滤波覆盖 Paeth 与调色板分支")
+ok('GalBoxVisual.decodeImage(_gid, st)' in layer_shim and
+   'setImageSize(GalBoxVisual.imageWidth(_gid), GalBoxVisual.imageHeight(_gid))' in layer_shim,
+   "M3e：Layer.loadImages 真解码并把尺寸交给 setImageSize")
+ok('typeof storage == "Object"' in layer_shim,
+   "M3e：loadImages 同时吃 elm(字典) 与 storage(字符串) 两种官方调用形态")
+ok('e2.layer = (elm.layer === void) ? "base" : elm.layer' in kagparser_shim,
+   "M3e：bg 补 layer=base 的 elm 代理（官方 getLayerFromElm 会解 void）")
+ok('11211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
+   "M3e：REALPLAY 判据八位 11211111 + 解码次数/失败数硬判据")
+ok("('bg', 'room.png')" in test_sh or "os.path.join(_bd, 'room.png')" in test_sh,
+   "M3e：夹具生成 bg/room.png（官方 check.png，16x16）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

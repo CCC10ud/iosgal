@@ -1652,7 +1652,7 @@ PYSCN
   M2H_WIRE="$OUT/m2h_wire"
   rm -rf "$M2H_WIRE"
   cp -R "$M2H_SCN" "$M2H_WIRE"
-  python3 - "$M2H_WIRE" "$ROOT/dist/fixtures/audio-tone.ogg" <<'PYWIRE'
+  python3 - "$M2H_WIRE" "$ROOT/dist/fixtures/audio-tone.ogg" "$ROOT" <<'PYWIRE'
 import os, sys
 root = sys.argv[1]
 with open(os.path.join(root, 'scenario', 'wire.scn'), 'w',
@@ -1713,6 +1713,17 @@ if os.path.exists(_fx):
         shutil.copyfile(_fx, os.path.join(d, nm))
 else:
     print('[tjs2] M3d 音频夹具缺失: ' + _fx)
+
+# M3e：bg 要真解码一张 PNG —— 直接拿官方 system/check.png（16x16 RGBA）
+# 当 bg/room.png，尺寸小、像素确定，好写判据。
+_ro = sys.argv[3]
+_png = os.path.join(_ro, 'native', 'KAG', 'src', 'original', 'system', 'check.png')
+if os.path.exists(_png):
+    _bd = os.path.join(root, 'bg')
+    os.makedirs(_bd, exist_ok=True)
+    shutil.copyfile(_png, os.path.join(_bd, 'room.png'))
+else:
+    print('[tjs2] M3e 背景 PNG 夹具缺失: ' + _png)
 with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(ks)

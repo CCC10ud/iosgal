@@ -110,6 +110,10 @@ class Layer
 	// restore() 的 setImageSize(dic.imageWidth, dic.imageHeight)，之后
 	// width/height 就算出 NaN 级污染，且不会报错（静默错）。
 	var imageWidth = 0;
+	// M3e：真图像记账（loadImages 现在真的解码并 setImageSize）
+	var __imageLoads = 0;
+	var __imageFails = 0;
+	var __imageErr = "";
 	var imageHeight = 0;
 
 	function setImageSize(w, h)
@@ -373,6 +377,31 @@ class Layer
 		// if(taginfo) 走 false 分支。
 		// （对照翻转法：NOLVOID 夹具 drop 本段后，函数体只剩下面的
 		// return -1; 并被激活，精确复现同一实测停点。）
+		// M3e：真解码。官方两种调用形态都要吃：
+		//   Layer.loadImages(elm)                    ← GraphicLayer:365 `super.loadImages(elm)`
+		//   AnimationLayer 里 super.loadImages(elm.storage, elm.key)
+		// 所以第一个参数可能是字典（elm）也可能是字符串。
+		var st = "";
+		if(typeof storage == "Object")
+		{
+			try { if(storage.storage !== void) st = "" + storage.storage; } catch(e) { st = ""; }
+		}
+		else if(typeof storage == "String") st = storage;
+		if(st != "" && GalBoxVisual !== void && _gid >= 0)
+		{
+			var okv = 0;
+			try { okv = GalBoxVisual.decodeImage(_gid, st); } catch(e) { okv = 0; }
+			if(okv == 1)
+			{
+				__imageLoads++;
+				setImageSize(GalBoxVisual.imageWidth(_gid), GalBoxVisual.imageHeight(_gid));
+			}
+			else
+			{
+				__imageFails++;
+				__imageErr = st;
+			}
+		}
 		return;
 		// M2E51_END
 		return -1;
