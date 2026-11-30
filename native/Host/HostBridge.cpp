@@ -1817,6 +1817,20 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             " catch(e) { d = d + \";h_l=THROW:\" + e.message; }"
             " try { d = d + \";mw=\" + (typeof kag.mainWindow); }"
             " catch(e) { d = d + \";mw=THROW:\" + e.message; }"
+            // M2i-2：ch 句柄存在但 typeof 是 Object，说明「找不到成员」不是发生在
+            // 字典查表，而是发生在 handler 体内。用假 elm 直接调一次，把真实
+            // 异常正文记下来；同时把 ch 体里会碰到的几个成员类型列出来。
+            " try { d = d + \";acs=\" + (typeof actualChSpeed); }"
+            " catch(e) { d = d + \";acs=THROW:\" + e.message; }"
+            " try { d = d + \";current=\" + (typeof current); }"
+            " catch(e) { d = d + \";current=THROW:\" + e.message; }"
+            " try { d = d + \";processCh=\" + (typeof current.processCh); }"
+            " catch(e) { d = d + \";processCh=THROW:\" + e.message; }"
+            " try {"
+            "  var fe = %[tagname : \"ch\", text : \"X\"];"
+            "  var r = kag.mainConductor.handlers[\"ch\"](fe);"
+            "  d = d + \";call_ch=ok:\" + r;"
+            " } catch(e) { d = d + \";call_ch=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
