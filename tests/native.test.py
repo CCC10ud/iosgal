@@ -3486,8 +3486,9 @@ ok(all(k in _m1v_test for k in ("window root is not the host screen size",
 # ---- M3a：兼容标签包 + 标签跳转表 -------------------------------------------
 ok('// M2E61_BEGIN' in kagparser_shim and '// M2E61_END' in kagparser_shim,
    "M3a：KAGParser 有 M2E61 兼容标签包（bg/bgm/se）")
-ok('h[nm] = function(elm) { return __compatTagBg(elm); } incontextof this;' in kagparser_shim,
-   "M3a：bg 标签绑到 conductor 自身（incontextof this）")
+ok('h[nm] = function(elm) {' in kagparser_shim and
+   'kag.mainConductor.__bgStorage = st;' in kagparser_shim,
+   "M3a：bg 在调用时解析目标 conductor（不能安装时 incontextof 绑死）")
 ok('__installCompatTags();' in kagparser_shim,
    "M3a：getNextTag 入口安装兼容标签（早于第一拍派发）")
 ok('function goToLabel(label)' in kagparser_shim and

@@ -606,6 +606,15 @@ class KAGParser
 		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
 		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
 		// 换个名字继续炸。
+		// ⚠️ 绑定时机的坑（run 46366027088 实测）：handlers 字典是
+		// mainConductor 与 extraConductor **共用**的同一个对象，而
+		// `incontextof this` 在**安装那一刻**就把上下文固定下来 ——
+		// 如果先调 getNextTag 的是动画 Conductor，bg 就会被写到它身上，
+		// 主 Conductor 的 __bgStorage 永远是空串（判据 11000 变 1000）。
+		// 所以这里不在安装时绑上下文，而是在**调用时**解析目标：
+		//   - 状态统一记到 global.__galboxTags（无上下文依赖，最稳）；
+		//   - 主 Conductor 的 __bgStorage 通过 kag.mainConductor 显式写。
+		// 两个 try 都是必需的：单测夹具里没有 `kag` 全局。
 		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];
 		var i = 0;
 		while(i < names.count)
@@ -613,24 +622,34 @@ class KAGParser
 			var nm = names[i];
 			if(h[nm] === void)
 			{
-				// 用 incontextof this 绑定到 conductor 自身，方法体里就能
-				// 直接写成员（官方表里同样是 `} incontextof this` 的形态）。
 				if(nm == "bg")
-					h[nm] = function(elm) { return __compatTagBg(elm); } incontextof this;
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						try { global.__galboxTags["bg"] = st; } catch(e) {}
+						try { kag.mainConductor.__bgStorage = st; } catch(e) {}
+						return 0;
+					};
 				else if(nm == "bgm")
-					h[nm] = function(elm) { return __compatTagBgm(elm); } incontextof this;
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						try { global.__galboxTags["bgm"] = st; } catch(e) {}
+						return 0;
+					};
 				else if(nm == "se")
-					h[nm] = function(elm) { return __compatTagSe(elm); } incontextof this;
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						try { global.__galboxTags["se"] = st; } catch(e) {}
+						return 0;
+					};
 				else if(nm == "loadcell")
-					h[nm] = function(elm) { return __compatTagSeq(elm, "loadcell"); } incontextof this;
+					h[nm] = function(elm) { return 0; };
 				else if(nm == "loop")
-					h[nm] = function(elm) { return __compatTagSeq(elm, "loop"); } incontextof this;
+					h[nm] = function(elm) { return 0; };
 				else
-					h[nm] = function(elm) { return __compatTagSeq(elm, "copy"); } incontextof this;
+					h[nm] = function(elm) { return 0; };
 			}
 			i++;
 		}
-	}
 	// M2E61_END
 
 	function getNextTag()
