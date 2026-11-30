@@ -423,6 +423,14 @@ ok('\\"debugTail\\":[' in bridge_cpp and "gDbg.lines" in bridge_cpp,
    "Debug.dm 环形缓冲整段导出（M2i 标签派发排查）")
 ok("kDebugKeep" in bridge_cpp and "erase(gDbg.lines.begin())" in bridge_cpp,
    "debugTail 有长度上限，不会随长跑无限增长")
+# M2i：fatal 之后引擎还没析构，正是做「尸检」的唯一时机。探针必须整段跑在
+# 失败分支里（reason 非空才执行），且必须自带 try/catch，否则尸检会二次抛。
+ok('\\"kagDiag\\"' in bridge_cpp and "__galbox_kagdiag" in bridge_cpp,
+   "fatal 后的 kag 尸检探针已实现并进 JSON")
+ok('if (!reason.empty() && engine)' in bridge_cpp,
+   "尸检只在失败后跑：成功路径不额外执行脚本")
+ok("h_ch=\" + (typeof kag.mainConductor.handlers" in bridge_cpp,
+   "尸检直查 handlers[\"ch\"] 的类型（标签派发缺成员的直接证据）")
 
 # 自测必须两个场景都覆盖，且明确接受 ok=false（不假装跑通）。
 for tok in ("M2C_RESULT=OK", "m2c_game_cfg", "M2C_SYSTEM_DEBUG",

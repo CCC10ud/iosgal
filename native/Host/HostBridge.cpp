@@ -243,6 +243,16 @@ unsigned gEvalStorageCalls = 0;
 // NOPUMP 负向对照用 C API 关掉，复现「泵缺失」的历史行为。
 bool gIdlePumpEnabled = true;
 
+// M2i：fatal 之后的「尸检探针」结果。脚本链失败时引擎还没析构，这时对 kag
+// 做一次只读的类型探针，能直接回答「handlers 是不是忘了赋值 / 键是不是没建
+// 出来」这类问题，而不是靠错误文案猜。空串表示没跑或没产出。
+std::string gKagDiag;
+
+// M2i：fatal 之后的「尸检探针」结果。脚本链失败时引擎还没析构，这时对 kag
+// 做一次只读的类型探针，能直接回答「handlers 是不是忘了赋值 / 键是不是没建
+// 出来」这类问题，而不是靠错误文案猜。空串表示没跑或没产出。
+std::string gKagDiag;
+
 // M2e：脚本读取轨迹。只记「流已成功打开且正文已读到」的短名；
 // execStorage 的存在性检查失败不会写进来，因此 trace 里出现 KAGLayer.tjs
 // 就等于「文件真在包里、真被解码了」，而不是「碰巧名字对上了」。
@@ -270,6 +280,7 @@ void ResetDiagnostics() {
     gFatalLine = -1;
     gFatalException.clear();
     gScriptTrace.clear();
+    gKagDiag.clear();
     gScriptsRead = 0;
     gShimStatus.clear();
 }
@@ -416,6 +427,7 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     // 宿主侧（最内层）失败原因单独一个字段：脚本自己 try/catch 吞掉的失败
     // 不该被当成整体失败，但也不能让它消失在诊断里。
     s += ",\"lastScriptError\":\"" + JsonEscape(gLastScriptError.c_str()) + "\"";
+    s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
 
     s += ",\"error\":\"" + JsonEscape(reason ? reason : "") + "\"";
     s += "}";
@@ -1792,6 +1804,37 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         }
     } catch (...) {
         reason = "tTJS construction threw";
+    }
+    // M2i 尸检探针：只在失败后跑，且引擎还活着。整段脚本自己吞掉每个子探针
+    // 的异常，任何一条 throw 都记成 "THROW:<message>"，不会把尸检本身炸掉。
+    if (!reason.empty() && engine) {
+        static const char *kKagDiagSnippet =
+            "global.__galbox_kagdiag = \"\";"
+            "var d = \"kag=\" + (typeof kag);"
+            "try {"
+            " d = d + \";conductor=\" + (typeof kag.mainConductor);"
+            " d = d + \";status=\" + kag.mainConductor.status;"
+            " d = d + \";handlers=\" + (typeof kag.mainConductor.handlers);"
+            " d = d + \";handlers_void=\" + (kag.mainConductor.handlers === void);"
+            " try { d = d + \";h_ch=\" + (typeof kag.mainConductor.handlers[\"ch\"]); }"
+            " catch(e) { d = d + \";h_ch=THROW:\" + e.message; }"
+            " try { d = d + \";h_l=\" + (typeof kag.mainConductor.handlers[\"l\"]); }"
+            " catch(e) { d = d + \";h_l=THROW:\" + e.message; }"
+            " try { d = d + \";mw=\" + (typeof kag.mainWindow); }"
+            " catch(e) { d = d + \";mw=THROW:\" + e.message; }"
+            "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
+            "global.__galbox_kagdiag = d;";
+        try {
+            std::wstring w = Utf8ToWide(kKagDiagSnippet);
+            engine->ExecScript(w.c_str(), NULL, NULL, TJS_W("m2i-kag-diag"), 0);
+            tTJSVariant r;
+            engine->EvalExpression(TJS_W("global.__galbox_kagdiag"), &r, NULL,
+                                   TJS_W("m2i-kag-diag-read"), 0);
+            ttstr s(r);
+            gKagDiag = WideToUtf8(s.c_str());
+        } catch (...) {
+            if (gKagDiag.empty()) gKagDiag = "kagDiag itself threw";
+        }
     }
     ClearEngineScopedDiagnostics();
     if (engine) {
