@@ -1893,6 +1893,11 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "  var tc = kag.conductor.timerCallback();"
             "  d = d + \";tc=ok:\" + tc;"
             " } catch(e) { d = d + \";tc=THROW:\" + e.message; }"
+            // M2i-8：-5 分支（updateBeforeCh）会 oneshot.trigger() 同步回调
+            // timerCallback。单独测 trigger，判断是不是这条重入路径把 this
+            // 或闭包上下文弄丢。
+            " try { kag.conductor.oneshot.trigger(); d = d + \";trig=ok\"; }"
+            " catch(e) { d = d + \";trig=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
             "global.__galbox_kagdiag = d;";
         try {
