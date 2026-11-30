@@ -621,6 +621,7 @@ class KAGParser
 		try { global.__galboxNextCalls = 0; } catch(e) {}
 		try { global.__galboxTagCount = 0; } catch(e) {}
 		try { global.__galboxFirstBg = 0; } catch(e) {}
+		try { global.__galboxFirstTag = ""; } catch(e) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
 		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
 		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
@@ -686,8 +687,11 @@ class KAGParser
 			{
 				try
 				{
-					if(global.__galboxTagCount == 0 && tg.tagname == "bg")
-						global.__galboxFirstBg = 1;
+					if(global.__galboxTagCount == 0)
+					{
+						global.__galboxFirstTag = tg.tagname;
+						if(tg.tagname == "bg") global.__galboxFirstBg = 1;
+					}
 					global.__galboxTagCount = global.__galboxTagCount + 1;
 				}
 				catch(e2) {}
