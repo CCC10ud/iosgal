@@ -1688,8 +1688,7 @@ real = (
     'var c = kag.mainConductor;\n'
     'var st = "";\n'
     'try { st = global.__galboxTags["bg"]; } catch(e) { st = ""; }\n'
-    'global.__realCode = ((c.lastTagName == "bg") ? 100000 : 0)\n'
-    ' + ((c.__bgStorage == "bg/room.png") ? 10000 : 0)\n'
+    'global.__realCode = ((c.__bgStorage == "bg/room.png") ? 10000 : 0)\n'
     ' + ((c.curStorage == "first.ks") ? 1000 : 0)\n'
     ' + ((st == "bg/room.png") ? 100 : 0);\n'
 )

@@ -3761,8 +3761,9 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 // 侧宏），M2E61 在骨架里补了兼容标签包，这条判据就是它的验收。
 //
 // 两种结局都必须证明「bg 已不再是停点」：
-//   ok:true  -> 整条剧本跑完，probe = lastTagName(bg)100000 + bgStorage 10000
-//               + curStorage(first.ks)1000 + __galboxTags 100 = 111100
+//   ok:true  -> 整条剧本跑完，probe = bgStorage 10000 + curStorage(first.ks)1000
+//               + __galboxTags 100 = 11100（不看 lastTagName：跑完时最后一个
+//               标签是剧本末尾的 s/l，不是 bg）
 //   ok:false -> 允许后面还有别的缺口（eval/link/s……），但 fatal 里不能再出现
 //               bg 未知标签，且启动链必须读满 16 个脚本。
 static int RunCaseRealPlay(const char *dir, const char *storage) {
@@ -3790,9 +3791,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (IntField(j, "scriptsRead") < 16)
         return Fail("REALPLAY did not read the official startup chain", j);
     if (Has(j, "\"ok\":true")) {
-        if (IntField(j, "probeValue") != 111100LL)
-            return Fail("REALPLAY probe mismatch (expect bg + bgStorage + curStorage "
-                        "+ tag table -> 111100)", j);
+        if (IntField(j, "probeValue") != 11100LL)
+            return Fail("REALPLAY probe mismatch (expect bgStorage + curStorage "
+                        "+ tag table -> 11100)", j);
         std::printf("[m2h] REALPLAY verdict: first.ks played through bg; "
                     "compat tag pack recorded the background\n");
     } else {
