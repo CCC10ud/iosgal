@@ -3531,6 +3531,9 @@ ok('// M2E64_BEGIN' in layer_shim and 'function copyRect(dx, dy, src, sx, sy, sw
 ok('Member \"macro\" does not exist' in m2h_test,
    "M3c：REALPLAY 判据把 macro 停点也列为红")
 
+ok(kagparser_shim.count("{") == kagparser_shim.count("}"),
+   "M3b：KAGParser 骨架花括号配平（TJS2 类体语法错会让整个类消失）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

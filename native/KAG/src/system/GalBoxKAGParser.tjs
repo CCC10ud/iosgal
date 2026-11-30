@@ -650,6 +650,7 @@ class KAGParser
 			}
 			i++;
 		}
+	}
 	// M2E61_END
 
 	function getNextTag()
