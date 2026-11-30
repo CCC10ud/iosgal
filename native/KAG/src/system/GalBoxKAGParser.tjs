@@ -65,8 +65,20 @@ class KAGParser
 	//
 	// 没有 storage 实参时（官方无参调用）只清状态、不换文件 —— 与原生类的
 	// 「重新解析当前 storage」等价。
+	//
+	// ⚠️ 开关（M2e-60 实测暴露）：官方 Initialize.tjs:279 在构造完 MainWindow
+	// 后直接 `kag.process("first.ks")` —— 一接线就会真的开始播放夹具里的
+	// first.ks，而它用的 `bg` 宏属于游戏侧脚本（M3 范围），于是 A 场景会
+	// 停在「タグ/マクロ "bg" は存在しません」。M2 的 62 个判据（尤其
+	// NOTAG44/45/49 这类删骨架段落的对照）全都建立在「固定队列」上，
+	// 不能此刻换语义。所以默认不接管，只有显式置 __scLoadEnabled=1 的
+	// 驱动路径（SCNWIRE 探针）才真正打开剧本；M3 把 A 判据换成真剧本后
+	// 再把默认值翻成 1。
+	var __scLoadEnabled = 0;
+
 	function loadScenario(storage)
 	{
+		if(__scLoadEnabled != 1) return void;
 		if(typeof storage == "String" && storage != "")
 			this.open(storage);
 		return void;

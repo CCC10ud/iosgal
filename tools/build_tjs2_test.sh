@@ -1661,6 +1661,7 @@ with open(os.path.join(root, 'scenario', 'wire.scn'), 'w',
 probe = (
     'Scripts.execStorage("startup.tjs");\n'
     'var c = kag.mainConductor;\n'
+    'c.__scLoadEnabled = 1;\n'
     'c.loadScenario("scenario/wire.scn");\n'
     'var n = 0; var nch = 0; var first = "";\n'
     'while(true)\n'

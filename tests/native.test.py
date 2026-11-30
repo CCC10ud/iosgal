@@ -2678,13 +2678,15 @@ ok('function __isScenarioConductor()' in kagparser_shim and
 ok('M2H_WIRE="$OUT/m2h_wire"' in test_sh and
    'wire_probe.tjs' in test_sh,
    "M2e-60：构建脚本生成官方驱动接线的 wire 夹具")
-ok('c.loadScenario("scenario/wire.scn")' in test_sh,
+ok('c.__scLoadEnabled = 1;' in test_sh and
+   'c.loadScenario("scenario/wire.scn")' in test_sh,
    "M2e-60：探针按官方写法调 loadScenario（不是绕过官方入口）")
 ok('code != 105103LL' in m2h_test,
    "M2e-60：SCNWIRE 用精确整数判据（curStorage 正确 + 5 标签 + 3 ch）")
 ok('function loadScenario(storage)' in kagparser_shim and
-   'this.open(storage)' in kagparser_shim,
-   "M2e-60：骨架 loadScenario 接到 open（不是空实现）")
+   'this.open(storage)' in kagparser_shim and
+   'if(__scLoadEnabled != 1) return void;' in kagparser_shim,
+   "M2e-60：骨架 loadScenario 接到 open，但默认 gate 关闭（M3 再翻默认值）")
 ok('if(str == "") return out;' in kagparser_shim,
    "M2e-59：解析器入口拦掉空串实参（TJS2 对空串参数取 length 会 SIGSEGV）")
 ok('TJS_BEGIN_NATIVE_METHOD_DECL(readText)' in bridge_cpp and
