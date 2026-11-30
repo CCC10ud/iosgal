@@ -1690,6 +1690,16 @@ with open(os.path.join(root, 'real_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write(real)
 
+# M3c：REALPLAY 要跑的是**官方那条入口** `kag.process("first.ks")`，所以夹具
+# 里必须真有一份 `scenario/first.ks`（此前只有 first.scn，process 拿裸名
+# 解不到 → readText 读空 → 静默退回固定队列，probe 只剩 readEmpty 位）。
+ks = ('*start\n'
+      '[bg storage="bg/room.png" time=200]\n'
+      'ゆず「おはよう」[l][r]\n')
+with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
+          encoding='cp932', newline='') as f:
+    f.write(ks)
+
 # M3b：宏夹具 —— 定义 @macro name=pair 后连续调用两次，期望展开出
 # 2 个 ch + 2 个 l（macro/endmacro 本身不产出标签）。
 with open(os.path.join(root, 'scenario', 'macro.scn'), 'w',

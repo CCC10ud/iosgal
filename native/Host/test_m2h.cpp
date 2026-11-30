@@ -3779,14 +3779,13 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     // 脚本结束时剧本还没开始播，bgStorage 还是空串）。
     char *j = GalBoxTJS2ExecScript(
         "real_probe.tjs",
-        "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 10000 : 0)"
-        " + (kag.mainConductor.curStorage == \"first.ks\" ? 1000 : 0)"
-        " + (kag.mainConductor.__bgCalls > 0 ? 100000 : 0)"
-        " + (kag.mainConductor.__tagCount > 0 ? 200000 : 0)"
-        " + (kag.mainConductor.__openCalls > 0 ? 1000 : 0)"
-        " + (kag.mainConductor.__placeEmpty > 0 ? 2000 : 0)"
-        " + (kag.mainConductor.__noExist > 0 ? 4000 : 0)"
-        " + (kag.mainConductor.__readEmpty > 0 ? 8000 : 0)");
+        "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 100000 : 0)"
+        " + (kag.mainConductor.__bgCalls > 0 ? 10000 : 0)"
+        " + (kag.mainConductor.__tagCount > 0 ? 1000 : 0)"
+        " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)"
+        " + (kag.mainConductor.__openCalls > 0 ? 10 : 0)"
+        " + (kag.mainConductor.__nextCalls > 1 ? 1 : 0)");
+
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALPLAY probe", NULL);
@@ -3805,18 +3804,15 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         return Fail("REALPLAY did not read the official startup chain", j);
     if (Has(j, "\"ok\":true")) {
         const long long rp = IntField(j, "probeValue");
-        if (rp != 311000LL) {
-            if (rp >= 1000) {
-                std::printf("[m2h] REALPLAY staged diag: probe=%lld (open1k/place2k/"
-                            "noExist4k/readEmpty8k/bgCalls100k/tagCount200k/"
-                            "bgStorage10k/cur1k)\n", rp);
-            } else {
-                return Fail("REALPLAY lost even the open()/curStorage bits", j);
-            }
-        } else {
-            std::printf("[m2h] REALPLAY verdict: first.ks played through bg; "
-                        "compat tag pack recorded the background\n");
+        // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
+        // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
+        if (rp != 111111LL) {
+            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111: "
+                        "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1)\n", rp);
+            return Fail("REALPLAY did not drive first.ks through the bg tag", j);
         }
+        std::printf("[m2h] REALPLAY verdict: official kag.process(\"first.ks\") "
+                    "read the real scenario and the compat bg tag recorded bg/room.png\n");
     } else {
         const std::string tag = StrField(j, "fatal");
         std::printf("[m2h] REALPLAY verdict: bg passed; next stop is outside the "

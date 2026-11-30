@@ -3534,6 +3534,17 @@ ok('Member \"macro\" does not exist' in m2h_test,
 ok(kagparser_shim.count("{") == kagparser_shim.count("}"),
    "M3b：KAGParser 骨架花括号配平（TJS2 类体语法错会让整个类消失）")
 
+# ---- M3c：REALPLAY 真跑 first.ks 并收紧回严格判据 ---------------------------
+ok("scenario', 'first.ks'" in test_sh and
+   '[bg storage="bg/room.png" time=200]' in test_sh,
+   "M3c：REALPLAY 夹具真生成 scenario/first.ks（官方 process 走裸名）")
+ok('111111LL' in m2h_test and
+   '__bgStorage == \\"bg/room.png\\" ? 100000 : 0' in m2h_test,
+   "M3c：REALPLAY 判据是严格六位恒值 111111，不再是分段诊断")
+ok('REALPLAY probe mismatch' in m2h_test and
+   'staged diag' not in m2h_test,
+   "M3c：REALPLAY 不再有分段诊断逃生口，读数不符直接红")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
