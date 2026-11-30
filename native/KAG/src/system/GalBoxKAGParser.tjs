@@ -183,10 +183,16 @@ class KAGParser
 		curLine = 0;
 		__scStackLen = 0;
 		var st = storage;
+		try { global.__galboxOpenCalls = global.__galboxOpenCalls + 1; } catch(e) {}
 		try
 		{
 			var placed = Storages.getPlacedPath(storage);
-			if(typeof placed == "String" && placed != "") st = placed;
+			if(typeof placed == "String" && placed != "")
+				st = placed;
+			else
+			{
+				try { global.__galboxPlaceEmpty = global.__galboxPlaceEmpty + 1; } catch(e2) {}
+			}
 		}
 		catch(e) {}
 		try
@@ -195,6 +201,10 @@ class KAGParser
 			{
 				var body = Storages.readText(st);
 				if(typeof body == "String" && body != "") __scText = body;
+				else
+				{
+					try { global.__galboxReadEmpty = global.__galboxReadEmpty + 1; } catch(e3) {}
+				}
 			}
 		}
 		catch(e)
@@ -605,6 +615,9 @@ class KAGParser
 		// 而这里的 try 会把它吞掉，最后连字典都没建起来（M3c 实测）。
 		try { global.__galboxTags = %[]; } catch(e) {}
 		try { global.__galboxBgCalls = 0; } catch(e) {}
+		try { global.__galboxOpenCalls = 0; } catch(e) {}
+		try { global.__galboxPlaceEmpty = 0; } catch(e) {}
+		try { global.__galboxReadEmpty = 0; } catch(e) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
 		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
 		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
