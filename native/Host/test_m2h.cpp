@@ -3599,6 +3599,93 @@ static int RunCaseNoScenarioGuard(const char *noscguard, const char *storage) {
     return 0;
 }
 
+// ---- 场景 SCNPARSE：真剧本解析（M2e-59） ----------------------------------
+// 夹具 `scenario/first.scn` 是 cp932 的 mini 剧本：
+//     ; コメント行
+//     @bg storage="bg01" time=100
+//     *start
+//     ゆず「おはよう」[l][r]
+// 探针 `parse_probe.tjs` 直接 new KAGParser()、open 后把标签全取空，把
+// 「条数 / ch 数 / 首尾 tag / bg 属性 / 行号」压成一个整数：
+//     n*100000 + nch*1000 + (first=="bg"?100) + (last=="r"?10)
+//     + (bg=="bg01"?1) + (curLine>=4?10000000)
+// 期望 11*100000 + 8*1000 + 100 + 10 + 1 + 10000000 = 11108111。
+// 这个数同时证明四件事：SJIS 日语按 cp932 解出 8 个字符（不是乱码的
+// 15 个字节）、行内 [l]/[r] 被切成独立标签、@bg 的属性表取到了 "bg01"、
+// 行号真的跟着换行推进。
+static int RunCaseScnParse(const char *scn, const char *storage) {
+    if (!Exists(std::string(scn) + "/scenario/first.scn"))
+        return Fail("SCNPARSE fixture missing scenario/first.scn", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(scn, arc)) return Fail("cannot open the SCNPARSE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the SCNPARSE fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("parse_probe.tjs", "global.__scnCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the SCNPARSE probe", NULL);
+    std::printf("[m2h] SCNPARSE -> %s\n", j);
+    if (!Has(j, "\"ok\":true"))
+        return Fail("SCNPARSE probe did not run cleanly", j);
+    const long long code = IntField(j, "probeValue");
+    if (code != 11108111LL)
+        return Fail("SCNPARSE shape mismatch (expect n=11, ch=8, first=bg, "
+                    "last=r, bg=bg01, curLine=4 -> 11108111)", j);
+    if (IntField(j, "readTextCalls") < 1)
+        return Fail("SCNPARSE never reached Storages.readText", j);
+    if (StrField(j, "shim").find("M2E11_KAGPARSER_SKELETON") == std::string::npos)
+        return Fail("SCNPARSE lost the KAGParser skeleton tag", j);
+    std::printf("[m2h] SCNPARSE verdict: 4-line cp932 scenario parsed into "
+                "11 tags (1 bg + 8 ch + l + r), readText>=1\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
+// ---- 场景 NOSCNPARSE：删掉 M2e-59 解析器 -----------------------------------
+// 唯一变量是 M2E59 段。删掉后 KAGParser 没有 open() ⇒ 探针第一句就撞
+// `Member "open" does not exist`。若这里还能跑出 11108111，说明交上来的
+// 数字不是解析器算的，SCNPARSE 的判据也就失效了。
+static int RunCaseNoScnParse(const char *dir, const char *storage) {
+    const std::string skel = std::string(dir) + "/system/GalBoxKAGParser.tjs";
+    if (!Exists(skel))
+        return Fail("NOSCNPARSE fixture must keep the KAGParser skeleton", NULL);
+    {
+        std::ifstream f(skel.c_str());
+        std::string body((std::istreambuf_iterator<char>(f)),
+                         std::istreambuf_iterator<char>());
+        if (body.find("M2E59_BEGIN") != std::string::npos)
+            return Fail("NOSCNPARSE fixture must have the M2E59 section removed", NULL);
+        if (body.find("function __scNextTag") != std::string::npos)
+            return Fail("NOSCNPARSE fixture still has the tokenizer", NULL);
+        for (const char *keep : {"class KAGParser", "function getNextTag",
+                                 "gp44Left", "gp45Left", "gp49Left"}) {
+            if (body.find(keep) == std::string::npos) {
+                std::printf("[m2h] NOSCNPARSE fixture lost '%s'\n", keep);
+                return Fail("NOSCNPARSE fixture lost unrelated KAGParser members", NULL);
+            }
+        }
+    }
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the NOSCNPARSE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the NOSCNPARSE fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("parse_probe.tjs", "global.__scnCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the NOSCNPARSE probe", NULL);
+    std::printf("[m2h] NOSCNPARSE -> %s\n", j);
+    if (Has(j, "\"ok\":true"))
+        return Fail("NOSCNPARSE control unexpectedly parsed the scenario", j);
+    const std::string fatal = StrField(j, "fatal");
+    if (fatal.find("Member \"open\" does not exist") == std::string::npos)
+        return Fail("NOSCNPARSE control did not reproduce the missing open() — "
+                    "the M2e-59 section would not be the variable under test", j);
+    std::printf("[m2h] NOSCNPARSE verdict: without the M2e-59 section the parser "
+                "has no open(), exactly the knob SCNPARSE depends on\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
 // ---- 场景 NOEVALSTORAGE：Scripts.evalStorage 原生方法缺失的负向对照（M2e-32）
 // 与前面所有 NOxxx 不同：evalStorage 是 C++ 原生方法，不在 TJS 骨架文件里，
 // 没法用 drop_marked/rm 夹具复现。改用宿主开关在**注册时**不挂载该方法 ——
@@ -3867,6 +3954,8 @@ int main(int argc, char **argv) {
     const char *nobringfront = (argc > 53) ? argv[53] : "";
     const char *noclickskip = (argc > 54) ? argv[54] : "";
     const char *noscguard = (argc > 55) ? argv[55] : "";
+    const char *scn     = (argc > 56) ? argv[56] : "";
+    const char *noscn   = (argc > 57) ? argv[57] : "";
 
     if (std::strcmp(which, "A") == 0) {
         if (RunCaseA(game, storage) != 0) return 3;
@@ -4143,6 +4232,16 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "NOSCENARIOGUARD") == 0) {
         if (RunCaseNoScenarioGuard(noscguard, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "SCNPARSE") == 0) {
+        if (RunCaseScnParse(scn, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "NOSCNPARSE") == 0) {
+        if (RunCaseNoScnParse(noscn, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

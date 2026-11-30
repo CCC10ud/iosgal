@@ -253,6 +253,9 @@ std::string gKagDiag;
 // 就等于「文件真在包里、真被解码了」，而不是「碰巧名字对上了」。
 std::string gScriptTrace;
 unsigned gScriptsRead = 0;
+// M2e-59：Storages.readText 调用次数（GalBox 扩展方法，给 TJS 侧 KAGParser
+// 骨架读 scenario 全文用）。与 scriptsRead 分开：读文本不执行脚本。
+unsigned gReadTextCalls = 0;
 
 // M2e-2：GalBox 自写的 Layer 骨架（system/GalBoxLayer.tjs）加载状态。
 // 取值："M2E2_LAYER_SKELETON"（已加载）/ "absent"（游戏包里没有这套骨架）/
@@ -277,6 +280,7 @@ void ResetDiagnostics() {
     gScriptTrace.clear();
     gKagDiag.clear();
     gScriptsRead = 0;
+    gReadTextCalls = 0;
     gShimStatus.clear();
 }
 
@@ -388,6 +392,7 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
        + JsonEscape(galbox::host::LastResolvedPath().c_str()) + "\"";
     s += ",\"scriptTrace\":\"" + JsonEscape(gScriptTrace.c_str()) + "\"";
     s += ",\"scriptsRead\":" + std::to_string(gScriptsRead);
+    s += ",\"readTextCalls\":" + std::to_string(gReadTextCalls);
 
     // ---- M2c：System / Debug 观测值 ----
     s += ",\"exePath\":\"" + JsonEscape(gSys.exePath.c_str()) + "\"";
@@ -722,6 +727,43 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getLocalName)
+
+        // M2e-59：GalBox 扩展方法（官方 Storages 没有同名成员）—— 把
+        // storage 读成**整段文本**交给 TJS。官方 KAGParser 是原生类，自己
+        // 开流解析 scenario；我们把 KAGParser 写成 TJS 骨架，就必须有一个
+        // 原生入口把文本送进来。解码走 TJSCreateTextStreamForRead（cp932），
+        // 与 execStorage 同一条路径，保证 .scn 里的 SJIS 日语不会乱码。
+        // 取不到时返回空串而不是抛异常：解析器自己会把它当成空剧本收尾，
+        // 症状比「Member 错」可读。
+        TJS_BEGIN_NATIVE_METHOD_DECL(readText)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            ttstr name(*param[0]);
+            std::string nameU8 = WideToUtf8(name.c_str());
+            ++gReadTextCalls;
+            if (result) *result = TJS_W("");
+            if (!galbox::host::IsExistentStorage(nameU8)) {
+                gLastScriptError = "Storages.readText: not found: " + nameU8;
+                return TJS_S_OK;
+            }
+            iTJSTextReadStream *stream = TJSCreateTextStreamForRead(name, ttstr());
+            if (!stream) {
+                gLastScriptError = "Storages.readText: cannot open: " + nameU8;
+                return TJS_S_OK;
+            }
+            tTJSString body;
+            try {
+                stream->Read(body, 0);
+                stream->Destruct();
+            } catch (...) {
+                try { stream->Destruct(); } catch (...) {}
+                gLastScriptError = "Storages.readText: read failed: " + nameU8;
+                return TJS_S_OK;
+            }
+            if (result) *result = body.c_str();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(readText)
         TJS_END_NATIVE_MEMBERS
     }
 private:

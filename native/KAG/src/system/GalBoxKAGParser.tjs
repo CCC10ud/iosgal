@@ -125,8 +125,167 @@ class KAGParser
 		return r;
 	}
 
+	// M2E59_BEGIN —— NOSCNPARSE 负向对照按此标记整段删除
+	// M2e-59：真剧本解析第一版。此前 getNextTag() 只会按 gp44/45/49 发三条
+	// 写死的标签；这里补上「从 storage 读文本 → 逐字符/逐标签吐 elm」的
+	// 最小状态机，让推进由剧本内容决定，而不是由骨架决定。
+	//
+	// 语义边界（本版有意不做）：
+	//   - 只认 4 种输入：`;` 注释、`*label`、`@tag args` 命令、行内 `[tag args]`；
+	//   - 普通字符一律「一个字符一个 ch」，与官方 KAGParser 的逐字推进一致；
+	//   - 属性只解析 `k=v` / `k="v"`，不求值、不支持 `%[]`；
+	//   - 不处理 `[tag]` 打断文本后的续行重排与 `#` 前缀宏。
+	var __scText = void;    // open() 读入的全文；void = 没 open 过（走骨架队列）
+	var __scPos = 0;        // 当前字符位置
+
+	function open(storage)
+	{
+		curStorage = storage;
+		__scText = "";
+		__scPos = 0;
+		curLine = 0;
+		try
+		{
+			if(Storages.isExistentStorage(storage))
+				__scText = Storages.readText(storage);
+		}
+		catch(e)
+		{
+			__scText = "";
+		}
+		return 1;
+	}
+
+	function __scChar()
+	{
+		if(__scPos >= __scText.length) return "";
+		return __scText.substring(__scPos, 1);
+	}
+
+	// 读到行尾（不含换行），吃掉换行并推进 curLine；CRLF 的 \r 也切掉。
+	function __scToEol()
+	{
+		var start = __scPos;
+		while(__scPos < __scText.length)
+		{
+			if(__scText.substring(__scPos, 1) == "\n") break;
+			__scPos++;
+		}
+		var line = __scText.substring(start, __scPos - start);
+		if(__scPos < __scText.length)
+		{
+			__scPos++;
+			curLine++;
+		}
+		if(line.length > 0 && line.substring(line.length - 1, 1) == "\r")
+			line = line.substring(0, line.length - 1);
+		return line;
+	}
+
+	// 按空白切参数，引号内不切（`text="a b"` 是一个 token）。
+	function __scSplitArgs(str)
+	{
+		var out = [];
+		var cur = "";
+		var q = "";
+		var i = 0;
+		while(i < str.length)
+		{
+			var c = str.substring(i, 1);
+			i++;
+			if(q != "")
+			{
+				cur += c;
+				if(c == q) q = "";
+				continue;
+			}
+			if(c == "\"" || c == "'") { q = c; cur += c; continue; }
+			if(c == " " || c == "\t")
+			{
+				if(cur.length > 0) { out.add(cur); cur = ""; }
+				continue;
+			}
+			cur += c;
+		}
+		if(cur.length > 0) out.add(cur);
+		return out;
+	}
+
+	function __scTag(name, args)
+	{
+		var dic = %["tagname" => name, "line" => curLine];
+		var toks = __scSplitArgs(args);
+		var i = 0;
+		while(i < toks.count)
+		{
+			var tok = toks[i];
+			var eq = tok.indexOf("=");
+			if(eq < 0)
+			{
+				dic["__args"] = tok;
+			}
+			else
+			{
+				var k = tok.substring(0, eq);
+				var v = tok.substring(eq + 1);
+				if(v.length >= 2)
+				{
+					var q0 = v.substring(0, 1);
+					var q1 = v.substring(v.length - 1, 1);
+					if((q0 == "\"" || q0 == "'") && q1 == q0)
+						v = v.substring(1, v.length - 2);
+				}
+				dic[k] = v;
+			}
+			i++;
+		}
+		return dic;
+	}
+
+	function __scNextTag()
+	{
+		while(true)
+		{
+			if(__scPos >= __scText.length) return void;
+			var c = __scChar();
+			if(c == "\n") { __scPos++; curLine++; continue; }
+			if(c == "\r" || c == " " || c == "\t") { __scPos++; continue; }
+			if(c == ";") { __scToEol(); continue; }      // 注释
+			if(c == "*") { __scToEol(); continue; }      // 标签定义
+			if(c == "@")                                  // 命令行
+			{
+				__scPos++;
+				var ln = __scToEol();
+				var sp = ln.indexOf(" ");
+				if(sp < 0) return __scTag(ln, "");
+				return __scTag(ln.substring(0, sp), ln.substring(sp + 1));
+			}
+			if(c == "[")                                  // 行内标签
+			{
+				__scPos++;
+				var body = "";
+				while(__scPos < __scText.length)
+				{
+					var cc = __scText.substring(__scPos, 1);
+					if(cc == "]") { __scPos++; break; }
+					body += cc;
+					__scPos++;
+				}
+				var sp2 = body.indexOf(" ");
+				if(sp2 < 0) return __scTag(body, "");
+				return __scTag(body.substring(0, sp2), body.substring(sp2 + 1));
+			}
+			__scPos++;
+			return %["tagname" => "ch", "text" => c, "line" => curLine];
+		}
+	}
+	// M2E59_END
+
 	function getNextTag()
 	{
+		// M2E59T_BEGIN
+		if(__scText !== void) return __scNextTag();
+		// M2E59T_END
 		// M2E44_BEGIN —— NOTAG44 负向对照按此标记整段删除
 		// one-shot 分支：把 gp44Left 从 0 翻到 1，返回最小 tag 字典。
 		// tagname 选官方 handlers 字典里真实注册的 "clickskip"（MainWindow
