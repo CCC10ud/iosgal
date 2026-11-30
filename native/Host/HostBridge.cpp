@@ -1847,11 +1847,11 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             " } catch(e) { d = d + \";via_ontag=THROW:\" + e.message; }"
             // M2i-4：泵跑的是 kag.conductor，尸检一直看的是 kag.mainConductor。
             // 两者若不是同一个对象，之前「handlers 健康」的结论就与泵无关。
-            " try { d = d + \";same=" + (kag.conductor === kag.mainConductor); }"
+            " try { d = d + \";same=\" + (kag.conductor === kag.mainConductor); }"
             " catch(e) { d = d + \";same=THROW:\" + e.message; }"
-            " try { d = d + \";c_handlers=" + (typeof kag.conductor.handlers); }"
+            " try { d = d + \";c_handlers=\" + (typeof kag.conductor.handlers); }"
             " catch(e) { d = d + \";c_handlers=THROW:\" + e.message; }"
-            " try { d = d + \";c_h_ch=" + (typeof kag.conductor.handlers[\"ch\"]); }"
+            " try { d = d + \";c_h_ch=\" + (typeof kag.conductor.handlers[\"ch\"]); }"
             " catch(e) { d = d + \";c_h_ch=THROW:\" + e.message; }"
             " try {"
             "  var fe4 = %[tagname : \"ch\", text : \"W\"];"
