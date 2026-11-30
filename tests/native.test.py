@@ -840,8 +840,8 @@ ok("LEAK verdict" in m2h_test and "LEAK REPRODUCED" in m2h_test,
 ok("LEAK2" in m2h_test and "warmup" in m2h_test,
    "自测带「先跑一个抛异常的脚本」的变体（区分异常污染与多引擎问题）")
 # 每个场景必须独立进程 —— 否则前一个场景的污染会让负向对照假红。
-ok("for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE XP3 LEAK LEAK2" in test_sh,
-   "构建脚本把六十个场景拆成独立进程跑（五十三个负向对照 + 两个正向 A/B + SCNPARSE 解析 + GEO 几何诊断 + XP3 容器等价场景 + 两个泄漏诊断）")
+ok("for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN XP3 LEAK LEAK2" in test_sh,
+   "构建脚本把六十二个场景拆成独立进程跑（五十四个负向对照 + 两个正向 A/B + SCNPARSE 解析 + SCNWIRE 接线 + GEO 几何诊断 + XP3 容器等价场景 + 两个泄漏诊断）")
 
 # ---- M2e-6：UpdateConfig.tjs 配置升级路径（Pad + getLocalName + exec）----
 pad_shim = read("native/KAG/src/system/GalBoxPad.tjs")
@@ -972,7 +972,7 @@ ok("class KAGParser" in kagparser_shim and "function KAGParser()" in kagparser_s
    "M2e-11：KAGParser 骨架提供 Conductor.tjs:13 extends 所需的父类")
 ok(all(m in kagparser_shim for m in [
        "function finalize()", "function clear()", "function assign(src)",
-       "function store()", "function restore(dic)", "function loadScenario()",
+       "function store()", "function restore(dic)", "function loadScenario(storage)",
        "function goToLabel()"]),
    "M2e-11：骨架覆盖 Conductor.tjs 全部 super.* 调用（assign/store/restore/loadScenario/goToLabel 等）")
 ok("return %[]" in kagparser_shim,
@@ -2607,9 +2607,9 @@ ok('if grep -q "M2E54_BEGIN\\|function clearCallStack"' in test_sh and
    "M2e-54：NOCLEARSTACK 夹具检查真的在查 clearCallStack 段（检查语句形态）")
 ok('"$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK"' in test_sh,
    "M2e-54：m2h 调用参数加了 $M2H_NOCLEARSTACK")
-ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE XP3" in test_sh,
+ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN XP3" in test_sh,
    "M2e-54：场景循环 for 行加了 NOCLEARSTACK")
-ok("NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|XP3" in test_sh,
+ok("NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|XP3" in test_sh,
    "M2e-54：OK 判定清单加了 NOCLEARSTACK")
 ok("KAGParser.clearCallStack 清空调用栈" in test_sh,
    "M2e-54：构建脚本 M2e-54 文案同步")
@@ -2675,6 +2675,16 @@ ok('function __isScenarioConductor()' in kagparser_shim and
    '__scText !== void' in kagparser_shim and
    'Storages.readText(storage)' in kagparser_shim,
    "M2e-59：KAGParser 骨架里有场景判定 + 真解析入口（open 读全文）")
+ok('M2H_WIRE="$OUT/m2h_wire"' in test_sh and
+   'wire_probe.tjs' in test_sh,
+   "M2e-60：构建脚本生成官方驱动接线的 wire 夹具")
+ok('c.loadScenario("scenario/wire.scn")' in test_sh,
+   "M2e-60：探针按官方写法调 loadScenario（不是绕过官方入口）")
+ok('code != 105103LL' in m2h_test,
+   "M2e-60：SCNWIRE 用精确整数判据（curStorage 正确 + 5 标签 + 3 ch）")
+ok('function loadScenario(storage)' in kagparser_shim and
+   'this.open(storage)' in kagparser_shim,
+   "M2e-60：骨架 loadScenario 接到 open（不是空实现）")
 ok('if(str == "") return out;' in kagparser_shim,
    "M2e-59：解析器入口拦掉空串实参（TJS2 对空串参数取 length 会 SIGSEGV）")
 ok('TJS_BEGIN_NATIVE_METHOD_DECL(readText)' in bridge_cpp and
@@ -2684,9 +2694,9 @@ ok('if (Has(j, "\\"ok\\":true"))' in m2h_test,
    "M2e-58：负向对照先否掉 ok:true（守卫失效后链路不该走通）")
 ok('"$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT"' in test_sh,
    "M2e-55：m2h 调用参数加了 $M2H_NOBRINGTOFRONT")
-ok("NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE XP3" in test_sh,
+ok("NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN XP3" in test_sh,
    "M2e-55：场景循环 for 行加了 NOBRINGTOFRONT")
-ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|XP3" in test_sh,
+ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|XP3" in test_sh,
    "M2e-55：OK 判定清单加了 NOBRINGTOFRONT")
 ok("Layer.bringToFront 提到最前面" in test_sh,
    "M2e-55：构建脚本 M2e-55 文案同步")
@@ -2730,9 +2740,9 @@ ok('if grep -q "M2E56_BEGIN\\|function clickskip"' in test_sh and
    "M2e-56：NOCLICKSKIP 夹具检查真的在查 clickskip 段（检查语句形态）")
 ok('"$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP"' in test_sh,
    "M2e-56：m2h 调用参数加了 $M2H_NOCLICKSKIP")
-ok("NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE XP3" in test_sh,
+ok("NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN XP3" in test_sh,
    "M2e-56：场景循环 for 行加了 NOCLICKSKIP")
-ok("NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|XP3" in test_sh,
+ok("NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|XP3" in test_sh,
    "M2e-56：OK 判定清单加了 NOCLICKSKIP")
 ok("Layer.clickskip handler" in test_sh,
    "M2e-56：构建脚本 M2e-56 文案同步")

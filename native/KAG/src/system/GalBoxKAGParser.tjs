@@ -56,7 +56,22 @@ class KAGParser
 
 	function restore(dic) {}
 
-	function loadScenario() {}
+	// M2E60_BEGIN —— NOLOADSCEN 负向对照按此标记整段删除
+	// M2e-60：官方驱动入口。MainWindow.tjs:2397/2436/2529 都是
+	// `conductor.loadScenario(file)`；Conductor.tjs:310 在 override 里
+	// `super.loadScenario(...)` 落到本类。官方原生类在这里「打开 scenario
+	// 并准备解析」，我们等价成 open(storage)：读全文、reset 位置，下一拍
+	// getNextTag 就由剧本内容决定。
+	//
+	// 没有 storage 实参时（官方无参调用）只清状态、不换文件 —— 与原生类的
+	// 「重新解析当前 storage」等价。
+	function loadScenario(storage)
+	{
+		if(typeof storage == "String" && storage != "")
+			this.open(storage);
+		return void;
+	}
+	// M2E60_END
 
 	function goToLabel() {}
 

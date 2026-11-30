@@ -3690,6 +3690,82 @@ static int RunCaseNoScnParse(const char *dir, const char *storage) {
     return 0;
 }
 
+// ---- 场景 SCNWIRE：loadScenario → open 的官方驱动接线（M2e-60） ------------
+// 夹具 `wire_probe.tjs` 先 `Scripts.execStorage("startup.tjs")` 跑完整启动链，
+// 再按官方写法 `kag.mainConductor.loadScenario("scenario/wire.scn")`，然后
+// 连取标签。判据压成整数：
+//   (curStorage 正确?100000) + n*1000 + (首 tag=="ch"?100) + ch 个数
+// 剧本 `wire.scn` 只有一行 `ABC[l][r]` ⇒ n=5、ch=3 ⇒ 期望 105103。
+// 若 loadScenario 仍是空实现，n 会是 0（或 Member 错），这个数就出不来。
+static int RunCaseScnWire(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/wire_probe.tjs"))
+        return Fail("SCNWIRE fixture missing wire_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the SCNWIRE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the SCNWIRE fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("wire_probe.tjs", "global.__wireCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the SCNWIRE probe", NULL);
+    std::printf("[m2h] SCNWIRE -> %s\n", j);
+    if (!Has(j, "\"ok\":true"))
+        return Fail("SCNWIRE probe did not finish the startup chain", j);
+    const long long code = IntField(j, "probeValue");
+    if (code != 105103LL)
+        return Fail("SCNWIRE wiring mismatch (expect curStorage ok + n=5 + first ch "
+                    "+ 3 ch -> 105103)", j);
+    if (IntField(j, "scriptsRead") < 16)
+        return Fail("SCNWIRE did not read the official startup chain", j);
+    std::printf("[m2h] SCNWIRE verdict: mainConductor.loadScenario opened the real "
+                "scenario and getNextTag yielded 5 tags (3 ch + l + r)\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
+// ---- 场景 NOLOADSCEN：删掉 M2e-60 的接线 -----------------------------------
+// 唯一变量是 M2E60 段。删掉后 KAGParser 没有 loadScenario ⇒ 探针第二句撞
+// `Member "loadScenario" does not exist`。
+static int RunCaseNoLoadScen(const char *dir, const char *storage) {
+    const std::string skel = std::string(dir) + "/system/GalBoxKAGParser.tjs";
+    if (!Exists(skel))
+        return Fail("NOLOADSCEN fixture must keep the KAGParser skeleton", NULL);
+    {
+        std::ifstream f(skel.c_str());
+        std::string body((std::istreambuf_iterator<char>(f)),
+                         std::istreambuf_iterator<char>());
+        if (body.find("M2E60_BEGIN") != std::string::npos)
+            return Fail("NOLOADSCEN fixture must have the M2E60 section removed", NULL);
+        if (body.find("function loadScenario(storage)") != std::string::npos)
+            return Fail("NOLOADSCEN fixture still wires loadScenario", NULL);
+        for (const char *keep : {"function open(storage)", "function getNextTag"}) {
+            if (body.find(keep) == std::string::npos) {
+                std::printf("[m2h] NOLOADSCEN fixture lost '%s'\n", keep);
+                return Fail("NOLOADSCEN fixture lost the parser too (variable not unique)",
+                            NULL);
+            }
+        }
+    }
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the NOLOADSCEN fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the NOLOADSCEN fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("wire_probe.tjs", "global.__wireCode");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the NOLOADSCEN probe", NULL);
+    std::printf("[m2h] NOLOADSCEN -> %s\n", j);
+    if (Has(j, "\"ok\":true"))
+        return Fail("NOLOADSCEN control unexpectedly wired loadScenario", j);
+    const std::string fatal = StrField(j, "fatal");
+    if (fatal.find("Member \"loadScenario\" does not exist") == std::string::npos)
+        return Fail("NOLOADSCEN control did not reproduce the missing loadScenario", j);
+    std::printf("[m2h] NOLOADSCEN verdict: without M2e-60 MainWindow's loadScenario "
+                "hand-off is the exact missing member\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
 // ---- 场景 NOEVALSTORAGE：Scripts.evalStorage 原生方法缺失的负向对照（M2e-32）
 // 与前面所有 NOxxx 不同：evalStorage 是 C++ 原生方法，不在 TJS 骨架文件里，
 // 没法用 drop_marked/rm 夹具复现。改用宿主开关在**注册时**不挂载该方法 ——
@@ -3960,6 +4036,8 @@ int main(int argc, char **argv) {
     const char *noscguard = (argc > 55) ? argv[55] : "";
     const char *scn     = (argc > 56) ? argv[56] : "";
     const char *noscn   = (argc > 57) ? argv[57] : "";
+    const char *wire     = (argc > 58) ? argv[58] : "";
+    const char *nowire   = (argc > 59) ? argv[59] : "";
 
     if (std::strcmp(which, "A") == 0) {
         if (RunCaseA(game, storage) != 0) return 3;
@@ -4246,6 +4324,16 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "NOSCNPARSE") == 0) {
         if (RunCaseNoScnParse(noscn, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "SCNWIRE") == 0) {
+        if (RunCaseScnWire(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "NOLOADSCEN") == 0) {
+        if (RunCaseNoLoadScen(nowire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
