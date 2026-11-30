@@ -3546,6 +3546,59 @@ static int RunCaseNoClickSkip(const char *noclickskip, const char *storage) {
     return 0;
 }
 
+// ---- 场景 NOSCENARIOGUARD：删掉 getNextTag 的主场景守卫（M2e-58） ----------
+// 正向：A 场景 ok=true、lastTagName=l。负向唯一的变量是 M2E58_BEGIN/END 之间
+// 那一句 `if(!__isScenarioConductor()) return void;`。删掉它，队列又会把 ch 发给
+// AnimationConductor 的 KAGParser 骨架 —— 它的 onTag 走 AnimationLayer.tjs:288
+// 的 `owner[obj.tagname]`，owner 是 Layer 派生实例，没有 ch ⇒ 必须复现
+// run 46344775880 的 `Member "ch" does not exist`（fatal 里 file 空、行 1，
+// 就是「没有 scenario 可报的动画 Conductor」指纹）。
+// 若这条对照不再报 ch，说明 M2e-58 的守卫并不是真正解掉停点的原因。
+static int RunCaseNoScenarioGuard(const char *noscguard, const char *storage) {
+    if (!Exists(std::string(noscguard) + "/system/Config.tjs"))
+        return Fail("NOSCENARIOGUARD fixture missing Config.tjs", NULL);
+    const std::string skel = std::string(noscguard) + "/system/GalBoxKAGParser.tjs";
+    if (!Exists(skel))
+        return Fail("NOSCENARIOGUARD fixture must keep the KAGParser skeleton", NULL);
+    {
+        std::ifstream f(skel.c_str());
+        std::string body((std::istreambuf_iterator<char>(f)),
+                         std::istreambuf_iterator<char>());
+        if (body.find("M2E58_BEGIN") != std::string::npos)
+            return Fail("NOSCENARIOGUARD fixture must have the M2E58 section removed", NULL);
+        if (body.find("__isScenarioConductor()") != std::string::npos &&
+            body.find("if(!__isScenarioConductor())") != std::string::npos)
+            return Fail("NOSCENARIOGUARD fixture still calls the scenario guard", NULL);
+        for (const char *keep : {"class KAGParser", "function getNextTag",
+                                 "gp45Left", "clickskip"}) {
+            if (body.find(keep) == std::string::npos) {
+                std::printf("[m2h] NOSCENARIOGUARD fixture lost '%s'\n", keep);
+                return Fail("NOSCENARIOGUARD fixture lost unrelated KAGParser members",
+                            NULL);
+            }
+        }
+    }
+
+    galbox::XP3Archive arc;
+    char *j = RunChain(noscguard, storage, arc, kTagPathProbe);
+    if (!j) return Fail("cannot run the NOSCENARIOGUARD control", NULL);
+    DumpChain("NOSCENARIOGUARD", j);
+
+    if (StrField(j, "shim").find("M2E11_KAGPARSER_SKELETON") == std::string::npos)
+        return Fail("NOSCENARIOGUARD control lost the KAGParser skeleton tag", j);
+    if (Has(j, "\"ok\":true"))
+        return Fail("NOSCENARIOGUARD control unexpectedly completed the startup chain", j);
+    const std::string fatal = StrField(j, "fatal");
+    if (fatal.find("Member \"ch\" does not exist") == std::string::npos)
+        return Fail("NOSCENARIOGUARD control did not reproduce the ch gap — "
+                    "the scenario guard would not be the variable under test", j);
+
+    std::printf("[m2h] NOSCENARIOGUARD verdict: without the scenario guard the animated "
+                "Conductor receives the canned ch tag and stops at owner[\"ch\"]\n");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
 // ---- 场景 NOEVALSTORAGE：Scripts.evalStorage 原生方法缺失的负向对照（M2e-32）
 // 与前面所有 NOxxx 不同：evalStorage 是 C++ 原生方法，不在 TJS 骨架文件里，
 // 没法用 drop_marked/rm 夹具复现。改用宿主开关在**注册时**不挂载该方法 ——
@@ -3813,6 +3866,7 @@ int main(int argc, char **argv) {
     const char *noclearstack = (argc > 52) ? argv[52] : "";
     const char *nobringfront = (argc > 53) ? argv[53] : "";
     const char *noclickskip = (argc > 54) ? argv[54] : "";
+    const char *noscguard = (argc > 55) ? argv[55] : "";
 
     if (std::strcmp(which, "A") == 0) {
         if (RunCaseA(game, storage) != 0) return 3;
@@ -4084,6 +4138,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "NOCLICKSKIP") == 0) {
         if (RunCaseNoClickSkip(noclickskip, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "NOSCENARIOGUARD") == 0) {
+        if (RunCaseNoScenarioGuard(noscguard, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
