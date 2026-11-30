@@ -2872,7 +2872,9 @@ static int RunCaseNoTag44(const char *notag44, const char *storage) {
             return Fail("NOTAG44 fixture still declares the M2e-49 slot", NULL);
         if (body.find("%[\"tagname\" => \"clickskip\"") != std::string::npos)
             return Fail("NOTAG44 fixture still builds the clickskip tag object", NULL);
-        if (body.find("%[\"tagname\" => \"ch\"") != std::string::npos)
+        // 精确串：M2e-59 的解析器也发 %["tagname" => "ch", ...]，裸 "ch" 会误判。
+        if (body.find("%[\"tagname\" => \"ch\", \"text\" => \"A\"]") !=
+            std::string::npos)
             return Fail("NOTAG44 fixture still builds the ch tag object", NULL);
         if (body.find("%[\"tagname\" => \"l\"") != std::string::npos)
             return Fail("NOTAG44 fixture still builds the l tag object", NULL);
@@ -2935,7 +2937,9 @@ static int RunCaseNoTag45(const char *notag45, const char *storage) {
             return Fail("NOTAG45 fixture still declares the M2e-45 slot", NULL);
         if (body.find("var gp49Left") != std::string::npos)
             return Fail("NOTAG45 fixture still declares the M2e-49 slot", NULL);
-        if (body.find("%[\"tagname\" => \"ch\"") != std::string::npos)
+        // 精确串：M2e-59 的解析器也发 %["tagname" => "ch", ...]，裸 "ch" 会误判。
+        if (body.find("%[\"tagname\" => \"ch\", \"text\" => \"A\"]") !=
+            std::string::npos)
             return Fail("NOTAG45 fixture still builds the ch tag object", NULL);
         if (body.find("%[\"tagname\" => \"l\"") != std::string::npos)
             return Fail("NOTAG45 fixture still builds the l tag object", NULL);

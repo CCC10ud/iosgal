@@ -2201,7 +2201,8 @@ ok("RunCaseNoTag45" in m2h_test and
    "M2e-45：NOTAG45 负向对照存在且断言 probe==444（判断语句 + return Fail 连续文本）")
 ok('if (body.find("var gp45Left") != std::string::npos)\n'
    '            return Fail("NOTAG45 fixture still declares the M2e-45 slot' in m2h_test and
-   'if (body.find("%[\\"tagname\\" => \\"ch\\"") != std::string::npos)\n'
+   'if (body.find("%[\\"tagname\\" => \\"ch\\", \\"text\\" => \\"A\\"]") !=\n'
+   '            std::string::npos)\n'
    '            return Fail("NOTAG45 fixture still builds the ch tag object' in m2h_test and
    'if (body.find("%[\\"tagname\\" => \\"clickskip\\"") == std::string::npos)\n'
    '            return Fail("NOTAG45 fixture lost the clickskip tag object too' in m2h_test,
