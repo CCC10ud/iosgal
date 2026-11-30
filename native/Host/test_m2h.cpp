@@ -3787,6 +3787,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (global.__galboxOpenCalls > 0 ? 1000000 : 0)"
         " + (global.__galboxReadEmpty > 0 ? 400000 : 0)"
         " + (global.__galboxPlaceEmpty > 0 ? 800000 : 0)"
+        " + (global.__galboxNextCalls > 0 ? 2000000 : 0)"
+        " + (global.__galboxTagCount > 0 ? 4000000 : 0)"
+        " + (global.__galboxFirstBg > 0 ? 8000000 : 0)"
         " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)");
     GalBoxTJS2Uninstall();
     arc.close();

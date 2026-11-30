@@ -618,6 +618,9 @@ class KAGParser
 		try { global.__galboxOpenCalls = 0; } catch(e) {}
 		try { global.__galboxPlaceEmpty = 0; } catch(e) {}
 		try { global.__galboxReadEmpty = 0; } catch(e) {}
+		try { global.__galboxNextCalls = 0; } catch(e) {}
+		try { global.__galboxTagCount = 0; } catch(e) {}
+		try { global.__galboxFirstBg = 0; } catch(e) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
 		// AnimationLayer 的原生标签，不在 handler 表里。M3b 先把它们收成
 		// 空操作并记录最近一次参数，避免第一条 `l` 处理 LineBreak.asd 时
@@ -675,7 +678,22 @@ class KAGParser
 		// M2E61T —— 与 M2E61 同生共死（负向对照按同标记删除）
 		__installCompatTags();
 		// M2E59T_BEGIN
-		if(__scText !== void) return __scNextTag();
+		if(__scText !== void)
+		{
+			try { global.__galboxNextCalls = global.__galboxNextCalls + 1; } catch(e) {}
+			var tg = __scNextTag();
+			if(tg !== void)
+			{
+				try
+				{
+					if(global.__galboxTagCount == 0 && tg.tagname == "bg")
+						global.__galboxFirstBg = 1;
+					global.__galboxTagCount = global.__galboxTagCount + 1;
+				}
+				catch(e2) {}
+			}
+			return tg;
+		}
 		// M2E59T_END
 		// M2E44_BEGIN —— NOTAG44 负向对照按此标记整段删除
 		// one-shot 分支：把 gp44Left 从 0 翻到 1，返回最小 tag 字典。
