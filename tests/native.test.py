@@ -3524,6 +3524,12 @@ ok('scenario/macro.scn' in test_sh and
    '@macro name=pair' in test_sh,
    "M3b：构建脚本生成宏夹具")
 
+# ---- M3c：Layer.copyRect（.asd 序列的图像搬运面）---------------------------
+ok('// M2E64_BEGIN' in layer_shim and 'function copyRect(dx, dy, src, sx, sy, sw, sh, opa = 255)' in layer_shim,
+   "M3c：Layer 骨架有 copyRect（.asd 的 @copy 落到这里）")
+ok('Member \"macro\" does not exist' in m2h_test,
+   "M3c：REALPLAY 判据把 macro 停点也列为红")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

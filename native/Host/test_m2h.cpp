@@ -3782,6 +3782,11 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         fatal.find("タグ : bg") != std::string::npos) {
         return Fail("REALPLAY still stops at the bg tag (compat tag pack not installed)", j);
     }
+    // M3b：`l` 会去 loadScenario("system/LineBreak.asd")，那是宏定义文件。
+    // 宏没实现时停点就是 `Member "macro" does not exist`（run 46363267826）。
+    if (fatal.find("\"macro\"") != std::string::npos) {
+        return Fail("REALPLAY still stops at the macro tag (M3b macro support missing)", j);
+    }
     if (IntField(j, "scriptsRead") < 16)
         return Fail("REALPLAY did not read the official startup chain", j);
     if (Has(j, "\"ok\":true")) {

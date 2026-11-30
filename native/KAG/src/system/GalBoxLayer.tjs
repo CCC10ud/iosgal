@@ -160,6 +160,20 @@ class Layer
 	}
 	// M2E16_FILLRECT_END
 
+	// M2E64_BEGIN —— NOCOPYRECT 负向对照按此标记整段删除
+	// M3b 实测（run 46364628928 的 REALPLAY）：`l` → `system/LineBreak.asd` 的
+	// 宏展开后落到 `@copy …`，官方 handler 调的是 Layer 的原生 `copyRect`：
+	//     copyRect(dx, dy, src, sx, sy, sw, sh)     (AnimationLayer.tjs:691/1119)
+	// 骨架不做像素合成，只把调用收下来（源/目标矩形进 GalBoxVisual 的快照）。
+	// 参数给默认值：官方也有 7 参调用形态（无 opa）。
+	function copyRect(dx, dy, src, sx, sy, sw, sh, opa = 255)
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		try { GalBoxVisual.copyRect(_gid, dx, dy, sx, sy, sw, sh); } catch(e) {}
+	}
+	// M2E64_END
+
 	// M2E17_BEGIN —— NOCURSOR 负向对照按此标记整段删除
 	// 官方 LayerIntf.cpp 的**光标面**成员 cursor（tTVPCursorType）。
 	// 官方 GraphicLayer.tjs:56 定义 setDefaultCursor(c) { cursor = defaultCursor = c; }
