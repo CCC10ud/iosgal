@@ -2213,7 +2213,7 @@ ok("M2H_NOTAG45=\"$OUT/m2h_notag45\"" in test_sh and
 ok('drop_marked "$M2H_NOTAG44/system/GalBoxKAGParser.tjs" M2E45_BEGIN M2E45_END' in test_sh and
    'if grep -q "M2E45_BEGIN\\|var gp45Left" "$M2H_NOTAG44' in test_sh,
    "M2e-45：NOTAG44 夹具连带删 M2E45 段（不删的话链落到 ch tag，对照失效）")
-ok("if grep -qF '%[\"tagname\" => \"ch\"'" in test_sh,
+ok("if grep -qF '%[\"tagname\" => \"ch\", \"text\" => \"A\"]'" in test_sh,
    "M2e-45：夹具检查真的在查 ch 字典字面量（断言检查语句形态，非仅字样）")
 ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45" in test_sh,
    "M2e-45：场景循环 for 行加了 NOTAG45")
