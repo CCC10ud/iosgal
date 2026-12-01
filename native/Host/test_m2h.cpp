@@ -3927,7 +3927,13 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         // emb 真执行了内嵌表达式。
         " + (kag.mainConductor.__callCalls >= 1 && kag.mainConductor.__retCalls >= 1 ? 10000000000 : 0)"
         " + (kag.mainConductor.__jumpCalls >= 1 && kag.mainConductor.__jumpErrs == 0 ? 100000000000 : 0)"
-        " + (kag.mainConductor.__embCalls >= 1 && tf.__embHit == 1 ? 1000000000000 : 0)"
+        // M4c：emb 的双向证据 —— 成功的那条必须真的 eval 过
+        // （__embEvalOk 计数），失败的那条必须被记账且不中断链路
+        // （__embErrs 计数 + 错误信息里能看到哨兵函数名）。
+        " + (kag.mainConductor.__embCalls >= 2 && kag.mainConductor.__embEvalOk >= 1"
+        "   && kag.mainConductor.__embErrs >= 1 && tf.__embHit == 1"
+        "   && kag.mainConductor.__embErrExp.indexOf(\"__galboxBadEmb\") >= 0"
+        "   ? 1000000000000 : 0)"
         // M3l：真实尾部（*reset → [jump target=*first]）必须绕到循环保护才停，
         // 且跨 storage call 真的读了子剧本 —— 这两条是「播到终局」的证据。
         // M3m：sysjump 必须真把剧本切到 title（M3l 只能靠循环保护硬停），

@@ -1734,6 +1734,10 @@ ks = ('*first\n'
       '[bg storage="bg/never.png"]\n'
       '*after\n'
       '[emb exp="tf.__embHit = 1"]\n'
+      # M4c 负向哨兵：这个函数不存在，emb 必须「记账但不中断」。
+      # 判据同时要 __embEvalOk>=1 和 __embErrs>=1 —— 只验成功会漏掉
+      # 「失败被吞掉」这条路，只验失败又证明不了成功路径还在。
+      '[emb exp="tf.__galboxBadEmb()"]\n'
       '[bgm storage="bgm/tone.ogg" loop=true]\n'
       '[se storage="se/click.ogg"]\n'
       '[syshook name="first.init"]\n'

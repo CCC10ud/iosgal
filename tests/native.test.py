@@ -3763,6 +3763,19 @@ ok("REALUTF16" in _m4b_build.split("for M2H_CASE in")[1].split("; do")[0],
 ok("|REALUTF16|" in _m4b_build,
    "M4b：REALUTF16 已进 OK 判定清单（否则场景跑了也不算数）")
 
+
+# ---- M4c：emb 的执行结果可观测 --------------------------------------------
+_m4c = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m4c_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok("__embEvalOk" in _m4c and "__embErrExp" in _m4c,
+   "M4c：emb 分别记「eval 成功」和「失败表达式原文」")
+ok("__galboxBadEmb" in open("tools/build_tjs2_test.sh", encoding="utf-8").read(),
+   "M4c：夹具里有一个注定失败的 emb 哨兵")
+ok("__embEvalOk >= 1" in _m4c_cpp and "__embErrs >= 1" in _m4c_cpp,
+   "M4c：REALPLAY 的 emb 位要求成功与失败双向成立")
+ok("1111111111211111" in _m4c_cpp,
+   "M4c：REALPLAY 严格值仍是 16 位（只收紧语义、不动位结构）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

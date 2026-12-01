@@ -208,6 +208,17 @@ class KAGParser
 	var __embCalls = 0;
 	var __embErrs = 0;
 	var __embErrMsg = "";
+	// M4c：emb 的「成功」必须单独可数。此前只有 __embErrs，
+	// 于是「eval 静默成功但什么都没发生」和「eval 压根没跑」无法区分 ——
+	// 真实 first.ks 的宏载入正是靠 emb 里的 createCallConfigFile()，
+	// 一旦该函数不存在，整份宏就没载入，而当时的判据完全看不见。
+	var __embEvalOk = 0;
+	var __embSkipExp = 0;
+	// ⚠️ 实测结论：TJS2 抛出的 e.message 在「函数不存在」这类情况下是
+	// 通用串 `Unknown failure : FFFFFFFF`，**不含出错的表达式**。
+	// 所以失败现场必须自己记 —— 记不下这一条，真实剧本里
+	// `createCallConfigFile(...)` 挂掉时就完全无从定位。
+	var __embErrExp = "";
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -607,8 +618,21 @@ class KAGParser
 			if(nm == "emb")
 			{
 				__embCalls++;
-				try { if(t.exp !== void) Scripts.eval("" + t.exp); }
-				catch(e3) { __embErrs++; __embErrMsg = "" + e3.message; }
+				if(t.exp === void) __embSkipExp++;
+				else
+				{
+					try
+					{
+						Scripts.eval("" + t.exp);
+						__embEvalOk++;
+					}
+					catch(e3)
+					{
+						__embErrs++;
+						__embErrMsg = "" + e3.message;
+						__embErrExp = "" + t.exp;
+					}
+				}
 				continue;
 			}
 			return t;
