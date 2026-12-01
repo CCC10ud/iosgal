@@ -3854,6 +3854,47 @@ static int RunCaseRealTap(const char *dir) {
     return 0;
 }
 
+// ---- M4b：真实包里的 UTF-16 剧本真读 -------------------------------------
+// 这一条单独成场景，理由见 ⑨ 差距盘点「结构性发现 1」：真实 34 个 .ks
+// 全是 UTF-16LE + BOM，而此前所有 REALPLAY 夹具都是 cp932。解码层写了
+// BOM 分支（HostStreams.cpp:183），但没有任何测试踩过它。
+// 本场景不启动 KAG（避免 kag.process 抢跑 first.ks 混淆状态），只做三件事：
+//   1. 长度落在真实文件的区间（1280 字符，cp932 误解会得到明显别的数）
+//   2. ASCII 标记 createCallConfigFile 数得到 >=4 次（误解码会一次都找不到）
+//   3. 日文子串命中且没有 U+FFFD（证明真的按 UTF-16 解出来了，不是 latin1 兜底）
+static int RunCaseRealUtf16(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/utf16_probe.tjs"))
+        return Fail("REALUTF16 fixture missing utf16_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALUTF16 fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the REALUTF16 fixture", NULL);
+    // 表达式位（高→低）：长度区间 / ccf 次数 / 日文 / 无替换符 / 首行 / CR 数
+    char *j = GalBoxTJS2ExecScript(
+        "utf16_probe.tjs",
+        "(global.__u16Len >= 1200 && global.__u16Len <= 1400 ? 100000 : 0)"
+        " + (global.__u16Ccf >= 4 ? 10000 : 0)"
+        " + (global.__u16Jp == 1 ? 1000 : 0)"
+        " + (global.__u16Repl == 0 ? 100 : 0)"
+        " + (global.__u16Start.substring(0, 1) == \"[\" ? 10 : 0)"
+        " + (global.__u16Cr >= 30 ? 1 : 0)");
+
+    const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    long long len = j ? IntField(j, "probeValue") : 0;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALUTF16 probe", NULL);
+    std::printf("[m2h] REALUTF16 -> %s\n", j);
+    if (!fatal.empty() && fatal != "undefined")
+        return Fail("REALUTF16 threw while reading the real UTF-16 scenario", j);
+    if (len != 111111)
+        return Fail("REALUTF16: the real UTF-16 first.ks was not decoded as UTF-16LE "
+                    "(BOM branch of DecodeText is not effective)", j);
+    std::printf("[m2h] REALUTF16 verdict: real UTF-16LE scenario read with correct "
+                "length, ASCII markers, Japanese text and CRLF line endings\n");
+    return 0;
+}
+
 static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (!Exists(std::string(dir) + "/real_probe.tjs"))
         return Fail("REALPLAY fixture missing real_probe.tjs", NULL);
@@ -4580,6 +4621,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALTAP") == 0) {
         if (RunCaseRealTap(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALUTF16") == 0) {
+        if (RunCaseRealUtf16(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

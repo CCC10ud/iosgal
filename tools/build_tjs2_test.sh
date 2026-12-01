@@ -1774,6 +1774,91 @@ with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(ks)
 # M3j：被 call 的子剧本；最后一行必须是 [ret]，否则返回栈不还原。
+# M4b：真实包里的 .ks 是 **UTF-16LE + BOM**（34/34 全如此，见 ⑨ 差距盘点），
+# 而在此之前所有 REALPLAY 夹具都是 cp932 —— 也就是说「读真实剧本」这条
+# 链路从来没被测过。这里放一份 sysscn/first.ks 的真实内容（UTF-16LE），
+# 单独一个场景 REALUTF16 只做一件事：证明 DecodeText 的 BOM 分支真的生效，
+# 且日文没有变成乱码。内容和真实文件一致（注释、缩进、@ 行都保留）。
+real_ks = (
+    '[linemode]\n'
+    '\n'
+    '@loadplugin module=extrans.dll   cond=KAGConfigEnabled("extransEnabled",true)\n'
+    '@loadplugin module=extNagano.dll cond=KAGConfigEnabled("extNaganoEnabled")\n'
+    '\n'
+    '@if exp="!SystemConfig.referAppendVersion"\n'
+    '\t@call storage="version.ks"\n'
+    '@else\n'
+    '\t[emb escape=false exp="createCallConfigFile(\'version.ks\')"]\n'
+    '@endif\n'
+    '@nowait\n'
+    '@textwrite enabled=false\n'
+    '@beginskip skip=true\n'
+    '@if    exp="typeof tf.__origDebugLevel == \'undefined\' && System.getArgument(\'-debug\') != \'yes\'"\n'
+    '\t; マクロ読み込み時はデバッグログを無効に（長いと起動が遅くなるので）\n'
+    '\t@eval exp="tf.__origDebugLevel = tkdlNone, tf.__origDebugLevel <-> kag.debugLevel" \n'
+    '\t;@call storage="macro.ks"\n'
+    '\t[emb escape=false exp="createCallConfigFile(\'macro.ks\')"]\n'
+    '\t@eval exp="tf.__origDebugLevel <-> kag.debugLevel"\n'
+    '@else\n'
+    '\t;@call storage="macro.ks"\n'
+    '\t[emb escape=false exp="createCallConfigFile(\'macro.ks\')"]\n'
+    '@endif\n'
+    '@endskip\n'
+    '@cancelskip\n'
+    ';@call storage="custom.ks"\n'
+    '[emb escape=false exp="createCallConfigFile(\'custom.ks\')"]\n'
+    '@endnowait\n'
+    '@textwrite enabled=true\n'
+    '\n'
+    '*first\n'
+    '[syshook name="first.init"]\n'
+    '[syshook name="first.logo" cond=!SystemConfig.stopSkipOnMessageReceived]\n'
+    '[sysjump from="first" to="title"]\n'
+    '[s]\n'
+    '\n'
+    '*reset\n'
+    '[clearallmacro]\n'
+    ';[call storage="macro.ks"]\n'
+    '[emb escape=false exp="createCallConfigFile(\'macro.ks\')"]\n'
+    '[jump target=*first]\n'
+)
+_u16 = b'\xff\xfe' + real_ks.replace('\n', '\r\n').encode('utf-16-le')
+with open(os.path.join(root, 'scenario', 'utf16.ks'), 'wb') as f:
+    f.write(_u16)
+print('[tjs2] M4b real utf16 first.ks: %d bytes / %d chars' % (len(_u16), len(real_ks)))
+
+# M4b 探针：只做解码验证，**不启动 KAG**（一启动就会被 kag.process 抢去跑
+# first.ks，状态混在一起反而测不清编码）。global 在最外层写是有效的
+# （M3l 的 __galboxAutoAdvance 就是这么写的）。
+u16probe = (
+    'var t = Storages.readText("scenario/utf16.ks");\n'
+    'global.__u16Len = t.length;\n'
+    'var n = 0; var p = 0;\n'
+    'while(true)\n'
+    '{\n'
+    '    var q = t.indexOf("createCallConfigFile", p);\n'
+    '    if(q < 0) break;\n'
+    '    n++; p = q + 1;\n'
+    '}\n'
+    'global.__u16Ccf = n;\n'
+    'global.__u16Jp = (t.indexOf("マクロ読み込み") >= 0) ? 1 : 0;\n'
+    # TJS2 没有 String.fromCharCode（实测 Member "String" does not exist），
+    # U+FFFD 只能把字符本身写进探针源码（宿主按 UTF-8 读 tjs，能过）。
+    'global.__u16Repl = (t.indexOf("\ufffd") >= 0) ? 1 : 0;\n'
+    'global.__u16Start = t.substring(0, 10);\n'
+    'var cr = 0; var k = 0;\n'
+    'while(true)\n'
+    '{\n'
+    '    var q2 = t.indexOf("\\r", k);\n'
+    '    if(q2 < 0) break;\n'
+    '    cr++; k = q2 + 1;\n'
+    '}\n'
+    'global.__u16Cr = cr;\n'
+)
+with open(os.path.join(root, 'utf16_probe.tjs'), 'w',
+          encoding='utf-8', newline='') as f:
+    f.write(u16probe)
+
 with open(os.path.join(root, 'scenario', 'sub.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[se storage="se/click.ogg"]\n[ret]\n')
@@ -2045,12 +2130,12 @@ PYEOF
     # 负向对照就会假红。独立进程 => 每个场景都是干净首跑。
     # M2e-32：NOEVALSTORAGE 的夹具与 A 完全相同（evalStorage 是 C++ 原生方法，
     # 不在 TJS 骨架文件里），变量是宿主注册开关，由场景函数在进程内切换。
-    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY REALTAP MACRO XP3 LEAK LEAK2; do
+    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY REALTAP REALUTF16 MACRO XP3 LEAK LEAK2; do
       OUTPUT_M2H=$("$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN" 2>&1)
       diag_crash "M2h-$M2H_CASE" "$?" "$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN"
       echo "$OUTPUT_M2H" | sed 's/^/[tjs2]   /'
       case "$M2H_CASE" in
-        A|B|NOMENU|NOSTYLE|NOTIMER|NOFONT|NOKAGPARSER|NOASYNCTRIGGER|NODEBUGLEVEL|NOHITTYPE|NOHITTHRESHOLD|NOIMAGESIZE|NOSIZETOIMAGESIZE|NODRAWFACE|NOFILLRECT|NOCURSOR|NONAME|NOFOCUSABLE|NOSIZE|NOIMAGEMODIFIED|NOCOLORRECT|NOSHOWPARENTHINT|NOCURSORX|NOMIDI|NOWAVE|NOVIDEO|NOWINLEFT|NOPAUSED|NOPAN|NOMODE|NOEVALSTORAGE|NOVISIBLE|NOLOOP|NOFRAME|NOAUDIOSTREAM|NOSEGSTART|NOSEGEND|NOPERIOD|NORESINT|NOCURSTOR|NOCURLINE|NOGETNEXT|NOTAG44|NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|REALTAP|MACRO|XP3)
+        A|B|NOMENU|NOSTYLE|NOTIMER|NOFONT|NOKAGPARSER|NOASYNCTRIGGER|NODEBUGLEVEL|NOHITTYPE|NOHITTHRESHOLD|NOIMAGESIZE|NOSIZETOIMAGESIZE|NODRAWFACE|NOFILLRECT|NOCURSOR|NONAME|NOFOCUSABLE|NOSIZE|NOIMAGEMODIFIED|NOCOLORRECT|NOSHOWPARENTHINT|NOCURSORX|NOMIDI|NOWAVE|NOVIDEO|NOWINLEFT|NOPAUSED|NOPAN|NOMODE|NOEVALSTORAGE|NOVISIBLE|NOLOOP|NOFRAME|NOAUDIOSTREAM|NOSEGSTART|NOSEGEND|NOPERIOD|NORESINT|NOCURSTOR|NOCURLINE|NOGETNEXT|NOTAG44|NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|REALTAP|REALUTF16|MACRO|XP3)
           if ! echo "$OUTPUT_M2H" | grep -q "M2H_RESULT=OK"; then
             echo "[tjs2] 场景 $M2H_CASE 未通过"
             # M2e-32 诊断开关：一次跑完全部场景收集实测停点（判据校准用）。
@@ -2114,6 +2199,7 @@ PYEOF
     echo "[tjs2] M2e-55 自测通过（Layer.bringToFront 提到最前面 + NOBRINGTOFRONT 独立负向对照）"
     echo "[tjs2] M2e-56 自测通过（Layer.clickskip handler，段内 return 0 + NOCLICKSKIP 独立负向对照）"
     echo "[tjs2] M2e-12b 自测通过（内置 xp3 与目录夹具跑出同一条 trace、同一停点）"
+    echo "[tjs2] M4b 自测通过（真实 UTF-16LE first.ks 真读：长度/ASCII 标记/日文/CRLF）"
   else
     echo "[tjs2] M2e-5 自测链接失败:"; cat "$OUT/link_m2h.log"; exit 1
   fi

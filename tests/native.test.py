@@ -3746,6 +3746,23 @@ ok('if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }' in _m4_vc,
 ok('onKAGPlay' in _m4_gvc and 'playsKAG = true' in _m4_gvc,
    "M4a：游戏页有 KAG 真跑入口")
 
+
+# ---- M4b：真实包的 UTF-16 剧本真读 ----------------------------------------
+_m4b_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+_m4b_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok("utf16.ks" in _m4b_build and "utf-16-le" in _m4b_build,
+   "M4b：夹具里放了真实 UTF-16LE first.ks（不再只有 cp932）")
+ok("RunCaseRealUtf16" in _m4b_cpp and "REALUTF16" in _m4b_cpp,
+   "M4b：REALUTF16 场景专测 DecodeText 的 BOM 分支")
+ok("global.__u16Jp" in _m4b_build and "マクロ読み込み" in _m4b_build,
+   "M4b：判据要求日文子串命中（cp932 误读会一次都找不到）")
+ok("__u16Repl" in _m4b_build and "String.fromCharCode(" not in _m4b_build,
+   "M4b：U+FFFD 用字面量而不是 String.fromCharCode（TJS2 没有它）")
+ok("REALUTF16" in _m4b_build.split("for M2H_CASE in")[1].split("; do")[0],
+   "M4b：REALUTF16 已进构建循环")
+ok("|REALUTF16|" in _m4b_build,
+   "M4b：REALUTF16 已进 OK 判定清单（否则场景跑了也不算数）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
