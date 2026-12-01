@@ -3660,6 +3660,19 @@ ok('[call storage="scenario/sub.ks"]' in test_sh and '[jump target=*after]' in t
 ok('__callCalls >= 1 && kag.mainConductor.__retCalls >= 1' in m2h_test,
    "M3j：判据要求 call/ret 都真的走了一遍")
 
+
+# ---- M3k：快照增量（同 rev 不重发 base64）--------------------------------
+ok('mutable int lastSentRev = -1;' in bridge_cpp2 and 'rgbaOmitted' in bridge_cpp2,
+   "M3k：宿主记住上次发送的 rev，同图只发 rev")
+ok('if (L.imageRev == L.lastSentRev)' in bridge_cpp2,
+   "M3k：rev 相同走 rgbaOmitted 分支")
+ok('let rgbaOmitted: Bool?' in _vs_swift and 'if rgbaOmitted == true { return nil }' in _vs_swift,
+   "M3k：Swift 数据面识别省略像素，交给缓存")
+ok('omitted.rgbaOmitted == true' in _vt_swift and 'omitted.pixels == nil' in _vt_swift,
+   "M3k：Swift 判据验增量快照解析")
+ok('re-sent the image payload (M3k)' in m2h_test,
+   "M3k：REALPLAY 第二帧必须不再带 base64")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

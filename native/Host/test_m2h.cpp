@@ -3843,6 +3843,12 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
             // M3g：rev 让平台能判断「同一张图」，不必每帧重建纹理。
             if (sj.find("\"rev\":1") == std::string::npos)
                 return Fail("REALPLAY snapshot has no image rev (M3g)", j);
+            // M3k：第二帧不能再带 base64 —— 只发 rev + rgbaOmitted。
+            char *snap2 = GalBoxTJS2VisualSnapshot();
+            std::string sj2 = snap2 ? snap2 : "";
+            if (snap2) GalBoxTJS2Free(snap2);
+            if (sj2.find("\"rgbaOmitted\":true") == std::string::npos)
+                return Fail("REALPLAY second snapshot re-sent the image payload (M3k)", j);
         }
         std::printf("[m2h] REALPLAY verdict: official kag.process(\"first.ks\") "
                     "read the real scenario and the compat bg tag recorded bg/room.png\n");

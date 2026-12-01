@@ -1209,6 +1209,9 @@ struct VisualLayer {
     // M3g：每换一次图 rev+1，base64 只算一次（快照每帧都要，重算太贵）。
     int imageRev = 0;
     std::string imageB64;
+    // M3k：上一次已经发出去的 rev。相同就只发 rev，不发 base64。
+    // 快照遍历的是 const 引用，所以这个「已发送」标记必须 mutable。
+    mutable int lastSentRev = -1;
     bool hasImage() const { return imgW > 0 && imgH > 0 && !image.empty(); }
 };
 
@@ -1833,8 +1836,14 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
                 js << ",\"image\":{\"w\":" << L.imgW
                    << ",\"h\":" << L.imgH
                    << ",\"rev\":" << L.imageRev
-                   << ",\"storage\":\"" << JsonEscape(L.imagePath) << "\""
-                   << ",\"rgba\":\"" << L.imageB64 << "\"}";
+                   << ",\"storage\":\"" << JsonEscape(L.imagePath) << "\"";
+                if (L.imageRev == L.lastSentRev) {
+                    // M3k：同一张图不再重发 base64；平台按 rev 复用纹理。
+                    js << ",\"rgba\":\"\",\"rgbaOmitted\":true}";
+                } else {
+                    js << ",\"rgba\":\"" << L.imageB64 << "\"}";
+                    L.lastSentRev = L.imageRev;
+                }
             } else {
                 js << ",\"imageTooLarge\":true";
             }

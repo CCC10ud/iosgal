@@ -106,6 +106,14 @@ struct VisualSceneTest {
             check(px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255, "首像素 = 不透明红")
             check(px[12] == 255 && px[13] == 255 && px[14] == 255 && px[15] == 255, "末像素 = 不透明白")
         }
+        // M3k：增量快照只带 rev，不带 base64 —— 数据面必须能解出来，
+        // 且 pixels 为 nil（交给上层缓存复用）。
+        let omitted = VisualLayerImage(w: 2, h: 2, storage: "bg/room.png",
+                                       rgba: "", rev: 1, rgbaOmitted: true)
+        check(omitted.rgbaOmitted == true, "增量快照标记 rgbaOmitted")
+        check(omitted.pixels == nil, "省略像素时 pixels 为 nil（走缓存）")
+        check(omitted.rev == 1, "增量快照仍带 rev")
+
         // 半截数据必须被判废，不能画出一张错位的图
         let broken = VisualLayerImage(w: 2, h: 2, storage: nil, rgba: "AAAA")
         check(broken.pixels == nil, "长度不符的 base64 返回 nil")

@@ -51,19 +51,24 @@ struct VisualLayerImage: Decodable {
     let rgba: String
     /// M3g：宿主换图版本号。同 rev = 同一张图，平台可复用已建好的纹理。
     let rev: Int?
+    /// M3k：宿主判定「这张图上次已发过」，本次不带 base64。
+    let rgbaOmitted: Bool?
 
-    init(w: Int, h: Int, storage: String?, rgba: String, rev: Int? = nil) {
+    init(w: Int, h: Int, storage: String?, rgba: String, rev: Int? = nil,
+         rgbaOmitted: Bool? = nil) {
         self.w = w
         self.h = h
         self.storage = storage
         self.rgba = rgba
         self.rev = rev
+        self.rgbaOmitted = rgbaOmitted
     }
 
     var pixelCount: Int { max(0, w) * max(0, h) * 4 }
 
     /// base64 解出来的字节；长度不符就返回 nil（半截数据宁可不画）。
     var pixels: Data? {
+        if rgbaOmitted == true { return nil }   // M3k：本次没带像素，交给缓存
         guard w > 0, h > 0, let data = Data(base64Encoded: rgba) else { return nil }
         guard data.count == pixelCount else { return nil }
         return data
