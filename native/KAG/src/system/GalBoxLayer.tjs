@@ -395,6 +395,11 @@ class Layer
 			{
 				__imageLoads++;
 				setImageSize(GalBoxVisual.imageWidth(_gid), GalBoxVisual.imageHeight(_gid));
+				// M3g：图层框还没尺寸时按图幅撑开。官方 base 层在
+				// MainWindow 启动时已被 setImageSize(scWidth,scHeight) 撑满，
+				// 不会走到这里；只有 `image layer=...` 现建的层 width/height
+				// 还是 0，不撑开就会在平台上被裁成 0×0（画了也看不见）。
+				if(width <= 0 || height <= 0) setSizeToImageSize();
 			}
 			else
 			{

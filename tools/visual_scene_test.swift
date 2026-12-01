@@ -38,7 +38,7 @@ struct VisualSceneTest {
         {"window":{"width":1280.00,"height":720.00,"visible":true},"droppedOps":0,
          "layers":[
           {"id":1,"parent":-1,"left":0.00,"top":0.00,"width":1280.00,"height":720.00,"opacity":255,"visible":true,"seq":1,
-           "image":{"w":2,"h":2,"storage":"bg/room.png","rgba":"/wAA/wD/AP8AAP///////w=="},
+           "image":{"w":2,"h":2,"rev":1,"storage":"bg/room.png","rgba":"/wAA/wD/AP8AAP///////w=="},
            "ops":[{"kind":"fillRect","x":0.00,"y":0.00,"w":1280.00,"h":720.00,"color":1058848,"opacity":255}]},
           {"id":2,"parent":1,"left":160.00,"top":120.00,"width":960.00,"height":480.00,"opacity":255,"visible":true,"seq":2,
            "ops":[{"kind":"fillRect","x":0.00,"y":0.00,"w":960.00,"h":480.00,"color":2773098,"opacity":255},
@@ -99,6 +99,7 @@ struct VisualSceneTest {
         check(bgLayer.image?.w == 2 && bgLayer.image?.h == 2, "图像尺寸 2×2")
         check(bgLayer.image?.storage == "bg/room.png", "图像 storage 原名")
         check(bgLayer.image?.pixelCount == 16, "像素数 = w*h*4")
+        check(bgLayer.image?.rev == 1, "换图版本号 rev 解析")
         let pixels = bgLayer.image?.pixels
         check(pixels?.count == 16, "base64 解出 16 字节 RGBA")
         if let px = pixels {

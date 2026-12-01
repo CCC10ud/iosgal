@@ -1206,6 +1206,9 @@ struct VisualLayer {
     int imgW = 0, imgH = 0;
     std::string imagePath;
     std::vector<unsigned char> image;
+    // M3g：每换一次图 rev+1，base64 只算一次（快照每帧都要，重算太贵）。
+    int imageRev = 0;
+    std::string imageB64;
     bool hasImage() const { return imgW > 0 && imgH > 0 && !image.empty(); }
 };
 
@@ -1558,6 +1561,11 @@ public:
             L.imgH = img.h;
             L.imagePath = storage;
             L.image.swap(img.rgba);
+            ++L.imageRev;
+            L.imageB64.clear();
+            // M3g：只在换图时编码一次；快照直接复用。
+            if ((long long)L.imgW * (long long)L.imgH <= 4096LL * 4096LL)
+                L.imageB64 = Base64Encode(L.image.data(), L.image.size());
             ++gImagesDecoded;
             gLastImageError.clear();
             if (result) *result = tTJSVariant((tjs_int)1);
@@ -1824,8 +1832,9 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
             if (pixels <= 4096LL * 4096LL) {
                 js << ",\"image\":{\"w\":" << L.imgW
                    << ",\"h\":" << L.imgH
+                   << ",\"rev\":" << L.imageRev
                    << ",\"storage\":\"" << JsonEscape(L.imagePath) << "\""
-                   << ",\"rgba\":\"" << Base64Encode(L.image.data(), L.image.size()) << "\"}";
+                   << ",\"rgba\":\"" << L.imageB64 << "\"}";
             } else {
                 js << ",\"imageTooLarge\":true";
             }

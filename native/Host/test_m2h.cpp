@@ -3829,6 +3829,9 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
                 return Fail("REALPLAY snapshot carries no rgba payload (M3f)", j);
             if (sj.find("bg/room.png") == std::string::npos)
                 return Fail("REALPLAY snapshot lost the image storage name", j);
+            // M3g：rev 让平台能判断「同一张图」，不必每帧重建纹理。
+            if (sj.find("\"rev\":1") == std::string::npos)
+                return Fail("REALPLAY snapshot has no image rev (M3g)", j);
         }
         std::printf("[m2h] REALPLAY verdict: official kag.process(\"first.ks\") "
                     "read the real scenario and the compat bg tag recorded bg/room.png\n");

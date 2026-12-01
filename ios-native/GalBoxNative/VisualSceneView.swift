@@ -12,6 +12,9 @@ import UIKit
 final class VisualSceneView: UIView {
 
     private var scene: VisualScene?
+    /// M3g：按图层 id 缓存已装配的 UIImage。宿主每帧都重发 base64，
+    /// rev 不变就说明是同一张图，没必要再建一次 CGImage。
+    private var imageCache: [Int: (rev: Int, image: UIImage)] = [:]
     private let stage = UIView()
     private let hint = UILabel()
     private var stageSize: CGSize = .zero
@@ -58,7 +61,7 @@ final class VisualSceneView: UIView {
 
             // M3f：先铺本层位图（bg / 立绘），再叠 fillRect / drawText，
             // 与 KAG 的层内顺序一致（图是底的）。
-            if let img = layer.image, let ui = Self.image(from: img) {
+            if let img = layer.image, let ui = Self.cachedImage(for: layer, image: img, cache: &imageCache) {
                 let iv = UIImageView(frame: CGRect(origin: .zero, size: img.size))
                 iv.image = ui
                 iv.contentMode = .scaleToFill
@@ -105,6 +108,17 @@ final class VisualSceneView: UIView {
         stage.frame = CGRect(x: 0, y: 0, width: stageSize.width, height: stageSize.height)
         stage.transform = CGAffineTransform(scaleX: scale, y: scale)
         stage.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    /// M3g：rev 命中就复用，否则重建并写回缓存。
+    static func cachedImage(for layer: VisualLayer,
+                            image: VisualLayerImage,
+                            cache: inout [Int: (rev: Int, image: UIImage)]) -> UIImage? {
+        let rev = image.rev ?? 0
+        if let hit = cache[layer.id], hit.rev == rev { return hit.image }
+        guard let built = Self.image(from: image) else { return nil }
+        cache[layer.id] = (rev, built)
+        return built
     }
 
     /// M3f：宿主发来的 RGBA8888（直通 alpha）→ UIImage。

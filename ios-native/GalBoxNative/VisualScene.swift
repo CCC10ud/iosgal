@@ -49,6 +49,16 @@ struct VisualLayerImage: Decodable {
     let storage: String?
     /// w*h*4 字节 RGBA8888 的 base64。
     let rgba: String
+    /// M3g：宿主换图版本号。同 rev = 同一张图，平台可复用已建好的纹理。
+    let rev: Int?
+
+    init(w: Int, h: Int, storage: String?, rgba: String, rev: Int? = nil) {
+        self.w = w
+        self.h = h
+        self.storage = storage
+        self.rgba = rgba
+        self.rev = rev
+    }
 
     var pixelCount: Int { max(0, w) * max(0, h) * 4 }
 

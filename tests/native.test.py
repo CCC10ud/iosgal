@@ -3605,6 +3605,20 @@ ok('bgLayer.image?.pixelCount == 16' in _vt_swift and
 ok('snapshot carries no rgba payload' in m2h_test,
    "M3f：REALPLAY 判据检查快照里真有 rgba 与 storage")
 
+# ---- M3g：图像 rev 缓存 + 图层框按图幅撑开 --------------------------------
+ok('L.imageB64 = Base64Encode' in bridge_cpp2 and '++L.imageRev' in bridge_cpp2,
+   "M3g：base64 只在换图时算一次，rev 自增")
+ok('\"rev\":' in bridge_cpp2.replace('\\\"', '\\"') or 'imageRev' in bridge_cpp2,
+   "M3g：快照带 rev")
+ok('"\"rev\":1"' not in m2h_test and 'image rev (M3g)' in m2h_test,
+   "M3g：REALPLAY 要求快照有 rev")
+ok('if(width <= 0 || height <= 0) setSizeToImageSize();' in layer_shim,
+   "M3g：图层框为 0 时按图幅撑开（否则平台上画成 0×0）")
+ok('private var imageCache: [Int: (rev: Int, image: UIImage)]' in _vsview_swift and
+   'hit.rev == rev' in _vsview_swift,
+   "M3g：UIKit 层按层 id + rev 复用 UIImage")
+ok('bgLayer.image?.rev == 1' in _vt_swift,
+   "M3g：Swift 判据解析 rev")
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
