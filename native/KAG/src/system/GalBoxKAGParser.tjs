@@ -87,7 +87,10 @@ class KAGParser
 	}
 	// M2E60_END
 
-	function goToLabel() {}
+	// ⚠️ 这里曾有一个 `function goToLabel() {}` 空存根（M2e-62 之前占位）。
+	// TJS2 的类方法**取先定义的那个**，真实实现（M2E62 段）因此永远不生效：
+	// 实测 `[jump target=*after]` 里 goToLabel 返回 void → 标签跳转静默失灵。
+	// 删掉存根后 M2E62 的实现才是唯一一份。
 
 	// M2E40_BEGIN —— NORESINT 负向对照按此标记整段删除
 	// 官方 KAGParser 原生类的 resetInterrupt()：清除中断状态。官方
@@ -177,6 +180,19 @@ class KAGParser
 	var __ifErrs = 0;
 	var __ifErrMsg = "";
 	var __ifActive = 0;
+	// M3j：调用栈与流程计数
+	var __callStackDic = %[];
+	var __callDepth = 0;
+	var __callCalls = 0;
+	var __retCalls = 0;
+	var __callErrs = 0;
+	var __callErrMsg = "";
+	var __jumpCalls = 0;
+	var __jumpErrs = 0;
+	var __jumpErrMsg = "";
+	var __embCalls = 0;
+	var __embErrs = 0;
+	var __embErrMsg = "";
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -449,6 +465,45 @@ class KAGParser
 		}
 	}
 
+	// M3j：跨 storage 调用/返回。帧里存「原文本 + 原位置 + 原 storage」，
+	// ret 时整体还原 —— 位置必须精确还原到 call 标签**之后**，否则
+	// 返回后会重复执行 call 自身。
+	function __scPushCall(st)
+	{
+		var placed = st;
+		try
+		{
+			var pth = Storages.getPlacedPath(st);
+			if(typeof pth == "String" && pth != "") placed = pth;
+		}
+		catch(e) {}
+		if(!Storages.isExistentStorage(placed)) { __callErrs++; __callErrMsg = "no:" + st; return 0; }
+		var body = Storages.readText(placed);
+		if(typeof body != "String" || body == "") { __callErrs++; __callErrMsg = "empty:" + st; return 0; }
+		// ⚠️ TJS2 的 Array 没有 removeAt（实测 Member "removeAt" does not
+		// exist），用「字典 + 深度计数器」代替，弹栈只减深度、槽位留垃圾。
+		__callStackDic["" + __callDepth] = %["text" => __scText, "pos" => __scPos,
+			"storage" => curStorage, "line" => curLine];
+		__callDepth++;
+		__scText = body;
+		__scPos = 0;
+		curStorage = st;
+		curLine = 1;
+		return 1;
+	}
+
+	function __scPopCall()
+	{
+		if(__callDepth <= 0) return 0;
+		__callDepth--;
+		var f = __callStackDic["" + __callDepth];
+		__scText = f["text"];
+		__scPos = f["pos"];
+		curStorage = f["storage"];
+		curLine = f["line"];
+		return 1;
+	}
+
 	function __scNextTag()
 	{
 		while(true)
@@ -483,6 +538,49 @@ class KAGParser
 			if(nm == "endif")
 			{
 				if(__ifActive > 0) __ifActive--;
+				continue;
+			}
+			// M3j：call / ret / jump / emb —— 真剧本的流程骨架。
+			if(nm == "call")
+			{
+				__callCalls++;
+				var cst = (t.storage === void) ? "" : ("" + t.storage);
+				if(cst != "") this.__scPushCall(cst);
+				else { __callErrs++; __callErrMsg = "no-storage"; }
+				continue;
+			}
+			if(nm == "ret")
+			{
+				__retCalls++;
+				if(this.__scPopCall() == 0) return void;   // 栈空 = 整条调用链结束
+				continue;
+			}
+			if(nm == "jump")
+			{
+				__jumpCalls++;
+				var tg = (t.target === void) ? "" : ("" + t.target);
+				if(tg != "" && tg.substring(0, 1) == "*")
+				{
+					// ⚠️ 不能走 this.goToLabel()：Conductor 覆写了它（Conductor.tjs:317，
+					// 无参 + `super.goToLabel(...)` 转发），这个 build 里转发拿不到返回值
+					// （实测 hit=void），跳转静默失灵。改用解析器自己的标签扫描。
+					var hit = this.__scLabelPos(tg.substring(1));
+					if(typeof hit != "Object") { __jumpErrs++; __jumpErrMsg = "label:" + tg; }
+					else { __scPos = hit["pos"]; curLine = hit["line"]; }
+				}
+				else if(tg != "")
+				{
+					// 跨文件 jump：不压栈，直接换文本（KAG 的 jump 不返回）
+					// 跨文件 jump 不返回：压进去再立刻把深度减回来即可。
+					if(this.__scPushCall(tg) == 1) __callDepth--;
+				}
+				continue;
+			}
+			if(nm == "emb")
+			{
+				__embCalls++;
+				try { if(t.exp !== void) Scripts.eval("" + t.exp); }
+				catch(e3) { __embErrs++; __embErrMsg = "" + e3.message; }
 				continue;
 			}
 			return t;

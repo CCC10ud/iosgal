@@ -1714,6 +1714,11 @@ ks = ('*start\n'
       # bg/never.png，判据直接红 —— 光看「bg 正常」证明不了跳过是生效的。
       '[bg storage="bg/never.png"]\n'
       '[endif]\n'
+      '[call storage="scenario/sub.ks"]\n'
+      '[jump target=*after]\n'
+      '[bg storage="bg/never.png"]\n'
+      '*after\n'
+      '[emb exp="tf.__embHit = 1"]\n'
       '[bgm storage="bgm/tone.ogg" loop=true]\n'
       '[se storage="se/click.ogg"]\n'
       '[syshook name="first.init"]\n'
@@ -1748,6 +1753,10 @@ else:
 with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(ks)
+# M3j：被 call 的子剧本；最后一行必须是 [ret]，否则返回栈不还原。
+with open(os.path.join(root, 'scenario', 'sub.ks'), 'w',
+          encoding='cp932', newline='') as f:
+    f.write('[se storage="se/click.ogg"]\n[ret]\n')
 
 # M3d：官方 Config.tjs 里 `type` 默认是 MIDI（历史默认值），商业游戏/KAGEX
 # 一律用 Wave。夹具跟着改，否则 BGM 走 KAGMIDISoundBuffer，会去查 .mid 文件

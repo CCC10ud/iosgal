@@ -3795,7 +3795,12 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (kag.mainConductor.__compatNoops >= 7 ? 100000000 : 0)"
         // M3i：真分支必须执行（__ifCalls>=1），假分支必须被跳过
         // （__ifSkips>=1）—— 两条同时亮才算分支真的生效。
-        " + (kag.mainConductor.__ifCalls >= 1 && kag.mainConductor.__ifSkips >= 1 ? 1000000000 : 0)");
+        " + (kag.mainConductor.__ifCalls >= 1 && kag.mainConductor.__ifSkips >= 1 ? 1000000000 : 0)"
+        // M3j：call/ret 真走了（跨 storage 压栈还原），jump 真跳了标签，
+        // emb 真执行了内嵌表达式。
+        " + (kag.mainConductor.__callCalls >= 1 && kag.mainConductor.__retCalls >= 1 ? 10000000000 : 0)"
+        " + (kag.mainConductor.__jumpCalls >= 1 && kag.mainConductor.__jumpErrs == 0 ? 100000000000 : 0)"
+        " + (kag.mainConductor.__embCalls >= 1 && tf.__embHit == 1 ? 1000000000000 : 0)");
 
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3817,7 +3822,7 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 1111211111LL) {
+        if (rp != 1111111211111LL) {
             std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111: "
                         "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k/bg16x16(10M)/compat7(100M)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);

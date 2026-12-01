@@ -3582,8 +3582,8 @@ ok('typeof storage == "Object"' in layer_shim,
    "M3e：loadImages 同时吃 elm(字典) 与 storage(字符串) 两种官方调用形态")
 ok('e2.layer = (elm.layer === void) ? "base" : elm.layer' in kagparser_shim,
    "M3e：bg 补 layer=base 的 elm 代理（官方 getLayerFromElm 会解 void）")
-ok('1111211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
-   "M3e/M3h/M3i：REALPLAY 十位 1111211111 + 解码次数/失败数硬判据")
+ok('1111111211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
+   "M3e/M3h/M3i/M3j：REALPLAY 十三位 1111111211111 + 解码次数/失败数硬判据")
 ok("('bg', 'room.png')" in test_sh or "os.path.join(_bd, 'room.png')" in test_sh,
    "M3e：夹具生成 bg/room.png（官方 check.png，16x16）")
 
@@ -3642,6 +3642,23 @@ ok('__ifCalls >= 1 && kag.mainConductor.__ifSkips >= 1' in m2h_test,
    "M3i：判据要求真分支执行 + 假分支跳过同时成立")
 ok('bg/never.png' in test_sh,
    "M3i：假分支里放不存在的 bg 作负向哨兵")
+
+
+# ---- M3j：call/ret + jump target + emb -----------------------------------
+ok('function __scPushCall(st)' in kagparser_shim and 'function __scPopCall()' in kagparser_shim,
+   "M3j：跨 storage 调用有独立压栈/弹栈")
+ok('__callStackDic["" + __callDepth]' in kagparser_shim and '__callStack.removeAt' not in kagparser_shim,
+   "M3j：调用栈用字典+深度（TJS2 Array 没有 removeAt，实测踩过）")
+ok('this.__scLabelPos(tg.substring(1))' in kagparser_shim,
+   "M3j：jump 直接扫标签，绕开 Conductor.goToLabel 的覆写转发")
+ok('Conductor 覆写了它' in kagparser_shim,
+   "M3j：注释记录 goToLabel 覆写这个坑")
+ok('Scripts.eval("" + t.exp)' in kagparser_shim,
+   "M3j：emb 真执行内嵌表达式")
+ok('[call storage="scenario/sub.ks"]' in test_sh and '[jump target=*after]' in test_sh,
+   "M3j：夹具含 call 子剧本与标签跳转")
+ok('__callCalls >= 1 && kag.mainConductor.__retCalls >= 1' in m2h_test,
+   "M3j：判据要求 call/ret 都真的走了一遍")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
