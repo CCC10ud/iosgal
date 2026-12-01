@@ -939,7 +939,8 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         view.addSubview(column)
 
         for (icon, sel, label) in [("gearshape.fill", #selector(onSettings), "设置"),
-                                   ("photo.on.rectangle", #selector(onCGGallery), "CG 图库")] {
+                                   ("photo.on.rectangle", #selector(onCGGallery), "CG 图库"),
+                                   ("play.rectangle.fill", #selector(onKAGPlay), "KAG 真跑")] {
             let b = UIButton(type: .system)
             b.setImage(UIImage(systemName: icon), for: .normal)
             b.tintColor = .white
@@ -963,6 +964,17 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
         s.onChange = { [weak self] in self?.applySettings() }
         let nav = UINavigationController(rootViewController: s)
         nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
+    }
+
+    /// M4a：KAG 真跑。走官方 startup.tjs → Initialize.tjs → kag.process("first.ks")，
+    /// 画面来自宿主场景图（VisualSceneView），点击推进由 tjs2AdvanceTap 驱动。
+    /// 和本页的 .scn 播放是两条独立链路，M5 才做对比与合流。
+    @objc private func onKAGPlay() {
+        let vc = VisualSceneViewController()
+        vc.playsKAG = true
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .fullScreen
         present(nav, animated: true)
     }
 

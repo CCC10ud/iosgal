@@ -3731,6 +3731,21 @@ ok('RunCaseRealTap' in m2h_test and '1111111111211111LL' in m2h_test,
 ok('tjs2AdvanceTap' in _m3m_swift and 'tjs2SetRetainEngine' in _m3m_swift,
    "M3m：iOS 桥接暴露点击推进与保活开关")
 
+
+# ---- M4a：iOS 的 KAG 播放页（场景图渲染 + 点击推进）------------------------
+_m4_vc = open("ios-native/GalBoxNative/VisualSceneViewController.swift", encoding="utf-8").read()
+_m4_gvc = open("ios-native/GalBoxNative/GameViewController.swift", encoding="utf-8").read()
+ok('var playsKAG: Bool = false' in _m4_vc and 'private func startKAG()' in _m4_vc,
+   "M4a：预览页可切 KAG 真跑模式（不新开文件，免 pbxproj 登记）")
+ok('tjs2SetRetainEngine(true)' in _m4_vc and 'tjs2ExecStartup()' in _m4_vc,
+   "M4a：KAG 页启动官方 startup.tjs 并保活引擎")
+ok('@objc private func onPlayTap()' in _m4_vc and 'tjs2AdvanceTap()' in _m4_vc,
+   "M4a：点击 → advanceTap → 拉快照重绘")
+ok('if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }' in _m4_vc,
+   "M4a：关闭页面时释放引擎")
+ok('onKAGPlay' in _m4_gvc and 'playsKAG = true' in _m4_gvc,
+   "M4a：游戏页有 KAG 真跑入口")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

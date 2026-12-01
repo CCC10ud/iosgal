@@ -7,6 +7,14 @@ import UIKit
 
 final class VisualSceneViewController: UIViewController {
 
+    /// M4a：同一个页面两种用法。
+    ///  · false（默认）= M1b 场景图预览：跑纯 TJS 演示脚本，只看渲染对不对。
+    ///  · true = **KAG 真跑播放页**：跑官方 startup.tjs → Initialize.tjs →
+    ///    kag.process("first.ks")，保留引擎，点击走 `tjs2AdvanceTap()`。
+    /// 不新开文件而做模式开关，是因为 iOS 侧改文件必须手改 project.pbxproj，
+    /// 而没有 macOS runner 时新 Swift 文件无法本地编译验证 —— 少一处登记就少一次翻车。
+    var playsKAG: Bool = false
+
     private let sceneView = VisualSceneView()
     private let status = UILabel()
 
@@ -39,10 +47,68 @@ final class VisualSceneViewController: UIViewController {
             UIBarButtonItem(title: "刷新", style: .plain, target: self, action: #selector(loadDemo)),
             UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(dismissSelf))
         ]
-        loadDemo()
+        if playsKAG {
+            title = "KAG 真跑"
+            let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap))
+            sceneView.addGestureRecognizer(tap)
+            sceneView.isUserInteractionEnabled = true
+            startKAG()
+        } else {
+            loadDemo()
+        }
     }
 
-    @objc private func dismissSelf() { dismiss(animated: true) }
+    // MARK: - KAG playback (M4a)
+
+    /// 启动官方播放链路，并把引擎保活 —— 之后每次点击都在同一个引擎上推进。
+    /// startup.tjs 会递归加载 Initialize.tjs 与 KAG 系统脚本，必须后台跑。
+    private func startKAG() {
+        status.text = "正在启动 KAG 播放链路…"
+        GBEngineBridge.tjs2SetRetainEngine(true)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = GBEngineBridge.tjs2ExecStartup()
+            DispatchQueue.main.async { self?.applyKAG(result, prefix: "启动") }
+        }
+    }
+
+    @objc private func onPlayTap() {
+        // 点击也要放后台：一次推进包含 timerCallback 与场景图重算。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let tap = GBEngineBridge.tjs2AdvanceTap()
+            let snapshot = GBEngineBridge.visualSnapshotJSON()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let scene = snapshot.flatMap(VisualScene.decode) {
+                    let count = self.sceneView.load(scene)
+                    let tapText = (tap?["tap"] as? String) ?? "?"
+                    self.status.text = "\(count) 层 · \(tapText)"
+                } else {
+                    self.status.text = "场景图返回空（引擎可能已停止）"
+                }
+            }
+        }
+    }
+
+    private func applyKAG(_ result: [String: Any], prefix: String) {
+        if (result["ok"] as? Bool) != true {
+            status.text = "KAG \(prefix)失败：\((result["reason"] as? String) ?? (result["error"] as? String) ?? "未知")"
+        }
+        if let live = GBEngineBridge.visualSnapshotJSON(),
+           let scene = VisualScene.decode(live) {
+            let count = sceneView.load(scene)
+            let fatal = (result["fatal"] as? String) ?? ""
+            status.text = fatal.isEmpty
+                ? "KAG \(prefix) · \(count) 层 · 点画面继续"
+                : "KAG \(prefix) · \(count) 层 · \(fatal.prefix(60))"
+        } else if (result["ok"] as? Bool) != true {
+            _ = sceneView.load(nil)
+        }
+    }
+
+    @objc private func dismissSelf() {
+        if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }
+        dismiss(animated: true)
+    }
 
     /// 演示脚本是纯 TJS 调用（只碰 GalBoxVisual），毫秒级；为稳妥仍放后台，
     /// 避免以后脚本写长了卡主线程。
