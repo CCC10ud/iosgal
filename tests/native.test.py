@@ -840,8 +840,11 @@ ok("LEAK verdict" in m2h_test and "LEAK REPRODUCED" in m2h_test,
 ok("LEAK2" in m2h_test and "warmup" in m2h_test,
    "自测带「先跑一个抛异常的脚本」的变体（区分异常污染与多引擎问题）")
 # 每个场景必须独立进程 —— 否则前一个场景的污染会让负向对照假红。
-ok("for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3 LEAK LEAK2" in test_sh,
-   "构建脚本把六十二个场景拆成独立进程跑（五十四个负向对照 + 两个正向 A/B + SCNPARSE 解析 + SCNWIRE 接线 + GEO 几何诊断 + XP3 容器等价场景 + 两个泄漏诊断）")
+_m2h_for = [ln for ln in test_sh.splitlines() if ln.strip().startswith("for M2H_CASE in")][0]
+ok("NOLOADSCEN" in _m2h_for and "REALPLAY" in _m2h_for and "REALTAP" in _m2h_for
+   and "MACRO" in _m2h_for and "SCNWIRE" in _m2h_for,
+   "构建脚本把全部场景拆成独立进程跑（A/B + 50+ 负向对照 + SCNPARSE/SCNWIRE + "
+   "REALPLAY/REALTAP + MACRO/XP3 + 两个泄漏诊断）")
 
 # ---- M2e-6：UpdateConfig.tjs 配置升级路径（Pad + getLocalName + exec）----
 pad_shim = read("native/KAG/src/system/GalBoxPad.tjs")
@@ -2608,10 +2611,14 @@ ok('if grep -q "M2E54_BEGIN\\|function clearCallStack"' in test_sh and
    "M2e-54：NOCLEARSTACK 夹具检查真的在查 clearCallStack 段（检查语句形态）")
 ok('"$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK"' in test_sh,
    "M2e-54：m2h 调用参数加了 $M2H_NOCLEARSTACK")
-ok("NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
-   "M2e-54：场景循环 for 行加了 NOCLEARSTACK")
-ok("NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
-   "M2e-54：OK 判定清单加了 NOCLEARSTACK")
+ok("NOCLEARSTACK" in _m2h_for and "NOBRINGTOFRONT" in _m2h_for
+   and "NOCLICKSKIP" in _m2h_for and "NOCURLINE" in _m2h_for,
+   "M2e-54/55/56：场景循环 for 行含 NOCLEARSTACK/NOBRINGTOFRONT/NOCLICKSKIP")
+_m2h_okline = [ln for ln in test_sh.splitlines()
+               if ln.strip().startswith("A|B|NOMENU")][0]
+ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP" in _m2h_okline
+   and "REALPLAY|REALTAP" in _m2h_okline,
+   "M2e-54/55/56 + M3m：OK 判定清单含负向对照与 REALPLAY/REALTAP")
 ok("KAGParser.clearCallStack 清空调用栈" in test_sh,
    "M2e-54：构建脚本 M2e-54 文案同步")
 # 出包核验器第 43 条：断言整条判断语句的形态。
@@ -2702,9 +2709,9 @@ ok('if (Has(j, "\\"ok\\":true"))' in m2h_test,
    "M2e-58：负向对照先否掉 ok:true（守卫失效后链路不该走通）")
 ok('"$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT"' in test_sh,
    "M2e-55：m2h 调用参数加了 $M2H_NOBRINGTOFRONT")
-ok("NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
+ok("NOBRINGTOFRONT" in _m2h_for and "NOADJUSTGAMMA" in _m2h_for,
    "M2e-55：场景循环 for 行加了 NOBRINGTOFRONT")
-ok("NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
+ok("NOBRINGTOFRONT|NOCLICKSKIP" in _m2h_okline,
    "M2e-55：OK 判定清单加了 NOBRINGTOFRONT")
 ok("Layer.bringToFront 提到最前面" in test_sh,
    "M2e-55：构建脚本 M2e-55 文案同步")
@@ -2748,9 +2755,9 @@ ok('if grep -q "M2E56_BEGIN\\|function clickskip"' in test_sh and
    "M2e-56：NOCLICKSKIP 夹具检查真的在查 clickskip 段（检查语句形态）")
 ok('"$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP"' in test_sh,
    "M2e-56：m2h 调用参数加了 $M2H_NOCLICKSKIP")
-ok("NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY MACRO XP3" in test_sh,
+ok("NOCLICKSKIP" in _m2h_for and "NOSCENARIOGUARD" in _m2h_for,
    "M2e-56：场景循环 for 行加了 NOCLICKSKIP")
-ok("NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|MACRO|XP3" in test_sh,
+ok("NOCLICKSKIP|NOSCENARIOGUARD" in _m2h_okline,
    "M2e-56：OK 判定清单加了 NOCLICKSKIP")
 ok("Layer.clickskip handler" in test_sh,
    "M2e-56：构建脚本 M2e-56 文案同步")
@@ -3693,12 +3700,36 @@ ok('var beatMax = am == 1 ? 300 : 8;' in _m3l_bridge,
 ok("*reset" in _m3l_build and "[jump target=*first]" in _m3l_build,
    "M3l：夹具补真实尾部 *reset → [jump target=*first]")
 ok('111111111211111LL' in m2h_test, "M3l：REALPLAY 严格值 15 位")
-ok('__loopGuarded == 1' in m2h_test and '__callStorageLast == ' in m2h_test,
-   "M3l：判据同时要求回环保护与跨文件 call")
+ok('__callStorageLast == ' in m2h_test and '__sysjumpLoads >= 1' in m2h_test
+   and '__loopGuarded == 0' in m2h_test,
+   "M3l/M3m：判据要求跨文件 call + sysjump 切走，且不再靠循环保护硬停")
 ok('function operateRect(' in _m3l_lay and 'NOOPERATERECT' in _m3l_lay,
    "M3l：Layer 骨架补 operateRect（[r] 的 reline 路径）")
 ok('imageFailReason' in _m3l_bridge and 'imageFailReason' in m2h_test,
    "M3l：非 PNG 占位（LineBreak_a）与 bg 解码失败分开判")
+
+
+# ---- M3m：sysjump 真切剧本 + 引擎保活 + 点击推进 --------------------------
+_m3m_kp = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m3m_bridge = open("native/Host/HostBridge.cpp", encoding="utf-8").read()
+_m3m_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+_m3m_swift = open("ios-native/GalBoxNative/GBEngineBridge.h", encoding="utf-8").read()
+ok('__sysjumpLoads++' in _m3m_kp and 'this.open("scenario/" + to + ".ks")' in _m3m_kp,
+   "M3m：sysjump 真切剧本（清调用栈 + open 目标 ks）")
+ok('else if(nm == "sysjump")' in _m3m_kp and '"end"];' in _m3m_kp,
+   "M3m：sysjump 独立 handler、compat 包补 end")
+ok('tTJS *gRetainedEngine' in _m3m_bridge and 'GalBoxTJS2AdvanceTap' in _m3m_bridge,
+   "M3m：引擎可保活并暴露点击推进入口")
+ok('if (gRetainEngineAfterExec) {' in _m3m_bridge and 'ReleaseRetainedEngine()' in _m3m_bridge,
+   "M3m：保活开关默认关（65 场景不留引擎）")
+ok('kag.processGo()' in _m3m_bridge and 'kag.onPrimaryClick()' in _m3m_bridge,
+   "M3m：点击推进复用官方 processGo / onPrimaryClick")
+ok("'title.ks'" in _m3m_build and 'tap_probe.tjs' in _m3m_build and 'REALTAP' in _m3m_build,
+   "M3m：夹具补 title.ks 与不自动推进的点击夹具")
+ok('RunCaseRealTap' in m2h_test and '1111111111211111LL' in m2h_test,
+   "M3m：REALTAP 场景 + REALPLAY 16 位严格值")
+ok('tjs2AdvanceTap' in _m3m_swift and 'tjs2SetRetainEngine' in _m3m_swift,
+   "M3m：iOS 桥接暴露点击推进与保活开关")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

@@ -3768,6 +3768,92 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 //               也不在脚本里算：脚本结束时 idle pump 还没推进剧本）
 //   ok:false -> 允许后面还有别的缺口（eval/link/s……），但 fatal 里不能再出现
 //               bg 未知标签，且启动链必须读满 16 个脚本。
+// M3m：宿主侧「玩家点击」入口（定义在 HostBridge.cpp 末尾）。
+extern "C" char *GalBoxTJS2AdvanceTap(void);
+extern "C" void GalBoxTJS2SetRetainEngine(int on);
+
+// 从 {"ok":true,"tap":"ok|1->0|tags=12|st=first.ks"} 这种扁平串里取数字/字段。
+static int TapNumber(const std::string &tap, const char *key) {
+    const std::string k(key);
+    size_t p = tap.find(k);
+    if (p == std::string::npos) return -1;
+    p += k.size();
+    int v = 0;
+    bool any = false;
+    while (p < tap.size() && tap[p] >= '0' && tap[p] <= '9') {
+        v = v * 10 + (tap[p] - '0'); p++; any = true;
+    }
+    return any ? v : -1;
+}
+
+// REALTAP：不打开自动推进，剧本停在第一个 [s]；之后每次 AdvanceTap 等于
+// 玩家点一下。判据要求「点击数真的把剧情推走了」（tagCount 增长）并且
+// 最终通过 sysjump 切到 title.ks —— 这是真机上点击链路的等价验收。
+static int RunCaseRealTap(const char *dir) {
+    if (!Exists(std::string(dir) + "/tap_probe.tjs"))
+        return Fail("REALTAP fixture missing tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALTAP fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALTAP fixture", NULL);
+
+    GalBoxTJS2SetRetainEngine(1);
+    char *j0 = GalBoxTJS2ExecScript("tap_probe.tjs", "kag.mainConductor.__tagCount");
+    if (!j0) { GalBoxTJS2SetRetainEngine(0); GalBoxTJS2Uninstall(); arc.close();
+               return Fail("REALTAP startup returned nothing", NULL); }
+    const int tags0 = IntField(j0, "probeValue");
+    const std::string fatal0 = StrField(j0, "fatal");
+    GalBoxTJS2Free(j0);
+    std::printf("[m2h] REALTAP startup: tags=%d fatal=%.60s\n", tags0, fatal0.c_str());
+    if (!fatal0.empty())
+        return Fail("REALTAP startup threw before the first stop", NULL);
+
+    // 引擎必须保活，否则下面每次 tap 都是空转。
+    {
+        char *probe = GalBoxTJS2AdvanceTap();
+        std::string t = probe ? probe : "";
+        if (probe) GalBoxTJS2Free(probe);
+        if (t.find("no retained engine") != std::string::npos) {
+            GalBoxTJS2SetRetainEngine(0); GalBoxTJS2Uninstall(); arc.close();
+            return Fail("REALTAP lost the engine between calls", NULL);
+        }
+        int tg = TapNumber(t, "tags=");
+        if (tg < 0) {
+            GalBoxTJS2SetRetainEngine(0); GalBoxTJS2Uninstall(); arc.close();
+            return Fail("REALTAP tap result has no tag count", NULL);
+        }
+        std::printf("[m2h] REALTAP tap#0 -> %.120s\n", t.c_str());
+    }
+
+    int tagsMax = tags0;
+    bool reachedTitle = false;
+    std::string lastTap;
+    for (int i = 0; i < 40; i++) {
+        char *tj = GalBoxTJS2AdvanceTap();
+        lastTap = tj ? tj : "";
+        if (tj) GalBoxTJS2Free(tj);
+        const int tg = TapNumber(lastTap, "tags=");
+        if (tg > tagsMax) tagsMax = tg;
+        if (lastTap.find("title.ks") != std::string::npos) { reachedTitle = true; break; }
+        if (lastTap.find("beat:") != std::string::npos ||
+            lastTap.find("advance:") != std::string::npos) break;
+    }
+    std::printf("[m2h] REALTAP after taps: tags=%d (start %d) title=%d last=%.140s\n",
+                tagsMax, tags0, reachedTitle ? 1 : 0, lastTap.c_str());
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+
+    if (tagsMax < tags0 + 3)
+        return Fail("REALTAP: tapping did not move the scenario forward", NULL);
+    if (!reachedTitle)
+        return Fail("REALTAP: tapping never reached title.ks (sysjump not driven by clicks)", NULL);
+    std::printf("[m2h] REALTAP verdict: clicks advanced the KAG scenario and sysjump "
+                "carried it to title.ks\n");
+    return 0;
+}
+
 static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (!Exists(std::string(dir) + "/real_probe.tjs"))
         return Fail("REALPLAY fixture missing real_probe.tjs", NULL);
@@ -3784,7 +3870,7 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 100000 : 0)"
         " + (kag.mainConductor.__bgCalls > 0 ? 10000 : 0)"
         " + (kag.mainConductor.__tagCount > 0 ? 1000 : 0)"
-        " + (kag.mainConductor.curStorage == \"first.ks\" ? 100 : 0)"
+        " + (kag.mainConductor.curStorage.indexOf(\"title.ks\") >= 0 ? 100 : 0)"
         " + (kag.mainConductor.__openCalls > 0 ? 10 : 0)"
         " + (kag.mainConductor.__nextCalls > 1 ? 1 : 0)"
         " + (kag.mainConductor.__bgmPlaying == \"bgm/tone.ogg\" ? 1000000 : 0)"
@@ -3803,7 +3889,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (kag.mainConductor.__embCalls >= 1 && tf.__embHit == 1 ? 1000000000000 : 0)"
         // M3l：真实尾部（*reset → [jump target=*first]）必须绕到循环保护才停，
         // 且跨 storage call 真的读了子剧本 —— 这两条是「播到终局」的证据。
-        " + (kag.mainConductor.__loopGuarded == 1 ? 10000000000000 : 0)"
+        // M3m：sysjump 必须真把剧本切到 title（M3l 只能靠循环保护硬停），
+        // 而且**不能**是硬停收尾 —— 两条一起亮才叫「按真实语义走掉」。
+        " + (kag.mainConductor.__sysjumpLoads >= 1 && kag.mainConductor.__sysjumpErrs == 0 ? 10000000000000 : 0)"
+        " + (kag.mainConductor.__loopGuarded == 0 ? 1000000000000000 : 0)"
         " + (kag.mainConductor.__callStorageLast == \"scenario/sub.ks\" ? 100000000000000 : 0)");
 
     GalBoxTJS2Uninstall();
@@ -3826,8 +3915,8 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 111111111211111LL) {
-            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111111211111: "
+        if (rp != 1111111111211111LL) {
+            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 1111111111211111: "
                         "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k/bg16x16(10M)/compat7(100M)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);
         }
@@ -4486,6 +4575,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "MACRO") == 0) {
         if (RunCaseMacro(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALTAP") == 0) {
+        if (RunCaseRealTap(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

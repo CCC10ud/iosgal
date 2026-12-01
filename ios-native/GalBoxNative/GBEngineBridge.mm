@@ -559,6 +559,27 @@ static std::string lowerAscii(std::string s) {
 #endif
 }
 
++ (void)tjs2SetRetainEngine:(BOOL)on {
+#if defined(GALBOX_HAS_TJS2)
+    GalBoxTJS2SetRetainEngine(on ? 1 : 0);
+#endif
+}
+
++ (nullable NSDictionary<NSString *, id> *)tjs2AdvanceTap {
+#if defined(GALBOX_HAS_TJS2)
+    char *json = GalBoxTJS2AdvanceTap();
+    if (!json) return @{@"ok": @NO, @"reason": @"点击推进返回空结果"};
+    NSString *text = [NSString stringWithUTF8String:json] ?: @"";
+    GalBoxTJS2Free(json);
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [parsed isKindOfClass:[NSDictionary class]] ? parsed
+                                                      : @{@"ok": @NO, @"raw": text};
+#else
+    return @{@"ok": @NO, @"reason": @"本包未链接 iOS TJS2（GALBOX_HAS_TJS2 未定义）"};
+#endif
+}
+
 + (NSDictionary<NSString *, id> *)tjs2ExecStartup {
 #if defined(GALBOX_HAS_TJS2)
     if (!gPackageOpen)

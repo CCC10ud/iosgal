@@ -94,6 +94,17 @@ NS_ASSUME_NONNULL_BEGIN
 // nil when the app was built without TJS2 or the snapshot cannot be built.
 + (nullable NSString *)visualSnapshotJSON NS_SWIFT_NAME(visualSnapshotJSON());
 
+// M3m: keep the TJS2 engine alive after tjs2ExecStartup so the player can
+// advance the scenario with taps. Must be turned off (or the engine is
+// released) before the package is closed; the engine is per-process state.
++ (void)tjs2SetRetainEngine:(BOOL)on NS_SWIFT_NAME(tjs2SetRetainEngine(_:));
+
+// M3m: one player tap on the KAG playback path. Advances the same retained
+// engine (mWait -> onPrimaryClick, mStop/[s] -> processGo) and runs a few
+// timer beats so the scene graph is up to date when the caller redraws.
+// Returns {"ok":bool,"tap":"ok|1->0|tags=26|st=scenario/title.ks"}.
++ (nullable NSDictionary<NSString *, id> *)tjs2AdvanceTap NS_SWIFT_NAME(tjs2AdvanceTap());
+
 // Milestone 1b: run the built-in demo script (pure GalBoxVisual calls, no KAG
 // skeleton) and return {"ok":bool,"snapshot":json,"reason":string}. Works even
 // when no package is open, so the renderer has real data to draw.

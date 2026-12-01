@@ -196,6 +196,13 @@ class KAGParser
 	var __loopGuarded = 0;
 	// M3l：跨 storage call 实际读进来的那一份（真剧本是 version.ks）
 	var __callStorageLast = "";
+	// M3m：sysjump 真实现。真实 first.ks 靠 `[sysjump from="first" to="title"]`
+	// 切到标题页走掉 —— M3l 之前它只是记录型空操作，所以只能靠循环保护硬停。
+	var __sysjumpCalls = 0;
+	var __sysjumpLoads = 0;
+	var __sysjumpErrs = 0;
+	var __sysjumpErrMsg = "";
+	var __sysjumpTo = "";
 	var __jumpErrs = 0;
 	var __jumpErrMsg = "";
 	var __embCalls = 0;
@@ -873,7 +880,8 @@ class KAGParser
 		// 「タグ/マクロ X は存在しません」而中断整链。
 		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
-			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call"];
+			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call",
+							"end"];
 		var i = 0;
 		while(i < names.count)
 		{
@@ -926,9 +934,52 @@ class KAGParser
 						__macroDic = %[];
 						return 0;
 					} incontextof this;
+				// M3m：`[end]` 不在官方 KAG3 核心 handler 表里（getHandlers 无 end），
+				// 但它是商业脚本最常见的收尾标签 —— 官方 KAG 里由 KAGEX/游戏侧
+				// 宏提供。sysjump 真接通后第一次执行到 title.ks 的 [end] 就撞
+				// 「タグ/マクロ "end" は存在しません」。语义按「结束当前剧本」处理：
+				// 清调用栈 + 把位置推到文本末尾，下一拍 getNextTag 返回 void，
+				// Conductor 走正常终止路径（timer 关、status=mStop）。
+				else if(nm == "end")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "end";
+						__callDepth = 0;
+						if(typeof __scText == "String") __scPos = __scText.length;
+						return 0;
+					} incontextof this;
+				// M3m：`[sysjump from="…" to="…"]` = 系统级跳转（换剧本、清调用栈）。
+				// 官方语义里 from 只是「你从哪来」的标记，真正起作用的是 to：
+				// 切到 `scenario/<to>.ks` 并从头执行。KAG 里 sysjump 不返回，
+				// 所以这里顺手把调用栈清空（否则 title 里的 [ret] 会回到首屏）。
+				else if(nm == "sysjump")
+					h[nm] = function(elm) {
+						__sysjumpCalls++;
+						__compatNoops++;
+						__compatLast = "sysjump";
+						var to = (elm.to === void) ? "" : "" + elm.to;
+						__sysjumpTo = to;
+						if(to == "") { __sysjumpErrs++; __sysjumpErrMsg = "no-to"; return 0; }
+						try
+						{
+							__callDepth = 0;
+							__callStackDic = %[];
+							this.open("scenario/" + to + ".ks");
+							// open() 只在读到非空文本时才算成功
+							if(typeof __scText == "String" && __scText != "")
+								__sysjumpLoads++;
+							else { __sysjumpErrs++; __sysjumpErrMsg = "empty:" + to; }
+						}
+						catch(e)
+						{
+							__sysjumpErrs++;
+							__sysjumpErrMsg = "" + e.message;
+						}
+						return 0;
+					} incontextof this;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"
 					|| nm == "skip" || nm == "endskip" || nm == "cancelskip"
-					|| nm == "syshook" || nm == "sysjump" || nm == "emb"
+					|| nm == "syshook" || nm == "emb"
 					|| nm == "call")
 					h[nm] = function(elm) {
 						// 语义上都是「模式开关 / 外部调用 / 钩子」：骨架不做

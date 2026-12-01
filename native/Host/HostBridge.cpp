@@ -454,6 +454,18 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
 // 官方实现在 kirikiri2/src/core/base/ScriptMgnIntf.cpp（绑 tp_stub / Windows）。
 // 这里给最小 iOS 实现：从宿主读脚本 → 交给同一个 tTJS 递归执行。
 tTJS *gActiveEngine = nullptr;
+// M3m：引擎保活。ExecScript 原先每次 new + Release —— 剧情跑完就整锅丢掉，
+// 真机上「玩家点击 → 继续」根本无处可推。这里允许调用方显式要求保活，
+// 之后由 GalBoxTJS2AdvanceTap() 在**同一个引擎**上推进一拍。
+// 默认关：夹具要连跑 65 个场景，留 65 个引擎会把内存吃光。
+tTJS *gRetainedEngine = nullptr;
+bool gRetainEngineAfterExec = false;
+
+static void ReleaseRetainedEngine() {
+    if (!gRetainedEngine) return;
+    try { gRetainedEngine->Release(); } catch (...) {}
+    gRetainedEngine = nullptr;
+}
 // gLastScriptError 已上移到诊断状态区（MakeExecResult 要读它）。
 unsigned gExecStorageCalls = 0;      // 成功执行完的次数（gExecStorageAttempts 见上方）
 
@@ -1812,7 +1824,10 @@ extern "C" int GalBoxTJS2Install(void *archive, const char *storageRoot,
     return galbox::host::IsInstalled() ? 1 : 0;
 }
 
-extern "C" void GalBoxTJS2Uninstall(void) { galbox::host::Uninstall(); }
+extern "C" void GalBoxTJS2Uninstall(void) {
+    ReleaseRetainedEngine();
+    galbox::host::Uninstall();
+}
 
 extern "C" char *GalBoxTJS2VisualSnapshot(void) {
     std::vector<const VisualLayer *> list;
@@ -2048,6 +2063,8 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
     // 每次执行入口脚本都视为一次全新启动：官方 Initialize.tjs 会重新
     // addAutoPath，不沿用上一次诊断运行的路径表。
     galbox::host::ClearAutoPaths();
+    // 新入口脚本 = 全新启动；上一次保活的引擎（若有）先放掉。
+    ReleaseRetainedEngine();
     gActiveEngine = nullptr;
     gLastScriptError.clear();
     gExecStorageCalls = 0;
@@ -2303,8 +2320,15 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
     }
     ClearEngineScopedDiagnostics();
     if (engine) {
-        try { engine->Release(); }
-        catch (...) { if (reason.empty()) reason = "tTJS::Release threw"; }
+        if (gRetainEngineAfterExec) {
+            // 保活：不 Release，交给 AdvanceTap 继续用。
+            ReleaseRetainedEngine();
+            gRetainedEngine = engine;
+            engine = nullptr;
+        } else {
+            try { engine->Release(); }
+            catch (...) { if (reason.empty()) reason = "tTJS::Release threw"; }
+        }
     }
     gActiveEngine = nullptr;
 
@@ -2314,4 +2338,57 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
     return DupString(MakeExecResult(ok, reason.c_str(), entryName,
                                     probeExpression, probeValue,
                                     readDelta, gExecStorageCalls));
+}
+
+// M3m：外部点击推进。pre-setup（SetRetainEngine(1) + ExecScript）之后，
+// 每次玩家点击调用一次：等到 mWait 用官方 onPrimaryClick（内部 trigger('click')），
+// 停在 mStop（[s]）用 kag.processGo()，然后补 8 拍让画面跟上。
+extern "C" void GalBoxTJS2SetRetainEngine(int on) {
+    gRetainEngineAfterExec = on != 0;
+    if (!gRetainEngineAfterExec) ReleaseRetainedEngine();
+}
+
+extern "C" char *GalBoxTJS2AdvanceTap(void) {
+    if (!gRetainedEngine) {
+        static const char *kNone = "{\"ok\":false,\"reason\":\"no retained engine\"}";
+        return DupString(kNone);
+    }
+    std::string tap;
+    try {
+        static const char *kTapSnippet =
+            "global.__galbox_tap = \"\";\n"
+            "if((typeof global.kag) != \"undefined\") {\n"
+            " var before = kag.conductor.status;\n"
+            " try {\n"
+            "  if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
+            "  else if(before != kag.conductor.mRun) kag.processGo();\n"
+            " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
+            " var b = 0;\n"
+            " while(b < 8 && kag.conductor.status != 0) {\n"
+            "  try { kag.conductor.timerCallback(); }\n"
+            "  catch(e2) { global.__galbox_tap = \"beat:\" + e2.message; break; }\n"
+            "  b++;\n"
+            " }\n"
+            " var st = \"\";\n"
+            " try { st = kag.mainConductor.curStorage; } catch(e3) { st = \"?\"; }\n"
+            " global.__galbox_tap = (global.__galbox_tap == \"\" ? \"ok\" : global.__galbox_tap)\n"
+            "  + \"|\" + before + \"->\" + kag.conductor.status\n"
+            "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
+            "  + \"|st=\" + st;\n"
+            "}\n";
+        std::wstring w = Utf8ToWide(kTapSnippet);
+        gRetainedEngine->ExecScript(w.c_str(), NULL, NULL, TJS_W("m3m-tap"), 0);
+        tTJSVariant r;
+        gRetainedEngine->EvalExpression(TJS_W("global.__galbox_tap"), &r, NULL,
+                                        TJS_W("m3m-tap-read"), 0);
+        ttstr s(r);
+        tap = WideToUtf8(s.c_str());
+    } catch (...) {
+        CaptureCurrentException();
+        tap = "tap threw";
+    }
+    std::string out = "{\"ok\":true,\"tap\":\"";
+    out += JsonEscape(tap.c_str());
+    out += "\"}";
+    return DupString(out.c_str());
 }
