@@ -1684,6 +1684,8 @@ with open(os.path.join(root, 'wire_probe.tjs'), 'w',
 # Initialize.tjs:279 会真的 process("first.ks")。
 real = (
     'global.__galboxAutoLoad = 1;\n'
+    # M3l：headless 点击推进开关（真机不设，见 HostBridge 的 idle pump 注释）
+    'global.__galboxAutoAdvance = 1;\n'
     'Scripts.execStorage("startup.tjs");\n'
 )
 with open(os.path.join(root, 'real_probe.tjs'), 'w',
@@ -1697,7 +1699,12 @@ with open(os.path.join(root, 'real_probe.tjs'), 'w',
 # linemode / textwrite / beginskip / skip / endskip / cancelskip /
 # clearallmacro / syshook / sysjump）。表达式的 if/else、外部 call storage、
 # loadplugin 依赖插件与整包，先不进夹具，留给后续里程碑。
-ks = ('*start\n'
+# M3l：真实 first.ks 的尾部不是 [end]，而是 `*reset` → `[clearallmacro]` →
+# `[jump target=*first]`：首屏播完会回到开头重跑。真实游戏靠
+# `[sysjump from="first" to="title"]` 先切到标题页走掉；本版 sysjump 仍是
+# 记录型空操作，所以回环会真的绕圈 —— 由解析器的循环保护在第 8 次跳转时收停，
+# 判据据此证明「剧本能被播到终局而不是卡死在半路」。
+ks = ('*first\n'
       '[linemode]\n'
       '[textwrite enabled=false]\n'
       '[beginskip skip=true]\n'
@@ -1726,6 +1733,11 @@ ks = ('*start\n'
       'ゆず「おはよう」[l]\n'
       '[r]\n'
       '[wait time=100]\n'
+      '[sysjump from="first" to="title"]\n'
+      '[s]\n'
+      '*reset\n'
+      '[clearallmacro]\n'
+      '[jump target=*first]\n'
       '[end]\n')
 import shutil
 # M3d：bgm/se 夹具用现成的 audio-tone.ogg（仓库 dist/fixtures），

@@ -178,6 +178,25 @@ class Layer
 	}
 	// M2E64_END
 
+	// M3l_BEGIN —— NOOPERATERECT 负向对照按此标记整段删除
+	// 真实 first.ks 第 23 行是 `[r]`（改行）。此前从未执行到 —— 一直停在
+	// 开头的 `[s]`。打开 headless 自动推进后第一次撞上：
+	//   MessageLayer.reline → processReturn → `operateRect(...)`（MessageLayer.tjs:991）
+	// `operateRect` 在整个 KAG 脚本里**没有任何定义**，它是官方 LayerIntf.cpp
+	// 的原生静态方法（Layer_operateRect），同时也是 KAGLayer.tjs:392
+	// `global.Layer.operateRect(...)` 的静态调用目标。签名：
+	//   operateRect(dx, dy, dst, sx, sy, sw, sh, mode = 0, opacity = 255)
+	// 骨架不合成像素，只收下矩形搬运请求（几何进 GalBoxVisual 快照）。
+	var __opRectCalls = 0;
+	function operateRect(dx, dy, dst, sx = 0, sy = 0, sw = 0, sh = 0, mode = 0, opa = 255)
+	{
+		// 宿主目前没有像素合成面（GalBoxVisual 只有 fillRect/drawText/图像），
+		// 这里只记账、不改状态，保证 reline/描边路径不抛。
+		__opRectCalls++;
+		return 0;
+	}
+	// M3l_END
+
 	// M2E17_BEGIN —— NOCURSOR 负向对照按此标记整段删除
 	// 官方 LayerIntf.cpp 的**光标面**成员 cursor（tTVPCursorType）。
 	// 官方 GraphicLayer.tjs:56 定义 setDefaultCursor(c) { cursor = defaultCursor = c; }

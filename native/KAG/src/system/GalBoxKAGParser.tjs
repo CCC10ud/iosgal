@@ -188,6 +188,14 @@ class KAGParser
 	var __callErrs = 0;
 	var __callErrMsg = "";
 	var __jumpCalls = 0;
+	// M3l：真实 first.ks 尾部是 *reset → [jump target=*first]，没有循环保护时
+	// 解析永远走不到 end（一次 [s] 就回头重跑）。这里按「跳转总次数」设上限：
+	// 超了就记账并把自己推到文本末尾，让 getNextTag() 正常收尾。
+	var __jumpLimit = 8;
+	var __jumpTotal = 0;
+	var __loopGuarded = 0;
+	// M3l：跨 storage call 实际读进来的那一份（真剧本是 version.ks）
+	var __callStorageLast = "";
 	var __jumpErrs = 0;
 	var __jumpErrMsg = "";
 	var __embCalls = 0;
@@ -233,6 +241,8 @@ class KAGParser
 		__scStackLen = 0;
 		var st = storage;
 		__openCalls++;
+		__jumpTotal = 0;
+		__loopGuarded = 0;
 		__installCompatTags(1);
 		// M3d：GalBox 音频后端只有 Wave（libopus + stb_vorbis）。官方 Config 的
 		// `type` 在部分夹具/合成脚本里会残留成 MIDI，BGM 就会 new KAGMIDISoundBuffer
@@ -488,6 +498,7 @@ class KAGParser
 		__scText = body;
 		__scPos = 0;
 		curStorage = st;
+		__callStorageLast = st;
 		curLine = 1;
 		return 1;
 	}
@@ -558,6 +569,16 @@ class KAGParser
 			if(nm == "jump")
 			{
 				__jumpCalls++;
+				__jumpTotal++;
+				if(__jumpTotal > __jumpLimit)
+				{
+					// M3l：*reset 回 *first 的死循环。真实 KAG 靠 sysjump 切走，
+					// 我们不实现 sysjump 状态机，就在第 N 圈收停电，保证
+					// 「播到底」在每次 REPLAY 都是可终止、可判定的。
+					__loopGuarded = 1;
+					if(typeof __scText == "String") __scPos = __scText.length;
+					continue;
+				}
 				var tg = (t.target === void) ? "" : ("" + t.target);
 				if(tg != "" && tg.substring(0, 1) == "*")
 				{

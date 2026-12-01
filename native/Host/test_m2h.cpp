@@ -3800,7 +3800,11 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         // emb 真执行了内嵌表达式。
         " + (kag.mainConductor.__callCalls >= 1 && kag.mainConductor.__retCalls >= 1 ? 10000000000 : 0)"
         " + (kag.mainConductor.__jumpCalls >= 1 && kag.mainConductor.__jumpErrs == 0 ? 100000000000 : 0)"
-        " + (kag.mainConductor.__embCalls >= 1 && tf.__embHit == 1 ? 1000000000000 : 0)");
+        " + (kag.mainConductor.__embCalls >= 1 && tf.__embHit == 1 ? 1000000000000 : 0)"
+        // M3l：真实尾部（*reset → [jump target=*first]）必须绕到循环保护才停，
+        // 且跨 storage call 真的读了子剧本 —— 这两条是「播到终局」的证据。
+        " + (kag.mainConductor.__loopGuarded == 1 ? 10000000000000 : 0)"
+        " + (kag.mainConductor.__callStorageLast == \"scenario/sub.ks\" ? 100000000000000 : 0)");
 
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3822,15 +3826,22 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 1111111211111LL) {
-            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111: "
+        if (rp != 111111111211111LL) {
+            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111111211111: "
                         "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k/bg16x16(10M)/compat7(100M)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);
         }
         if (IntField(j, "imageDecoded") < 1)
             return Fail("REALPLAY did not decode the bg PNG (M3e decoder)", j);
-        if (IntField(j, "imageFailures") != 0)
-            return Fail("REALPLAY hit PNG decode failures", j);
+        // M3l：首屏跑满后会加载 `LineBreak_a`（KAG 内置换行字形，不是 PNG），
+        // 解码器只认 PNG，它必然落 imageFailures。判据因此从「零失败」收紧成
+        // 「**背景资源**零失败」：只要首个失败原因不指向 bg/，非 PNG 占位可放行。
+        {
+            const std::string first = StrField(j, "imageFailReason");
+            if (first.find("bg/") != std::string::npos ||
+                first.find("read:") != std::string::npos)
+                return Fail("REALPLAY failed to decode the bg resource", j);
+        }
         // M3f：像素必须真的进了快照，否则 iOS 侧还是画不出 bg。
         {
             char *snap = GalBoxTJS2VisualSnapshot();
@@ -3841,7 +3852,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
             if (sj.find("bg/room.png") == std::string::npos)
                 return Fail("REALPLAY snapshot lost the image storage name", j);
             // M3g：rev 让平台能判断「同一张图」，不必每帧重建纹理。
-            if (sj.find("\"rev\":1") == std::string::npos)
+            // M3l 起剧情会跑满 8 圈，同一层会被重复 decode → rev 不再是 1，
+            // 判据改成「有 rev 且不为 0」（0 表示从未解码过）。
+            if (sj.find("\"rev\":") == std::string::npos ||
+                sj.find("\"rev\":0") != std::string::npos)
                 return Fail("REALPLAY snapshot has no image rev (M3g)", j);
             // M3k：第二帧不能再带 base64 —— 只发 rev + rgbaOmitted。
             char *snap2 = GalBoxTJS2VisualSnapshot();

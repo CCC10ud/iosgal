@@ -252,6 +252,10 @@ std::string gKagDiag;
 unsigned int gImagesDecoded = 0;
 unsigned int gImageFailures = 0;
 std::string gLastImageError;
+// M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
+// **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
+// 和「非 PNG 占位」。
+std::string gLastImageFailReason;
 
 // M2e：脚本读取轨迹。只记「流已成功打开且正文已读到」的短名；
 // execStorage 的存在性检查失败不会写进来，因此 trace 里出现 KAGLayer.tjs
@@ -435,7 +439,9 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
     s += ",\"imageDecoded\":" + std::to_string(gImagesDecoded) +
          ",\"imageFailures\":" + std::to_string(gImageFailures) +
-         ",\"imageError\":\"" + JsonEscape(gLastImageError.c_str()) + "\"";
+         ",\"imageError\":\"" + JsonEscape(gLastImageError.c_str()) + "\"" +
+         ",\"imageFailReason\":\"" + JsonEscape(gLastImageFailReason.c_str()) + "\"";
+
 
     s += ",\"error\":\"" + JsonEscape(reason ? reason : "") + "\"";
     s += "}";
@@ -1540,6 +1546,7 @@ public:
             auto it = gVisual.layers.find(gid);
             if (it == gVisual.layers.end()) {
                 gLastImageError = "no-layer:" + std::to_string(gid);
+                if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
@@ -1549,6 +1556,7 @@ public:
             if (!ReadStorageBytes(storage, bytes, err)) {
                 ++gImageFailures;
                 gLastImageError = "read:" + err + ":" + storage;
+                if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
@@ -1556,6 +1564,7 @@ public:
             if (!img.ok) {
                 ++gImageFailures;
                 gLastImageError = "decode:" + img.err + ":" + storage;
+                if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
@@ -2117,13 +2126,42 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 // 错（实测停点）照常向上传播走 CaptureCurrentException。
                 static const char *kIdlePumpSnippet =
                     "if((typeof global.kag) != \"undefined\") {"
+                    // M3l：headless 自动推进。真机由玩家点击驱动，测试里没有
+                    // 点击事件，`[l]`（status=mWait）和 `[s]`（status=mStop 且
+                    // kag.inSleep=true）都会把剧情停死，first.ks 尾部永远到不了。
+                    // 开关只在夹具探针里打开（global.__galboxAutoAdvance=1），
+                    // 真实运行时不存在这个 global，行为与玩家未点击一致。
+                    " var am = ((typeof global.__galboxAutoAdvance) != \"undefined\""
+                    " && global.__galboxAutoAdvance == 1) ? 1 : 0;"
+                    // 真机每帧只补 8 拍的「空闲分发」；headless 没有下一帧，
+                    // 只有一次 ExecScript，所以自动推进模式下把单帧拍数放大，
+                    // 否则播到第 8 个字符（ch）就停住 —— 实测 bg 之后就走不动。
+                    " var beatMax = am == 1 ? 300 : 8;"
+                    " var round = 0;"
+                    " while(round < 400) {"
                     " var b = 0;"
-                    " while(b < 8 && kag.conductor.status != 0) {"
+                    " while(b < beatMax && kag.conductor.status != 0) {"
                     " try { kag.conductor.timerCallback(); }"
                     " catch(e) { throw new Exception(\"beat\" + b + \" | \""
                     " + e.message + \" | TRACE: \" + ((typeof e.trace) != "
                     "\"undefined\" ? e.trace : \"none\")); }"
                     " b++;"
+                    " }"
+                    " if((typeof global.__galboxAutoAdvance) != \"undefined\""
+                    " && global.__galboxAutoAdvance == 1"
+                    " && kag.conductor.status != kag.conductor.mRun) {"
+                    // status=mWait → 官方 onPrimaryClick 会 trigger('click')；
+                    // status=mStop → 只有 processGo 能重新 run（[s] 的语义）。
+                    " if(kag.conductor.status == kag.conductor.mWait) {"
+                    // [l]/[r] 走 waitClick，点击信号能解；[wait time=…] 走
+                    // waitWithTimeOut，同步泵里时钟不走，点击也解不开 ——
+                    // 兜底直接 run() 把它跳过。
+                    " kag.onPrimaryClick();"
+                    " if(kag.conductor.status != kag.conductor.mRun) kag.conductor.run();"
+                    " } else kag.processGo();"
+                    " round++; continue;"
+                    " }"
+                    " break;"
                     " }"
                     " }";
                 std::wstring pump = Utf8ToWide(kIdlePumpSnippet);

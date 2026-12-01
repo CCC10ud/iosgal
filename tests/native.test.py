@@ -2293,7 +2293,8 @@ ok('extern "C" void GalBoxTJS2SetIdlePumpEnabled(int enabled) {' in hb_test,
 # 官方 Initialize.tjs:232 `global.kag = new KAGWindow() if
 # typeof global.kag == "undefined";` 是先例：软访问 + "undefined"。
 ok('if((typeof global.kag) != \\"undefined\\") {' in hb_test and
-   'while(b < 8 && kag.conductor.status != 0) {' in hb_test and
+   'while(b < beatMax && kag.conductor.status != 0) {' in hb_test and
+   'var beatMax = am == 1 ? 300 : 8;' in hb_test and   # M3l：真机仍是 8 拍
    'try { kag.conductor.timerCallback(); }' in hb_test and
    'catch(e) { throw new Exception(' in hb_test,
    "M2e-47/49/50：泵语句形态（typeof 软访问守卫 + 有界 8 拍事件循环 + per-beat "
@@ -3672,6 +3673,32 @@ ok('omitted.rgbaOmitted == true' in _vt_swift and 'omitted.pixels == nil' in _vt
    "M3k：Swift 判据验增量快照解析")
 ok('re-sent the image payload (M3k)' in m2h_test,
    "M3k：REALPLAY 第二帧必须不再带 base64")
+
+
+# ---- M3l：真实首屏播到底（[s] 自动推进 + *reset 回环保护）----------------
+_m3l_kp = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m3l_lay = open("native/KAG/src/system/GalBoxLayer.tjs", encoding="utf-8").read()
+_m3l_bridge = open("native/Host/HostBridge.cpp", encoding="utf-8").read()
+_m3l_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+ok('var __jumpLimit = 8;' in _m3l_kp and 'var __loopGuarded = 0;' in _m3l_kp,
+   "M3l：解析器有跳转总次数上限与守卫标记")
+ok('if(__jumpTotal > __jumpLimit)' in _m3l_kp and '__scPos = __scText.length' in _m3l_kp,
+   "M3l：超限跳转把自己推到文本末尾，正常收尾")
+ok('__callStorageLast = st;' in _m3l_kp,
+   "M3l：跨 storage call 记录真正读进来的子剧本")
+ok('global.__galboxAutoAdvance' in _m3l_bridge and 'kag.processGo()' in _m3l_bridge,
+   "M3l：headless 自动推进走官方 processGo/onPrimaryClick")
+ok('var beatMax = am == 1 ? 300 : 8;' in _m3l_bridge,
+   "M3l：自动推进模式下放大单帧拍数（真机仍是 8）")
+ok("*reset" in _m3l_build and "[jump target=*first]" in _m3l_build,
+   "M3l：夹具补真实尾部 *reset → [jump target=*first]")
+ok('111111111211111LL' in m2h_test, "M3l：REALPLAY 严格值 15 位")
+ok('__loopGuarded == 1' in m2h_test and '__callStorageLast == ' in m2h_test,
+   "M3l：判据同时要求回环保护与跨文件 call")
+ok('function operateRect(' in _m3l_lay and 'NOOPERATERECT' in _m3l_lay,
+   "M3l：Layer 骨架补 operateRect（[r] 的 reline 路径）")
+ok('imageFailReason' in _m3l_bridge and 'imageFailReason' in m2h_test,
+   "M3l：非 PNG 占位（LineBreak_a）与 bg 解码失败分开判")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
