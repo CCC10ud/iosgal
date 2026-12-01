@@ -219,6 +219,19 @@ class KAGParser
 	// 所以失败现场必须自己记 —— 记不下这一条，真实剧本里
 	// `createCallConfigFile(...)` 挂掉时就完全无从定位。
 	var __embErrExp = "";
+	// M4d：syshook 真语义。真实 title.ks 整篇只有 syshook + sysjump，
+	// 画面全部由 syshook 绑定的函数画出来 —— 空操作等于黑屏。
+	// 官方 KAG3 core **没有** syshook（getHandlers 里没有），它是游戏侧
+	// 扩展，注册方式未知；所以这里先做到「查表 + 命中就调 / 未命中就记账」，
+	// 把「哪些 hook 没人注册」变成可读的清单（M4d 的实际产出）。
+	var __syshookCalls = 0;
+	var __syshookHits = 0;
+	var __syshookMiss = 0;
+	var __syshookErrs = 0;
+	var __syshookErrMsg = "";
+	var __syshookLast = "";
+	var __syshookNames = "";
+	var __syshookMissList = "";
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -1001,9 +1014,56 @@ class KAGParser
 						}
 						return 0;
 					} incontextof this;
+				// M4d：`[syshook name="…"]` = 调用游戏注册的系统钩子。
+				// 真实 sysscn/title.ks 全篇只有 syshook/sysjump ——
+				// title.init / title.start / title.logo / title.game 这些
+				// 钩子里才是「画标题画面」的全部代码，空操作 = 黑屏。
+				else if(nm == "syshook")
+					h[nm] = function(elm) {
+						__syshookCalls++;
+						__compatNoops++;
+						__compatLast = "syshook";
+						var hn = (elm.name === void) ? "" : ("" + elm.name);
+						__syshookLast = hn;
+						if(hn != "")
+							__syshookNames = (__syshookNames == "") ? hn
+								: (__syshookNames + "," + hn);
+						var hit = 0;
+						try
+						{
+							// 官方 core 没有这张表；游戏若要接管必须自己挂上来。
+							var tbl = kag.sysHooks;
+							if(typeof tbl == "Object" && tbl[hn] !== void) hit = 1;
+						}
+						catch(e4) { hit = 0; }
+						if(hit == 1)
+						{
+							__syshookHits++;
+							try { kag.sysHooks[hn](); }
+							catch(e5)
+							{
+								__syshookErrs++;
+								__syshookErrMsg = "" + e5.message;
+							}
+						}
+						else if(hn != "")
+						{
+							// 未注册是**常态**（真实包里全是未注册），所以不计错误，
+							// 只累计清单 —— 清单本身就是下一步要补的工作项。
+							__syshookMiss++;
+							// ⚠️ 空串在 TJS2 里是空指针字符串，取 .length 直接
+							// SIGSEGV（REALPLAY 这一轮就是 exit code 139）。
+							// 所以先判空、再谈长度 —— 顺序反了必崩。
+							if(__syshookMissList == "")
+								__syshookMissList = hn;
+							else if(__syshookMissList.length < 512)
+								__syshookMissList = __syshookMissList + "," + hn;
+						}
+						return 0;
+					} incontextof this;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"
 					|| nm == "skip" || nm == "endskip" || nm == "cancelskip"
-					|| nm == "syshook" || nm == "emb"
+					|| nm == "emb"
 					|| nm == "call")
 					h[nm] = function(elm) {
 						// 语义上都是「模式开关 / 外部调用 / 钩子」：骨架不做

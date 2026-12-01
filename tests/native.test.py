@@ -3776,6 +3776,17 @@ ok("__embEvalOk >= 1" in _m4c_cpp and "__embErrs >= 1" in _m4c_cpp,
 ok("1111111111211111" in _m4c_cpp,
    "M4c：REALPLAY 严格值仍是 16 位（只收紧语义、不动位结构）")
 
+
+# ---- M4d：syshook 从空操作变成「查表 + 记账」 -----------------------------
+_m4d = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m4d_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok("__syshookMissList" in _m4d and "kag.sysHooks" in _m4d,
+   "M4d：syshook 真查表，未注册的 hook 名进清单")
+ok('if(__syshookMissList == "")' in _m4d,
+   "M4d：空串先判空再取 .length（否则 SIGSEGV，已实测 exit 139）")
+ok("__syshookMissList.indexOf" in _m4d_cpp and "11111111111211111" in _m4d_cpp,
+   "M4d：REALPLAY 扩到 17 位，syshook 位在最高位")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

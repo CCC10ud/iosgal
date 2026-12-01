@@ -3908,7 +3908,13 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     // 脚本结束时剧本还没开始播，bgStorage 还是空串）。
     char *j = GalBoxTJS2ExecScript(
         "real_probe.tjs",
-        "(kag.mainConductor.__bgStorage == \"bg/room.png\" ? 100000 : 0)"
+        // M4d：真实 title.ks 整篇只有 syshook/sysjump，画面全在 hook 里。
+        // 这一位要求「hook 调用被记录」且「未注册的 hook 名可读」——
+        // 不要求真画出东西（游戏侧还没注册），只要求不再静默。
+        "(kag.mainConductor.__syshookCalls >= 1 && kag.mainConductor.__syshookMiss >= 1"
+        " && kag.mainConductor.__syshookMissList.indexOf(\"first.init\") >= 0"
+        " ? 10000000000000000 : 0)"
+        " + (kag.mainConductor.__bgStorage == \"bg/room.png\" ? 100000 : 0)"
         " + (kag.mainConductor.__bgCalls > 0 ? 10000 : 0)"
         " + (kag.mainConductor.__tagCount > 0 ? 1000 : 0)"
         " + (kag.mainConductor.curStorage.indexOf(\"title.ks\") >= 0 ? 100 : 0)"
@@ -3962,8 +3968,8 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 1111111111211111LL) {
-            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 1111111111211111: "
+        if (rp != 11111111111211111LL) {
+            std::printf("[m2h] REALPLAY probe mismatch: %lld (want 11111111111211111: "
                         "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k/bg16x16(10M)/compat7(100M)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);
         }
