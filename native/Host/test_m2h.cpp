@@ -3792,7 +3792,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (kag.mainConductor.__bgW == 16 && kag.mainConductor.__bgH == 16 ? 10000000 : 0)"
         // M3h：真实首屏标签面必须被真消费（linemode/textwrite/beginskip/
         // clearallmacro/endskip/cancelskip/syshook/s = 8 条起）
-        " + (kag.mainConductor.__compatNoops >= 7 ? 100000000 : 0)");
+        " + (kag.mainConductor.__compatNoops >= 7 ? 100000000 : 0)"
+        // M3i：真分支必须执行（__ifCalls>=1），假分支必须被跳过
+        // （__ifSkips>=1）—— 两条同时亮才算分支真的生效。
+        " + (kag.mainConductor.__ifCalls >= 1 && kag.mainConductor.__ifSkips >= 1 ? 1000000000 : 0)");
 
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3814,7 +3817,7 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
         // 跑到 bg（兼容标签记录了背景）—— 六个位必须全亮。
-        if (rp != 111211111LL) {
+        if (rp != 1111211111LL) {
             std::printf("[m2h] REALPLAY probe mismatch: %lld (want 111111: "
                         "bgStorage100k/bgCalls10k/tagCount1k/cur100/open10/next1/bgm1M/se100k/bg16x16(10M)/compat7(100M)\n", rp);
             return Fail("REALPLAY did not drive first.ks through the bg tag", j);

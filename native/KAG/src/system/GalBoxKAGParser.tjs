@@ -171,6 +171,12 @@ class KAGParser
 	var __bgCalls = 0;
 	// M3h：真实首屏标签面的消费计数（linemode/textwrite/skip/syshook/emb/call…）
 	var __compatNoops = 0;
+	// M3i：if/else/endif 流程控制
+	var __ifCalls = 0;
+	var __ifSkips = 0;
+	var __ifErrs = 0;
+	var __ifErrMsg = "";
+	var __ifActive = 0;
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -343,7 +349,11 @@ class KAGParser
 		return dic;
 	}
 
-	function __scNextTag()
+	// M3i：把原「产标签」实现改名成 __scRawTag；流程标签（if/else/elseif/
+	// endif）在 __scNextTag 这一层就被吞掉并决定跳不跳，绝不交给 Conductor
+	// （官方 handler 表里没有它们，交出去就是
+	// 「タグ/マクロ "if" は存在しません」）。
+	function __scRawTag()
 	{
 		if(__scText === void) return void;
 		while(true)
@@ -400,6 +410,82 @@ class KAGParser
 			}
 			__scPos++;
 			return %["tagname" => "ch", "text" => c, "line" => curLine];
+		}
+	}
+
+	// M3i：表达式求值。TJS2 的 eval 接受表达式字符串（KAG 的 exp= 就是它）。
+	// 失败绝不抛：真剧本里 exp 会引用游戏自己的全局，缺一个变量不该中断全链。
+	function __scEvalExp(exp)
+	{
+		if(exp === void) return 0;
+		var str = "" + exp;
+		if(str == "") return 0;
+		// ⚠️ TJS2 没有全局 eval（实测 `Member "eval" does not exist`）；
+		// 官方脚本一律走 Scripts.eval。留一条 eval 兜底只为别的宿主实现。
+		try { return Scripts.eval(str) ? 1 : 0; }
+		catch(e1) {}
+		try { return eval(str) ? 1 : 0; }
+		catch(e) { __ifErrs++; __ifErrMsg = "" + e.message; return 0; }
+	}
+
+	// 跳到同一层的 else / elseif（stopAtElse=1）或 endif（stopAtElse=0）。
+	// 跳过期间遇到嵌套 if 就 depth++，endif 就 depth--；只有 depth==0 才认。
+	function __scSkipBranch(stopAtElse)
+	{
+		var depth = 0;
+		while(true)
+		{
+			var t = this.__scRawTag();
+			if(t === void) return void;
+			var nm = t.tagname;
+			if(nm == "if") { depth++; continue; }
+			if(nm == "endif")
+			{
+				if(depth == 0) return void;   // 本层 if 结束
+				depth--; continue;
+			}
+			if(depth == 0 && stopAtElse == 1 && (nm == "else" || nm == "elseif")) return t;
+			// 其余（含文本 ch、普通标签）一律丢弃
+		}
+	}
+
+	function __scNextTag()
+	{
+		while(true)
+		{
+			var t = this.__scRawTag();
+			if(t === void) return void;
+			var nm = t.tagname;
+			if(nm == "if")
+			{
+				__ifCalls++;
+				if(__scEvalExp(t.exp) == 1) { __ifActive++; continue; }   // 真分支：往下走
+				__ifSkips++;
+				var br = this.__scSkipBranch(1);
+				if(br === void) return void;                            // 没有 else：整块跳过
+				// 命中 else / elseif：elseif 还要再判一次
+				if(br.tagname == "elseif" && __scEvalExp(br.exp) == 0)
+				{
+					var br2 = this.__scSkipBranch(1);
+					if(br2 === void) return void;
+				}
+				else __ifActive++;
+				continue;
+			}
+			if(nm == "else" || nm == "elseif")
+			{
+				// 走到这里说明上面那个 if 的**真分支**已经执行完 —— 该跳掉
+				// 后面的分支，直到本层 endif。
+				__ifSkips++;
+				this.__scSkipBranch(0);
+				continue;
+			}
+			if(nm == "endif")
+			{
+				if(__ifActive > 0) __ifActive--;
+				continue;
+			}
+			return t;
 		}
 	}
 	// M2E59_END

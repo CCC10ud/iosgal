@@ -1704,7 +1704,16 @@ ks = ('*start\n'
       '[clearallmacro]\n'
       '[endskip]\n'
       '[cancelskip]\n'
+      # M3i：真实 first.ks 里的 @if exp=… 走 Scripts.eval 求值；
+      # 真分支放 bg，假分支放 se —— 判据能同时证明「走了真分支」和
+      # 「假分支真的被跳过」。
+      '[if exp="1+1==2"]\n'
       '[bg storage="bg/room.png" time=200]\n'
+      '[else]\n'
+      # 负向哨兵：这个文件不存在。假分支若被误执行，__bgStorage 会变成
+      # bg/never.png，判据直接红 —— 光看「bg 正常」证明不了跳过是生效的。
+      '[bg storage="bg/never.png"]\n'
+      '[endif]\n'
       '[bgm storage="bgm/tone.ogg" loop=true]\n'
       '[se storage="se/click.ogg"]\n'
       '[syshook name="first.init"]\n'

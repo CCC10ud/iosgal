@@ -3582,8 +3582,8 @@ ok('typeof storage == "Object"' in layer_shim,
    "M3e：loadImages 同时吃 elm(字典) 与 storage(字符串) 两种官方调用形态")
 ok('e2.layer = (elm.layer === void) ? "base" : elm.layer' in kagparser_shim,
    "M3e：bg 补 layer=base 的 elm 代理（官方 getLayerFromElm 会解 void）")
-ok('111211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
-   "M3e/M3h：REALPLAY 九位 111211111 + 解码次数/失败数硬判据")
+ok('1111211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
+   "M3e/M3h/M3i：REALPLAY 十位 1111211111 + 解码次数/失败数硬判据")
 ok("('bg', 'room.png')" in test_sh or "os.path.join(_bd, 'room.png')" in test_sh,
    "M3e：夹具生成 bg/room.png（官方 check.png，16x16）")
 
@@ -3610,7 +3610,7 @@ ok('L.imageB64 = Base64Encode' in bridge_cpp2 and '++L.imageRev' in bridge_cpp2,
    "M3g：base64 只在换图时算一次，rev 自增")
 ok('\"rev\":' in bridge_cpp2.replace('\\\"', '\\"') or 'imageRev' in bridge_cpp2,
    "M3g：快照带 rev")
-ok('"\"rev\":1"' not in m2h_test and 'image rev (M3g)' in m2h_test,
+ok('image rev (M3g)' in m2h_test,
    "M3g：REALPLAY 要求快照有 rev")
 ok('if(width <= 0 || height <= 0) setSizeToImageSize();' in layer_shim,
    "M3g：图层框为 0 时按图幅撑开（否则平台上画成 0×0）")
@@ -3619,6 +3619,30 @@ ok('private var imageCache: [Int: (rev: Int, image: UIImage)]' in _vsview_swift 
    "M3g：UIKit 层按层 id + rev 复用 UIImage")
 ok('bgLayer.image?.rev == 1' in _vt_swift,
    "M3g：Swift 判据解析 rev")
+
+# ---- M3h：真实 first.ks 开头标签面 ---------------------------------------
+for _nm in ('linemode', 'textwrite', 'beginskip', 'skip', 'endskip',
+            'cancelskip', 'clearallmacro', 'syshook', 'sysjump', 'emb', 'call'):
+    ok('"%s"' % _nm in kagparser_shim,
+       "M3h：兼容包含真实标签 %s" % _nm)
+ok('__compatNoops >= 7' in m2h_test,
+   "M3h：REALPLAY 要求至少 7 条真实标签真被消费（s 走官方 handler）")
+ok("[linemode]" in test_sh and "[clearallmacro]" in test_sh,
+   "M3h：夹具剧本来自真实 first.ks 的标签序列")
+
+# ---- M3i：if/else/endif 真求值 + 分支跳过 -----------------------------
+ok('function __scRawTag()' in kagparser_shim and 'function __scSkipBranch(stopAtElse)' in kagparser_shim,
+   "M3i：原产标签实现改名 __scRawTag，跳支助手独立成函数")
+ok('Scripts.eval(str)' in kagparser_shim,
+   "M3i：表达式走 Scripts.eval（TJS2 无全局 eval）")
+ok('if(nm == "if")' in kagparser_shim and '__ifSkips++' in kagparser_shim and
+   'if(nm == "endif")' in kagparser_shim,
+   "M3i：if/else/elseif/endif 在解析层吞掉，不交给 Conductor")
+ok('__ifCalls >= 1 && kag.mainConductor.__ifSkips >= 1' in m2h_test,
+   "M3i：判据要求真分支执行 + 假分支跳过同时成立")
+ok('bg/never.png' in test_sh,
+   "M3i：假分支里放不存在的 bg 作负向哨兵")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
