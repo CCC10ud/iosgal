@@ -38,6 +38,7 @@ struct VisualSceneTest {
         {"window":{"width":1280.00,"height":720.00,"visible":true},"droppedOps":0,
          "layers":[
           {"id":1,"parent":-1,"left":0.00,"top":0.00,"width":1280.00,"height":720.00,"opacity":255,"visible":true,"seq":1,
+           "image":{"w":2,"h":2,"storage":"bg/room.png","rgba":"/wAA/wD/AP8AAP///////w=="},
            "ops":[{"kind":"fillRect","x":0.00,"y":0.00,"w":1280.00,"h":720.00,"color":1058848,"opacity":255}]},
           {"id":2,"parent":1,"left":160.00,"top":120.00,"width":960.00,"height":480.00,"opacity":255,"visible":true,"seq":2,
            "ops":[{"kind":"fillRect","x":0.00,"y":0.00,"w":960.00,"h":480.00,"color":2773098,"opacity":255},
@@ -91,6 +92,22 @@ struct VisualSceneTest {
         check(abs(scene.aspectFitScale(in: CGSize(width: 1280, height: 360)) - 0.5) < 0.0001,
               "高受限时取高比（360/720 = 0.5）")
         check(scene.aspectFitScale(in: .zero) == 1, "容器为空时退回 1，不产生 NaN")
+
+        // ---- 6.5) M3f：位图 -------------------------------------------
+        let bgLayer = byId[1]!
+        check(bgLayer.image != nil, "图层带 image 字段")
+        check(bgLayer.image?.w == 2 && bgLayer.image?.h == 2, "图像尺寸 2×2")
+        check(bgLayer.image?.storage == "bg/room.png", "图像 storage 原名")
+        check(bgLayer.image?.pixelCount == 16, "像素数 = w*h*4")
+        let pixels = bgLayer.image?.pixels
+        check(pixels?.count == 16, "base64 解出 16 字节 RGBA")
+        if let px = pixels {
+            check(px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255, "首像素 = 不透明红")
+            check(px[12] == 255 && px[13] == 255 && px[14] == 255 && px[15] == 255, "末像素 = 不透明白")
+        }
+        // 半截数据必须被判废，不能画出一张错位的图
+        let broken = VisualLayerImage(w: 2, h: 2, storage: nil, rgba: "AAAA")
+        check(broken.pixels == nil, "长度不符的 base64 返回 nil")
 
         // ---- 7) 坏输入 -----------------------------------------------
         check(VisualScene.decode("not json") == nil, "坏 JSON 解析失败而不是崩")

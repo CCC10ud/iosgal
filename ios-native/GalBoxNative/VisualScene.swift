@@ -39,6 +39,29 @@ struct VisualOp: Decodable {
     }
 }
 
+/// M3f：宿主解好的图像（RGBA8888 + base64）。宿主不做 PNG 重编码，
+/// 直接把像素发过来；这一层只负责「base64 → 连续 RGBA 字节」，
+/// 不引 UIKit，所以仍能在 macOS 的 swiftc 判据里真跑。
+struct VisualLayerImage: Decodable {
+    let w: Int
+    let h: Int
+    /// 原始 storage 名（诊断 / 去重用）。
+    let storage: String?
+    /// w*h*4 字节 RGBA8888 的 base64。
+    let rgba: String
+
+    var pixelCount: Int { max(0, w) * max(0, h) * 4 }
+
+    /// base64 解出来的字节；长度不符就返回 nil（半截数据宁可不画）。
+    var pixels: Data? {
+        guard w > 0, h > 0, let data = Data(base64Encoded: rgba) else { return nil }
+        guard data.count == pixelCount else { return nil }
+        return data
+    }
+
+    var size: CGSize { CGSize(width: max(0, w), height: max(0, h)) }
+}
+
 struct VisualLayer: Decodable {
     let id: Int
     /// -1 = 直接挂在窗口根上。
@@ -51,6 +74,10 @@ struct VisualLayer: Decodable {
     let visible: Bool
     let seq: Int
     let ops: [VisualOp]
+    /// M3f：本层的位图（bg / 立绘）。缺省 = 这层没有图。
+    let image: VisualLayerImage?
+    /// 图太大被宿主挡掉的标记（只用于诊断，不参与绘制）。
+    let imageTooLarge: Bool?
 
     var size: CGSize { CGSize(width: width, height: height) }
     var alpha: CGFloat { CGFloat(min(255, max(0, opacity))) / 255 }

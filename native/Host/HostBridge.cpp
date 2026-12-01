@@ -1220,6 +1220,35 @@ struct VisualScene {
 
 VisualScene gVisual;
 
+// ---- M3f：把解好的 RGBA 交给平台 ---------------------------------------
+// 场景图是 JSON，二进制只能走 base64。这里刻意不做 PNG 重编码（宿主只有
+// 解码器），直接发 RGBA8888；超过 4096×4096 的图不塞进快照，只用
+// imageTooLarge 标记，避免一帧几十 MB 把桥接打爆。
+static std::string Base64Encode(const unsigned char *data, size_t len) {
+    static const char *kTbl =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((len + 2) / 3 * 4);
+    size_t i = 0;
+    while (i + 2 < len) {
+        unsigned int v = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+        out.push_back(kTbl[(v >> 18) & 63]);
+        out.push_back(kTbl[(v >> 12) & 63]);
+        out.push_back(kTbl[(v >> 6) & 63]);
+        out.push_back(kTbl[v & 63]);
+        i += 3;
+    }
+    if (i < len) {
+        unsigned int v = data[i] << 16;
+        if (i + 1 < len) v |= data[i + 1] << 8;
+        out.push_back(kTbl[(v >> 18) & 63]);
+        out.push_back(kTbl[(v >> 12) & 63]);
+        out.push_back(i + 1 < len ? kTbl[(v >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
 // ---- M3e：PNG 解码（最小实现） -----------------------------------------
 // 只做 KAG 实际用到的子集：8bit、非隔行、灰度/灰度+alpha/RGB/RGBA/调色板。
 // 解码链路 = 解析 IHDR/PLTE/IDAT → zlib inflate → 逐行反滤波 → RGBA8888。
@@ -1788,7 +1817,22 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
            << ",\"width\":" << L.width << ",\"height\":" << L.height
            << ",\"opacity\":" << L.opacity
            << ",\"visible\":" << (L.visible ? "true" : "false")
-           << ",\"seq\":" << L.seq << ",\"ops\":[";
+           << ",\"seq\":" << L.seq;
+        // M3f：把图层的 RGBA 交给平台。UI 侧拿到就能直接建纹理。
+        if (L.hasImage()) {
+            long long pixels = (long long)L.imgW * (long long)L.imgH;
+            if (pixels <= 4096LL * 4096LL) {
+                js << ",\"image\":{\"w\":" << L.imgW
+                   << ",\"h\":" << L.imgH
+                   << ",\"storage\":\"" << JsonEscape(L.imagePath) << "\""
+                   << ",\"rgba\":\"" << Base64Encode(L.image.data(), L.image.size()) << "\"}";
+            } else {
+                js << ",\"imageTooLarge\":true";
+            }
+        } else if (!L.imagePath.empty()) {
+            js << ",\"imageFailed\":\"" << JsonEscape(L.imagePath) << "\"";
+        }
+        js << ",\"ops\":[";
         for (size_t k = 0; k < L.ops.size(); ++k) {
             const VisualOp &op = L.ops[k];
             if (k) js << ",";

@@ -3434,6 +3434,7 @@ ok("bareVoidReturn" in _m2h_cpp and '"return;"' in _m2h_cpp and
    "M1：NOLVOID 的运行期判据也按整行裸 return，子串版已被移除")
 
 # --- M1b：场景图 → 屏幕（Swift 数据面 + UIKit 渲染层） ----------------------
+_vt_swift = read("tools/visual_scene_test.swift")
 _vs_swift = read("ios-native/GalBoxNative/VisualScene.swift")
 _vsview_swift = read("ios-native/GalBoxNative/VisualSceneView.swift")
 _vsvc_swift = read("ios-native/GalBoxNative/VisualSceneViewController.swift")
@@ -3585,6 +3586,24 @@ ok('11211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
    "M3e：REALPLAY 判据八位 11211111 + 解码次数/失败数硬判据")
 ok("('bg', 'room.png')" in test_sh or "os.path.join(_bd, 'room.png')" in test_sh,
    "M3e：夹具生成 bg/room.png（官方 check.png，16x16）")
+
+# ---- M3f：像素出口（RGBA → base64 → iOS UIImage）--------------------------
+ok('static std::string Base64Encode' in bridge_cpp2 and
+   'image\\":{\\"w\\"' in bridge_cpp2,
+   "M3f：快照给每层带 image{w,h,storage,rgba}")
+ok('4096LL * 4096LL' in bridge_cpp2,
+   "M3f：超大图不塞快照（imageTooLarge 兜底）")
+ok('struct VisualLayerImage: Decodable' in _vs_swift and
+   'guard data.count == pixelCount else { return nil }' in _vs_swift,
+   "M3f：Swift 数据面解 base64 并校验长度")
+ok('static func image(from layerImage: VisualLayerImage)' in _vsview_swift and
+   'CGImageAlphaInfo.last.rawValue' in _vsview_swift,
+   "M3f：UIKit 层把 RGBA8888 直接装配成 UIImage（不重解码 PNG）")
+ok('bgLayer.image?.pixelCount == 16' in _vt_swift and
+   '长度不符的 base64 返回 nil' in _vt_swift,
+   "M3f：Swift 判据真跑 2×2 位图与半截数据")
+ok('snapshot carries no rgba payload' in m2h_test,
+   "M3f：REALPLAY 判据检查快照里真有 rgba 与 storage")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

@@ -47,6 +47,8 @@
 //
 // A/B/NOMENU/NOSTYLE/NOTIMER/NOFONT/NOKAGPARSER/NOASYNCTRIGGER/XP3 全部通过打印 M2H_RESULT=OK。
 #include "HostBridge.h"
+
+extern "C" char *GalBoxTJS2VisualSnapshot(void);
 #include "XP3Archive.hpp"
 
 #include <cstdio>
@@ -3818,6 +3820,16 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
             return Fail("REALPLAY did not decode the bg PNG (M3e decoder)", j);
         if (IntField(j, "imageFailures") != 0)
             return Fail("REALPLAY hit PNG decode failures", j);
+        // M3f：像素必须真的进了快照，否则 iOS 侧还是画不出 bg。
+        {
+            char *snap = GalBoxTJS2VisualSnapshot();
+            std::string sj = snap ? snap : "";
+            if (snap) GalBoxTJS2Free(snap);
+            if (sj.find("\"rgba\"") == std::string::npos)
+                return Fail("REALPLAY snapshot carries no rgba payload (M3f)", j);
+            if (sj.find("bg/room.png") == std::string::npos)
+                return Fail("REALPLAY snapshot lost the image storage name", j);
+        }
         std::printf("[m2h] REALPLAY verdict: official kag.process(\"first.ks\") "
                     "read the real scenario and the compat bg tag recorded bg/room.png\n");
     } else {
@@ -4474,3 +4486,4 @@ int main(int argc, char **argv) {
                 "NOAUDIOSTREAM / NOSEGSTART / NOSEGEND / NOPERIOD / NORESINT / NOCURSTOR / NOCURLINE / NOGETNEXT / NOTAG44 / NOTAG45 / GEO / NOPUMP / NODRAWTEXT / NOTAG49 / NOLVOID / NOHOLDALPHA / NOADJUSTGAMMA / NOCLEARSTACK / NOBRINGTOFRONT / NOCLICKSKIP / XP3 / LEAK / LEAK2)\n", which);
     return 2;
 }
+

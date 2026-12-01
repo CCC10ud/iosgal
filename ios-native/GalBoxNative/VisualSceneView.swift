@@ -56,6 +56,16 @@ final class VisualSceneView: UIView {
             container.alpha = layer.alpha
             container.backgroundColor = .clear
 
+            // M3f：先铺本层位图（bg / 立绘），再叠 fillRect / drawText，
+            // 与 KAG 的层内顺序一致（图是底的）。
+            if let img = layer.image, let ui = Self.image(from: img) {
+                let iv = UIImageView(frame: CGRect(origin: .zero, size: img.size))
+                iv.image = ui
+                iv.contentMode = .scaleToFill
+                iv.isUserInteractionEnabled = false
+                container.addSubview(iv)
+            }
+
             for op in layer.safeOps {
                 switch op.kind {
                 case .fillRect:
@@ -95,6 +105,24 @@ final class VisualSceneView: UIView {
         stage.frame = CGRect(x: 0, y: 0, width: stageSize.width, height: stageSize.height)
         stage.transform = CGAffineTransform(scaleX: scale, y: scale)
         stage.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    /// M3f：宿主发来的 RGBA8888（直通 alpha）→ UIImage。
+    /// 用 CGContext 手工装配而不是 PNG 解码，省一次编解码。
+    static func image(from layerImage: VisualLayerImage) -> UIImage? {
+        guard let data = layerImage.pixels, layerImage.w > 0, layerImage.h > 0 else { return nil }
+        let w = layerImage.w, h = layerImage.h
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        // kCGImageAlphaLast = 非预乘 alpha，正好对应解码器吐出的直通 RGBA。
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
+        guard let cg = CGImage(width: w, height: h, bitsPerComponent: 8,
+                                bitsPerPixel: 32, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: bitmapInfo,
+                                provider: provider, decode: nil,
+                                shouldInterpolate: false,
+                                intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     /// 0xRRGGBB → UIColor
