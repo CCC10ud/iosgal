@@ -1693,10 +1693,22 @@ with open(os.path.join(root, 'real_probe.tjs'), 'w',
 # M3c：REALPLAY 要跑的是**官方那条入口** `kag.process("first.ks")`，所以夹具
 # 里必须真有一份 `scenario/first.ks`（此前只有 first.scn，process 拿裸名
 # 解不到 → readText 读空 → 静默退回固定队列，probe 只剩 readEmpty 位）。
+# M3h：夹具换成**真实 first.ks 的开头标签面**（取自 sysscn/first.ks：
+# linemode / textwrite / beginskip / skip / endskip / cancelskip /
+# clearallmacro / syshook / sysjump）。表达式的 if/else、外部 call storage、
+# loadplugin 依赖插件与整包，先不进夹具，留给后续里程碑。
 ks = ('*start\n'
+      '[linemode]\n'
+      '[textwrite enabled=false]\n'
+      '[beginskip skip=true]\n'
+      '[clearallmacro]\n'
+      '[endskip]\n'
+      '[cancelskip]\n'
       '[bg storage="bg/room.png" time=200]\n'
       '[bgm storage="bgm/tone.ogg" loop=true]\n'
       '[se storage="se/click.ogg"]\n'
+      '[syshook name="first.init"]\n'
+      '[s]\n'
       'ゆず「おはよう」[l]\n'
       '[r]\n'
       '[wait time=100]\n'

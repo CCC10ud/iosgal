@@ -169,6 +169,9 @@ class KAGParser
 	// M3c：诊断/状态一律放实例成员。实测在**类方法里**对 global 写成员会
 	// 静默失败（try 吞掉），所以之前几轮诊断位全是 0、bg 也只落在别人身上。
 	var __bgCalls = 0;
+	// M3h：真实首屏标签面的消费计数（linemode/textwrite/skip/syshook/emb/call…）
+	var __compatNoops = 0;
+	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
 	var __firstTag = "";
@@ -658,7 +661,14 @@ class KAGParser
 		// 结论：状态一律放实例成员，绑定一律用 `incontextof this`；
 		// open()（只有主 Conductor 会调）用 force=1 强制重绑一次，
 		// 保证最终生效的上下文一定是主 Conductor。
-		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];
+		// M3h：真实 first.ks 开头的标签面。这些在官方核心包（MainWindow
+		// getHandlers）里也没有——它们要么是游戏侧宏，要么由官方
+		// KAGParser.tjs 特判；我们的解析器不做特判，就在这里收成显式
+		// 语义（能记的记、能清的清），让真实剧本不再抛
+		// 「タグ/マクロ X は存在しません」而中断整链。
+		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy",
+			"linemode", "textwrite", "beginskip", "skip", "endskip",
+			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call"];
 		var i = 0;
 		while(i < names.count)
 		{
@@ -702,6 +712,25 @@ class KAGParser
 							__bgmPlaying = "" + this.owner.bgm.playingStorage;
 						}
 						catch(e) { __bgmErrs++; __bgmErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "clearallmacro")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__macroDic = %[];
+						__macroDic = %[];
+						return 0;
+					} incontextof this;
+				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"
+					|| nm == "skip" || nm == "endskip" || nm == "cancelskip"
+					|| nm == "syshook" || nm == "sysjump" || nm == "emb"
+					|| nm == "call")
+					h[nm] = function(elm) {
+						// 语义上都是「模式开关 / 外部调用 / 钩子」：骨架不做
+						// 真实现，但必须记一笔，判据才能证明这些标签真的被
+						// 解析并消费过（而不是被 try 吞掉）。
+						__compatNoops++;
+						try { __compatLast = "" + nm; } catch(e2) { __compatLast = "?"; }
 						return 0;
 					} incontextof this;
 				else if(nm == "se")

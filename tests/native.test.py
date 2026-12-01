@@ -3517,7 +3517,7 @@ ok('out = __scReplaceAll(out, "%" + k + v)' in kagparser_shim or
    "M3b：宏体 %参数 用调用实参替换")
 ok('if(__scStackLen > 0) { __scPopText(); continue; }' in kagparser_shim,
    "M3b：展开体读完自动弹回上层（嵌套宏）")
-ok('var names = ["bg", "bgm", "se", "loadcell", "loop", "copy"];' in kagparser_shim,
+ok('"loadcell", "loop", "copy"' in kagparser_shim,
    "M3b：.asd 的 loadcell/loop/copy 也补了占位 handler")
 ok('static int RunCaseMacro' in m2h_test and
    '104220LL' in m2h_test,
@@ -3582,8 +3582,8 @@ ok('typeof storage == "Object"' in layer_shim,
    "M3e：loadImages 同时吃 elm(字典) 与 storage(字符串) 两种官方调用形态")
 ok('e2.layer = (elm.layer === void) ? "base" : elm.layer' in kagparser_shim,
    "M3e：bg 补 layer=base 的 elm 代理（官方 getLayerFromElm 会解 void）")
-ok('11211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
-   "M3e：REALPLAY 判据八位 11211111 + 解码次数/失败数硬判据")
+ok('111211111LL' in m2h_test and 'IntField(j, "imageDecoded")' in m2h_test,
+   "M3e/M3h：REALPLAY 九位 111211111 + 解码次数/失败数硬判据")
 ok("('bg', 'room.png')" in test_sh or "os.path.join(_bd, 'room.png')" in test_sh,
    "M3e：夹具生成 bg/room.png（官方 check.png，16x16）")
 
