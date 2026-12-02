@@ -3825,6 +3825,24 @@ ok("__titleTags" in _m4g,
 ok("__rtNoHandler == 0" in _m4g_cpp and "1111111" in _m4g_cpp,
    "M4g：REALTITLE 七位判据要求缺口归零")
 
+# ---- M4h：真实 title.ks 进状态机 + clearlayers 真清屏 ---------------------
+_h8 = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_h8_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+_h8_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+ok("GalBoxVisual.clear()" in _h8 and "__clearOk++" in _h8,
+   "M4h：clearlayers 真调 GalBoxVisual.clear 并记成功位")
+ok("__clearErrMsg" in _h8,
+   "M4h：清屏失败保留错误串（不再静默）")
+ok(_h8.count('__compatLast = "sysinit"') >= 1
+   and '__compatLast = "clearlayers"' in _h8,
+   "M4h：状态标签各自独立 handler（nm 是循环变量，incontextof 会丢）")
+ok('else if(nm == "stopvideo")' in _h8 and '"stopbgm", "stopvideo", "video"' in _h8,
+   "M4h：stopbgm/stopvideo/video 强制接管（骨架 MainWindow 无 stop 面）")
+ok("title_run_probe.tjs" in _h8_build and "REALTITLERUN" in _h8_build,
+   "M4h：夹具生成真跑探针并登记 REALTITLERUN 场景")
+ok("RunCaseRealTitleRun" in _h8_cpp and "11111" in _h8_cpp,
+   "M4h：REALTITLERUN 五位判据（curStorage/clearCalls/clearOk/titleTags/tagCount）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
