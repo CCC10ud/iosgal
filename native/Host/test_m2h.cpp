@@ -3896,6 +3896,57 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     return 0;
 }
 
+// ---- M4k：pimg（UI-PSD 容器）解析 + WebP 块透传 --------------------------
+// 千恋＊万花的标题 logo/按钮/背景全在 uipsd/cn/title_cn.pimg 里，格式是
+// "PSB\0" 头 + 名字表 + 一串 RIFF/WEBP（全 VP8X）。宿主不解码，只把块字节
+// base64 交给平台；这里验证「结构解析 / 块定位 / 字节真的进了快照」。
+static int RunCasePimg(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/pimg_probe.tjs"))
+        return Fail("PIMG fixture missing pimg_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the PIMG fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the PIMG fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "pimg_probe.tjs",
+        // 两位：allocLayer 给了 id / loadPimg 成功返回 1
+        "(g != 0 ? 10 : 0) + (r == 1 ? 1 : 0)");
+    const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    char *snap = (j && (fatal.empty() || fatal == "undefined"))
+                 ? GalBoxTJS2VisualSnapshot() : NULL;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the PIMG probe", NULL);
+    std::printf("[m2h] PIMG -> %s\n", j);
+    if (!fatal.empty() && fatal != "undefined")
+        return Fail("PIMG: pimgInfo/loadPimg threw", j);
+    if (IntField(j, "pimgNames") != 2)
+        return Fail("PIMG: the name table of the fixture pimg was not parsed "
+                    "into two entries", j);
+    if (IntField(j, "pimgBlocks") != 2)
+        return Fail("PIMG: the pixel region was not scanned into two RIFF/WEBP "
+                    "blocks", j);
+    if (IntField(j, "pimgUsed") != 1)
+        return Fail("PIMG: loadPimg never reported a used block", j);
+    if (IntField(j, "probeValue") != 11)
+        return Fail("PIMG: allocLayer/loadPimg did not both succeed", j);
+    if (!snap)
+        return Fail("PIMG: the visual snapshot could not be taken", j);
+    const std::string sj(snap);
+    if (sj.find("\"webp\":\"") == std::string::npos)
+        return Fail("PIMG: the layer carried a WebP block but the snapshot "
+                    "still sent no webp payload", j);
+    if (sj.find("\"block\":1") == std::string::npos)
+        return Fail("PIMG: the snapshot lost the block index", j);
+    if (sj.find("\"image\":{\"w\":32") == std::string::npos)
+        return Fail("PIMG: the VP8X size of the selected block was not read",
+                    j);
+    std::printf("[m2h] PIMG verdict: pimg parsed (2 names / 2 WEBP blocks), "
+                "block #1 selected, %zu bytes of base64 WebP in the snapshot\n",
+                sj.size());
+    return 0;
+}
+
 // ---- M4f：真实 title.ks 的标签序列 ---------------------------------------
 // sysscn/title.ks 全篇只有 syshook / sysjump / 若干状态标签，画面 100%
 // 在 hook 函数里。用 getNextTag 循环（只解析不分发）可以**不被打断**地
@@ -4721,6 +4772,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALTITLERUN") == 0) {
         if (RunCaseRealTitleRun(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "PIMG") == 0) {
+        if (RunCasePimg(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

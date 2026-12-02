@@ -251,6 +251,10 @@ std::string gKagDiag;
 // M3e 图像解码计数：MakeExecResult（本文件前段）要读，所以定义放在这里。
 unsigned int gImagesDecoded = 0;
 unsigned int gImageFailures = 0;
+// M4k：pimg 观测面（进 JSON 的 makeExecResult 之外，另有 has() 判据口）
+unsigned int gPimgNames = 0;
+unsigned int gPimgBlocksSeen = 0;
+unsigned int gPimgBlocksUsed = 0;
 std::string gLastImageError;
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
@@ -437,7 +441,10 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     // 不该被当成整体失败，但也不能让它消失在诊断里。
     s += ",\"lastScriptError\":\"" + JsonEscape(gLastScriptError.c_str()) + "\"";
     s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
-    s += ",\"imageDecoded\":" + std::to_string(gImagesDecoded) +
+    s += ",\"pimgNames\":" + std::to_string(gPimgNames) +
+         ",\"pimgBlocks\":" + std::to_string(gPimgBlocksSeen) +
+         ",\"pimgUsed\":" + std::to_string(gPimgBlocksUsed) +
+         ",\"imageDecoded\":" + std::to_string(gImagesDecoded) +
          ",\"imageFailures\":" + std::to_string(gImageFailures) +
          ",\"imageError\":\"" + JsonEscape(gLastImageError.c_str()) + "\"" +
          ",\"imageFailReason\":\"" + JsonEscape(gLastImageFailReason.c_str()) + "\"";
@@ -1230,7 +1237,14 @@ struct VisualLayer {
     // M3k：上一次已经发出去的 rev。相同就只发 rev，不发 base64。
     // 快照遍历的是 const 引用，所以这个「已发送」标记必须 mutable。
     mutable int lastSentRev = -1;
-    bool hasImage() const { return imgW > 0 && imgH > 0 && !image.empty(); }
+    // M4k：pimg 图层。像素是内嵌 WebP，宿主不解码 —— 原样交给平台，
+    // iOS 15 的 ImageIO 原生支持 WebP（CGImageSourceCreateWithData）。
+    // Linux 侧只验证「块被找到、字节被取出、JSON 带了 webp」，不验证画质。
+    std::string webpB64;
+    int pimgBlock = -1;
+    bool hasImage() const {
+        return imgW > 0 && imgH > 0 && (!image.empty() || !webpB64.empty());
+    }
 };
 
 struct VisualScene {
@@ -1248,6 +1262,66 @@ VisualScene gVisual;
 // 场景图是 JSON，二进制只能走 base64。这里刻意不做 PNG 重编码（宿主只有
 // 解码器），直接发 RGBA8888；超过 4096×4096 的图不塞进快照，只用
 // imageTooLarge 标记，避免一帧几十 MB 把桥接打爆。
+// ---------------------------------------------------------------------------
+// M4k：pimg（yuzu soft 的 UI-PSD 容器）解析。
+//   "PSB\0" / u32 ver=3 / u32 hdr=44 / 5 个分区偏移 / 名字表 / 像素区
+//   像素区 = 连续的 RIFF/WEBP 块（千恋实测 27 块，全是 VP8X 容器）。
+// 宿主**不解 WebP**：只把块字节原样 base64 交给平台（iOS ImageIO 原生支持）。
+struct PimgBlock { long off; long size; int w; int h; };
+
+static bool ParsePimg(const std::vector<unsigned char> &b,
+                      std::vector<std::string> *names,
+                      std::vector<PimgBlock> *blocks) {
+    if (b.size() < 44 || b[0] != 'P' || b[1] != 'S' || b[2] != 'B') return false;
+    auto u32 = [&](size_t o) -> unsigned {
+        if (o + 4 > b.size()) return 0;
+        return (unsigned)b[o] | ((unsigned)b[o + 1] << 8) |
+               ((unsigned)b[o + 2] << 16) | ((unsigned)b[o + 3] << 24);
+    };
+    unsigned namesOff = u32(20);
+    unsigned parts[5] = {u32(16), u32(20), u32(24), u32(28), u32(32)};
+    if (names) {
+        names->clear();
+        unsigned end = 0;
+        for (unsigned i = 0; i < 5; ++i)
+            if (parts[i] > namesOff && (end == 0 || parts[i] < end)) end = parts[i];
+        if (end == 0 || end > b.size()) end = (unsigned)b.size();
+        std::string cur;
+        for (unsigned i = namesOff; i < end; ++i) {
+            if (b[i] == 0) {
+                if (!cur.empty()) names->push_back(cur);
+                cur.clear();
+            } else if (b[i] >= 32 && b[i] < 127) {
+                cur.push_back((char)b[i]);
+            }
+        }
+        if (!cur.empty()) names->push_back(cur);
+    }
+    if (blocks) {
+        blocks->clear();
+        size_t i = 0;
+        while (i + 12 <= b.size()) {
+            if (!(b[i] == 'R' && b[i+1] == 'I' && b[i+2] == 'F' && b[i+3] == 'F') ||
+                !(b[i+8] == 'W' && b[i+9] == 'E' && b[i+10] == 'B' && b[i+11] == 'P')) {
+                ++i; continue;
+            }
+            unsigned sz = u32(i + 4);
+            if (sz == 0 || i + 8 + sz > b.size()) { ++i; continue; }
+            PimgBlock blk{ (long)i, (long)(sz + 8), 0, 0 };
+            if (i + 30 <= b.size() && b[i+12] == 'V' && b[i+13] == 'P'
+                && b[i+14] == '8' && b[i+15] == 'X') {
+                blk.w = (int)((unsigned)b[i+24] | ((unsigned)b[i+25] << 8)
+                              | ((unsigned)b[i+26] << 16)) + 1;
+                blk.h = (int)((unsigned)b[i+27] | ((unsigned)b[i+28] << 8)
+                              | ((unsigned)b[i+29] << 16)) + 1;
+            }
+            blocks->push_back(blk);
+            i += sz + 8;
+        }
+    }
+    return true;
+}
+
 static std::string Base64Encode(const unsigned char *data, size_t len) {
     static const char *kTbl =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1597,6 +1671,98 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(decodeImage)
 
+        // M4k：pimg 结构探针。返回 JSON：{"names":[..],"blocks":[{i,size,w,h}]}
+        TJS_BEGIN_NATIVE_METHOD_DECL(pimgInfo)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                gLastImageError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant(ttstr(""));
+                return TJS_S_OK;
+            }
+            std::vector<std::string> names;
+            std::vector<PimgBlock> blocks;
+            if (!ParsePimg(bytes, &names, &blocks)) {
+                gLastImageError = "pimg:not-container:" + storage;
+                if (result) *result = tTJSVariant(ttstr(""));
+                return TJS_S_OK;
+            }
+            gPimgNames = (int)names.size();
+            gPimgBlocksSeen = (int)blocks.size();
+            std::string js = "{\"names\":";
+            js += std::to_string(names.size());
+            js += ",\"blocks\":[";
+            for (size_t k = 0; k < blocks.size(); ++k) {
+                if (k) js += ",";
+                js += "{\"i\":" + std::to_string((int)k);
+                js += ",\"size\":" + std::to_string(blocks[k].size);
+                js += ",\"w\":" + std::to_string(blocks[k].w);
+                js += ",\"h\":" + std::to_string(blocks[k].h);
+                js += "}";
+            }
+            js += "]}";
+            if (result) *result = tTJSVariant(ttstr(js.c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(pimgInfo)
+
+        // M4k：把 pimg 里第 index 个 WebP 块挂到图层上（不解码，只透传字节）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadPimg)
+        {
+            if (numparams < 3) return TJS_E_BADPARAMCOUNT;
+            int gid = (int)(*param[0]);
+            std::string storage = WideToUtf8(ttstr(*param[1]).c_str());
+            int index = (int)(*param[2]);
+            auto it = gVisual.layers.find(gid);
+            if (it == gVisual.layers.end()) {
+                gLastImageError = "no-layer:" + std::to_string(gid);
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            VisualLayer &L = it->second;
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                ++gImageFailures;
+                gLastImageError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            std::vector<std::string> names;
+            std::vector<PimgBlock> blocks;
+            if (!ParsePimg(bytes, &names, &blocks) || blocks.empty()) {
+                ++gImageFailures;
+                gLastImageError = "pimg:no-blocks:" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            if (index < 0 || index >= (int)blocks.size()) {
+                ++gImageFailures;
+                gLastImageError = "pimg:index:" + std::to_string(index) + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            const PimgBlock &blk = blocks[index];
+            std::vector<unsigned char> chunk(
+                bytes.begin() + blk.off, bytes.begin() + blk.off + blk.size);
+            L.image.clear();
+            L.webpB64 = Base64Encode(chunk.data(), chunk.size());
+            L.imgW = blk.w;
+            L.imgH = blk.h;
+            L.imagePath = storage + "#" + std::to_string(index);
+            L.pimgBlock = index;
+            ++L.imageRev;
+            ++gImagesDecoded;
+            ++gPimgBlocksUsed;
+            gLastImageError.clear();
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadPimg)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(imageWidth)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
@@ -1864,6 +2030,12 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
                 if (L.imageRev == L.lastSentRev) {
                     // M3k：同一张图不再重发 base64；平台按 rev 复用纹理。
                     js << ",\"rgba\":\"\",\"rgbaOmitted\":true}";
+                } else if (!L.webpB64.empty()) {
+                    // M4k：pimg 图层 —— 平台侧用 UIImage(data:) 直接解 WebP。
+                    // 仍然发 "rgba":""，否则 Decodable 会因为缺字段整份失败（M3k 的坑）。
+                    js << ",\"rgba\":\"\",\"webp\":\"" << L.webpB64
+                       << "\",\"block\":" << L.pimgBlock << "}";
+                    L.lastSentRev = L.imageRev;
                 } else {
                     js << ",\"rgba\":\"" << L.imageB64 << "\"}";
                     L.lastSentRev = L.imageRev;

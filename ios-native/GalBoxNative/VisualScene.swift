@@ -53,15 +53,29 @@ struct VisualLayerImage: Decodable {
     let rev: Int?
     /// M3k：宿主判定「这张图上次已发过」，本次不带 base64。
     let rgbaOmitted: Bool?
+    /// M4k：pimg 图层 —— 宿主直接把容器里的 RIFF/WEBP 块透传过来，
+    /// 由平台侧 ImageIO 解码（iOS 14+ 原生支持 WebP，无需 libwebp）。
+    let webp: String?
+    /// M4k：块在 pimg 里的序号（诊断用）。
+    let block: Int?
 
     init(w: Int, h: Int, storage: String?, rgba: String, rev: Int? = nil,
-         rgbaOmitted: Bool? = nil) {
+         rgbaOmitted: Bool? = nil, webp: String? = nil, block: Int? = nil) {
         self.w = w
         self.h = h
         self.storage = storage
         self.rgba = rgba
         self.rev = rev
         self.rgbaOmitted = rgbaOmitted
+        self.webp = webp
+        self.block = block
+    }
+
+    /// M4k：WebP 块的原始字节；为空说明这一层不是 pimg 来源。
+    var webpData: Data? {
+        guard let webp, !webp.isEmpty,
+              let data = Data(base64Encoded: webp), data.count > 12 else { return nil }
+        return data
     }
 
     var pixelCount: Int { max(0, w) * max(0, h) * 4 }

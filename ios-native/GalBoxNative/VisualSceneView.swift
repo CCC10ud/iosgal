@@ -124,6 +124,11 @@ final class VisualSceneView: UIView {
     /// M3f：宿主发来的 RGBA8888（直通 alpha）→ UIImage。
     /// 用 CGContext 手工装配而不是 PNG 解码，省一次编解码。
     static func image(from layerImage: VisualLayerImage) -> UIImage? {
+        // M4k：pimg 图层优先走 WebP。宿主只搬字节，解码交给 ImageIO；
+        // 设备上万一不支持（iOS < 14）就自然落到下面的 RGBA 分支。
+        if let webp = layerImage.webpData, let decoded = UIImage(data: webp) {
+            return decoded
+        }
         guard let data = layerImage.pixels, layerImage.w > 0, layerImage.h > 0 else { return nil }
         let w = layerImage.w, h = layerImage.h
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }

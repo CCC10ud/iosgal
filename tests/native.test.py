@@ -3871,6 +3871,27 @@ ok("WEBP_TYPE" in _j10 and "VP8X" in _j10 and "VP8L" in _j10,
 ok("def webp_size" in _j10,
    "M4j：不依赖 Pillow 也能读宽高")
 
+# ---- M4k：pimg 块透传给宿主（不引入 libwebp）--------------------------------
+_h11 = open("native/Host/HostBridge.cpp", encoding="utf-8").read()
+ok("struct PimgBlock" in _h11 and "static bool ParsePimg(" in _h11,
+   "M4k：宿主持有 pimg 解析器（不依赖 libwebp）")
+ok("webpB64" in _h11 and "pimgBlock" in _h11,
+   "M4k：图层能同时承载 rgba 与 webp 两种像素来源")
+ok("TJS_BEGIN_NATIVE_METHOD_DECL(pimgInfo)" in _h11
+   and "TJS_BEGIN_NATIVE_METHOD_DECL(loadPimg)" in _h11,
+   "M4k：暴露 pimgInfo / loadPimg 两个 native 方法")
+ok('",\\"webp\\":\\""' in _h11 or '"\\"webp\\":\\""' in _h11,
+   "M4k：快照 JSON 带 webp 字段（平台侧 UIImage(data:) 直接解）")
+ok('pimgNames' in _h11 and 'pimgBlocks' in _h11 and 'pimgUsed' in _h11,
+   "M4k：makeExecResult 暴露 pimg 三计数，判据可观测")
+ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
+   "M4k：新增 PIMG 场景")
+_b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
+   "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
+ok("REALTITLERUN PIMG MACRO" in _b11,
+   "M4k：PIMG 进场景循环")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
