@@ -3919,6 +3919,12 @@ ok("gTextOps" in _h11 and 'textOps' in _h11,
 ok('textOps' in _i9_cpp and '"kind\\":\\"drawText\\"' in _i9_cpp,
    "M4n：REALPLAY 硬判对白走到了 drawText 且进了快照")
 
+# ---- M4o：写字之后把消息层点亮（否则字画了看不见）---------------------------
+ok("gLastTextGid" in _h11 and "textVisibleOps" in _h11,
+   "M4o：宿主记住最近写字的层，并在快照里单独统计**可见**文字 op")
+ok("if (gTextOps > textBefore" in _h11 and "it->second.opacity = 255;" in _h11,
+   "M4o：tap 之后若这一拍写了字，就把该层设为可见且不透明")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

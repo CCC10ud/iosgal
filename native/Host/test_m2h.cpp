@@ -4126,6 +4126,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     if (std::string(snap).find("\"kind\":\"drawText\"") == std::string::npos)
         return Fail("REALPLAY: dialog text never made it into the visual "
                     "snapshot, so the platform would still render nothing", j);
+    // M4o：这里**不能**判可见文字 —— REALPLAY 的结尾是 [s] + sysjump 到 title
+    // 并 clearlayers，快照是在清屏之后取的，textVisibleOps=0 才是正确状态。
+    // 「对白进行中可见」由 REALTEXT 场景单独判（夹具只放对白、不跳转）。
+
     if (Has(j, "\"ok\":true")) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并

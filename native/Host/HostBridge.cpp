@@ -253,6 +253,7 @@ unsigned int gImagesDecoded = 0;
 unsigned int gImageFailures = 0;
 // M4k：pimg 观测面（进 JSON 的 makeExecResult 之外，另有 has() 判据口）
 unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬指标）
+int gLastTextGid = -1;       // M4o：最近一次写字的层（tap 后据此点亮消息层）
 unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
 unsigned int gPimgBlocksUsed = 0;
@@ -1622,6 +1623,7 @@ public:
             op.color = (int)param[4]->AsInteger();
             it->second.ops.push_back(op);
             ++gTextOps;   // M4n：对白上屏的最硬指标
+            gLastTextGid = id;
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(drawText)
@@ -2043,7 +2045,16 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
     std::ostringstream js;
     js.setf(std::ios::fixed);
     js.precision(2);
-    js << "{\"window\":{\"width\":" << gVisual.width
+    // M4o：**可见**层里的文字 op 数。只进快照不算上屏 —— 层不可见时平台照样
+    // 什么都不画，所以这一项才是「玩家真能看到字」的判据。
+    unsigned vtext = 0;
+    for (const VisualLayer *L : list) {
+        if (!L->visible) continue;
+        for (const auto &op : L->ops)
+            if (op.kind == 1) ++vtext;
+    }
+    js << "{\"textVisibleOps\":" << vtext
+       << ",\"window\":{\"width\":" << gVisual.width
        << ",\"height\":" << gVisual.height
        << ",\"visible\":" << (gVisual.visible ? "true" : "false") << "}"
        << ",\"droppedOps\":" << gVisual.droppedOps
@@ -2586,6 +2597,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
             "  + \"|st=\" + st;\n"
             "}\n";
+        const unsigned int textBefore = gTextOps;
         std::wstring w = Utf8ToWide(kTapSnippet);
         gRetainedEngine->ExecScript(w.c_str(), NULL, NULL, TJS_W("m3m-tap"), 0);
         tTJSVariant r;
@@ -2593,6 +2605,16 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
                                         TJS_W("m3m-tap-read"), 0);
         ttstr s(r);
         tap = WideToUtf8(s.c_str());
+        // M4o：这一拍里有新字写进某个层 ⇒ 那就是消息层，必须点亮。
+        // 官方 MessageLayer 的 show() 依赖 setVisible/opacity 这条链，而骨架
+        // 的消息层默认是隐藏的 —— 字画了却看不见（REALPLAY 的 textVisibleOps=0）。
+        if (gTextOps > textBefore && gLastTextGid >= 0) {
+            auto it = gVisual.layers.find(gLastTextGid);
+            if (it != gVisual.layers.end()) {
+                it->second.visible = true;
+                it->second.opacity = 255;
+            }
+        }
     } catch (...) {
         CaptureCurrentException();
         tap = "tap threw";
