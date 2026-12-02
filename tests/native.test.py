@@ -3903,6 +3903,16 @@ ok('"uipsd"' in _i9_build and "title_cn.pimg" in _i9_build,
 ok('pimgUsed' in _i9_cpp and 'uipsd/cn/title_cn.pimg#' in _i9_cpp,
    "M4l：REALTITLERUN 硬判 base 层真的换成了 pimg 块")
 
+# ---- M4m：logo 独立一层（背景与 logo 不再互相覆盖）-------------------------
+ok("second" in _h11 and "index == -2" in _h11,
+   "M4m：loadPimg(-2) 取面积次大块（真实容器里就是 @logo 442x188）")
+ok("__tryPimgLogo" in _i9 and "__logoLayer = lg" in _i9,
+   "M4m：logo 单独建层并**保活**（否则 finalize 会 removeLayer）")
+ok("this.owner.width" in _i9 and "var bw = this.owner.width" in _i9,
+   "M4m：居中基准用窗口内尺寸（base.width 可能只有图幅大小）")
+ok("uipsd/cn/title_cn.pimg#1" in _i9_cpp,
+   "M4m：REALTITLERUN 硬判 logo 层拿到了次大块")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

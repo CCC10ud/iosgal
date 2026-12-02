@@ -3893,15 +3893,19 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     std::printf("[m2h] REALTITLERUN seven bits = %d (want 1111111)\n",
                 IntField(j, "probeValue"));
     // M4l：标题兜底渲染还要真的把 pimg 里的 WEBP 块挂到 base 层。
-    if (IntField(j, "pimgUsed") < 1)
-        return Fail("REALTITLERUN: the title fallback kept only the PNG and never "
-                    "attached a pimg WebP block", j);
+    // M4m：两块 —— base 拿最大块（背景），另一层拿次大块（logo）。
+    if (IntField(j, "pimgUsed") < 2)
+        return Fail("REALTITLERUN: the title fallback attached fewer than two "
+                    "pimg blocks (background + logo)", j);
     if (!snap)
         return Fail("REALTITLERUN: the visual snapshot could not be taken", j);
     const std::string sj(snap);
-    if (sj.find("uipsd/cn/title_cn.pimg#") == std::string::npos)
+    if (sj.find("uipsd/cn/title_cn.pimg#0") == std::string::npos)
         return Fail("REALTITLERUN: the base layer is still showing the old PNG "
-                    "instead of the pimg block", j);
+                    "instead of the largest pimg block", j);
+    if (sj.find("uipsd/cn/title_cn.pimg#1") == std::string::npos)
+        return Fail("REALTITLERUN: the logo layer never received the second "
+                    "largest pimg block", j);
     std::printf("[m2h] REALTITLERUN verdict: the real title.ks ran in the KAG "
                 "state machine, clearlayers cleared the scene, and the title "
                 "background was decoded and pushed to the base layer\n");

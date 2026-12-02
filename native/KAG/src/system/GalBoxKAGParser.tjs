@@ -258,6 +258,15 @@ class KAGParser
 	var __pimgTried = 0;
 	var __pimgOk = 0;
 	var __pimgErr = "";
+	// M4m：logo 独立一层（挂在 base 之上），这样背景与 logo 不再互相覆盖。
+	var __logoOk = 0;
+	var __logoErr = "";
+	var __logoW = 0;
+	var __logoH = 0;
+	// M4m：**必须保活**。Layer.finalize() 会 removeLayer(_gid)，局部变量
+	// 一被 GC 回收，刚建好的 logo 层就从场景图里消失了（loadPimg 明明成功、
+	// 快照里却查不到层的根因）。
+	var __logoLayer = void;
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -939,6 +948,7 @@ class KAGParser
 			// RIFF/WEBP 块）。有就叠在 base 层上 —— 宿主只搬字节，平台侧 ImageIO
 			// 解 WebP；index=-1 表示「自动挑面积最大的块」，即标题背景板。
 			__tryPimg(e3);
+			__tryPimgLogo();
 			return 1;
 		}
 		catch(e6) { __syshookFallbackErr = "" + e6.message; return 0; }
@@ -962,6 +972,43 @@ class KAGParser
 			return 1;
 		}
 		catch(e7) { __pimgErr = "" + e7.message; return 0; }
+	}
+
+	// M4m：logo 单独一层。真实容器的第二大块就是 logo（442x188），
+	// 背景走 base（最大块），两者用不同层，避免 loadPimg 互相覆盖。
+	function __tryPimgLogo()
+	{
+		__pimgTried = 1;
+		var pimg = "uipsd/cn/title_cn.pimg";
+		try
+		{
+			if(!Storages.isExistentStorage(pimg)) { __logoErr = "missing"; return 0; }
+			var bg = this.owner.fore.base;
+			// 骨架 Layer 的构造是 (win, parent)，两个参数都给真对象。
+			var lg = new Layer(this.owner, bg);
+			__logoLayer = lg;
+			var gid = lg._gid;
+			if(gid === void || gid < 0) { __logoErr = "no-gid"; return 0; }
+			var r = GalBoxVisual.loadPimg(gid, pimg, -2);
+			if(r != 1) { __logoErr = "load-fail"; return 0; }
+			var w = GalBoxVisual.imageWidth(gid);
+			var h = GalBoxVisual.imageHeight(gid);
+			// 居中基准优先用**窗口内尺寸**：base 层的 width/height 在图没铺开
+			// 时可能只有图幅大小（夹具里是 16×16），拿它算居中会把 logo 推到负坐标。
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			lg.setPos((bw - w) / 2, (bh - h) / 2, w, h);
+			lg.visible = true;
+			lg.opacity = 255;
+			lg._syncVisual();
+			__logoOk = 1;
+			__logoW = w;
+			__logoH = h;
+			return 1;
+		}
+		catch(e8) { __logoErr = "" + e8.message; return 0; }
 	}
 
 	function __syshookFallbackFor(hn)

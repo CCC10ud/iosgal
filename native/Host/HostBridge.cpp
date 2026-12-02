@@ -1740,14 +1740,21 @@ public:
                 return TJS_S_OK;
             }
             if (index < 0) {
-                // M4l：-1 = 自动挑像素面积最大的块。真实 title_cn.pimg 的
-                // 27 块里最大那个就是标题背景板（1961x1198），无需名字映射。
-                long best = 0, bestArea = 0;
+                // M4l：-1 = 面积最大块（标题背景板 1961x1198）；
+                // M4m：-2 = 面积次大块 —— 真实容器的排布是
+                //   8 按钮(164x54…313x56) < @logo(442x188) < @bg(1961x1198)，
+                // 所以「第二大」正好是 logo，不需要名字表映射。
+                long best = -1, second = -1, bestArea = -1, secondArea = -1;
                 for (size_t k = 0; k < blocks.size(); ++k) {
                     long area = (long)blocks[k].w * (long)blocks[k].h;
-                    if (area > bestArea) { bestArea = area; best = (long)k; }
+                    if (area > bestArea) {
+                        second = best; secondArea = bestArea;
+                        best = (long)k; bestArea = area;
+                    } else if (area > secondArea) {
+                        second = (long)k; secondArea = area;
+                    }
                 }
-                index = (int)best;
+                index = (int)((index == -2 && second >= 0) ? second : best);
             }
             if (index < 0 || index >= (int)blocks.size()) {
                 ++gImageFailures;
