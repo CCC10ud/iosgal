@@ -3913,6 +3913,12 @@ ok("this.owner.width" in _i9 and "var bw = this.owner.width" in _i9,
 ok("uipsd/cn/title_cn.pimg#1" in _i9_cpp,
    "M4m：REALTITLERUN 硬判 logo 层拿到了次大块")
 
+# ---- M4n：对白文字真的进快照（不是只跑完剧本）------------------------------
+ok("gTextOps" in _h11 and 'textOps' in _h11,
+   "M4n：宿主统计 drawText op 并进 execResult")
+ok('textOps' in _i9_cpp and '"kind\\":\\"drawText\\"' in _i9_cpp,
+   "M4n：REALPLAY 硬判对白走到了 drawText 且进了快照")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

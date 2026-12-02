@@ -252,6 +252,7 @@ std::string gKagDiag;
 unsigned int gImagesDecoded = 0;
 unsigned int gImageFailures = 0;
 // M4k：pimg 观测面（进 JSON 的 makeExecResult 之外，另有 has() 判据口）
+unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬指标）
 unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
 unsigned int gPimgBlocksUsed = 0;
@@ -441,6 +442,8 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     // 不该被当成整体失败，但也不能让它消失在诊断里。
     s += ",\"lastScriptError\":\"" + JsonEscape(gLastScriptError.c_str()) + "\"";
     s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
+    // M4n：文字 op 计数 —— 对白是否真的走到 drawText（快照里能不能看见字）。
+    s += ",\"textOps\":" + std::to_string(gTextOps);
     s += ",\"pimgNames\":" + std::to_string(gPimgNames) +
          ",\"pimgBlocks\":" + std::to_string(gPimgBlocksSeen) +
          ",\"pimgUsed\":" + std::to_string(gPimgBlocksUsed) +
@@ -1618,6 +1621,7 @@ public:
             op.text = WideToUtf8(text.c_str());
             op.color = (int)param[4]->AsInteger();
             it->second.ops.push_back(op);
+            ++gTextOps;   // M4n：对白上屏的最硬指标
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(drawText)

@@ -4098,6 +4098,7 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         " + (kag.mainConductor.__loopGuarded == 0 ? 1000000000000000 : 0)"
         " + (kag.mainConductor.__callStorageLast == \"scenario/sub.ks\" ? 100000000000000 : 0)");
 
+    char *snap = GalBoxTJS2VisualSnapshot();
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALPLAY probe", NULL);
@@ -4114,6 +4115,17 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
     }
     if (IntField(j, "scriptsRead") < 16)
         return Fail("REALPLAY did not read the official startup chain", j);
+    // M4n：对白必须真的走到 drawText —— 真实 first.ks 的文本行经解析器变成
+    // ch 伪标签、再由官方 MessageLayer.processCh 布局后调 Layer.drawText。
+    // 这条整链任何一个环节断掉，玩家看到的就是「只有背景、没有字」。
+    if (IntField(j, "textOps") < 1)
+        return Fail("REALPLAY ran the scenario but not a single dialog line "
+                    "reached drawText (the screen would be textless)", j);
+    if (!snap)
+        return Fail("REALPLAY: the visual snapshot could not be taken", j);
+    if (std::string(snap).find("\"kind\":\"drawText\"") == std::string::npos)
+        return Fail("REALPLAY: dialog text never made it into the visual "
+                    "snapshot, so the platform would still render nothing", j);
     if (Has(j, "\"ok\":true")) {
         const long long rp = IntField(j, "probeValue");
         // M3c 严格判据：官方 kag.process("first.ks") 真的把 first.ks 读进来并
