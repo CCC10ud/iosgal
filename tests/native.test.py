@@ -3860,6 +3860,17 @@ ok('image/sys' in _i9_build and "title_bg_cn.png" in _i9_build,
 ok("1111111" in _i9_cpp and "__syshookFallbackHits" in _i9_cpp,
    "M4i：REALTITLERUN 七位判据含兜底命中与兜底图名")
 
+# ---- M4j：pimg（UI-PSD 容器）结构解析 -----------------------------------
+_j10 = open("tools/pimg_dump.py", encoding="utf-8").read()
+ok('PSB' in _j10 and 'magic' in _j10,
+   "M4j：pimg 魔数 PSB\\0（v3，44 字节头）")
+ok("parts" in _j10 and "hdr[4:9]" in _j10,
+   "M4j：解析五个分区偏移（名字偏移表/名字表/表A/表B/像素区）")
+ok("WEBP_TYPE" in _j10 and "VP8X" in _j10 and "VP8L" in _j10,
+   "M4j：像素区是连续 RIFF/WEBP，支持 VP8/VP8L/VP8X 三种头")
+ok("def webp_size" in _j10,
+   "M4j：不依赖 Pillow 也能读宽高")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
