@@ -237,6 +237,17 @@ class KAGParser
 	var __sysjumpTried = "";
 	// M4g：真实 title.ks 里被我们接住的标签记录（诊断用）
 	var __titleTags = "";
+	// M4h：清屏真实现的可观测面
+	var __clearCalls = 0;
+	var __clearOk = 0;
+	var __clearErrMsg = "";
+	var __sysinitCalls = 0;
+	var __syscurrentCalls = 0;
+	var __initCalls = 0;
+	var __selectCalls = 0;
+	var __stopbgmCalls = 0;
+	var __stopvideoCalls = 0;
+	var __videoCalls = 0;
 	var __sysjumpResolved = "";
 	var __syshookMissList = "";
 	var __compatLast = "";
@@ -930,7 +941,12 @@ class KAGParser
 			// 不是猜的）：sysinit / syscurrent / init / clearlayers / select。
 			// 它们都属于「窗口/图层状态重置」这一类，先按状态标签记账，
 			// 真语义等 L2 做标题画面时再补。
-			"sysinit", "syscurrent", "init", "clearlayers", "select"];
+			"sysinit", "syscurrent", "init", "clearlayers", "select",
+			// M4h：真实 title.ks 第 16~17 行的 `[stopbgm] [stopvideo]`。
+			// 它们在官方 handler 表里**有**条目，但骨架 MainWindow 没有
+			// 对应的停止面，真分发时炸 `Member "stop" does not exist`。
+			// open() 里是 force=1，所以这三条会被我们强制接管。
+			"stopbgm", "stopvideo", "video"];
 		var i = 0;
 		while(i < names.count)
 		{
@@ -974,6 +990,30 @@ class KAGParser
 							__bgmPlaying = "" + this.owner.bgm.playingStorage;
 						}
 						catch(e) { __bgmErrs++; __bgmErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "stopbgm")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "stopbgm";
+						__stopbgmCalls++;
+						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
+						return 0;
+					} incontextof this;
+				else if(nm == "stopvideo")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "stopvideo";
+						__stopvideoCalls++;
+						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
+						return 0;
+					} incontextof this;
+				else if(nm == "video")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "video";
+						__videoCalls++;
+						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
 						return 0;
 					} incontextof this;
 				else if(nm == "clearallmacro")
@@ -1100,16 +1140,65 @@ class KAGParser
 						}
 						return 0;
 					} incontextof this;
-				else if(nm == "sysinit" || nm == "syscurrent" || nm == "init"
-					|| nm == "clearlayers" || nm == "select")
+				// M4h：`[clearlayers]` 真清屏。真实 title.ks 一进来就调它 ——
+				// 只记账的话 first 的背景会一直残留在标题页上。
+				// 宿主侧的 GalBoxVisual.clear 就是清空场景图层，语义对得上
+				// （KAG 的 page=fore/base 暂不区分，首屏只有一个 base 层）。
+				else if(nm == "clearlayers")
 					h[nm] = function(elm) {
-						// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
-						// 只记账不实现 —— 但必须**先让链路不中断**，
-						// 否则一进标题页就「タグ/マクロ X は存在しません」。
 						__compatNoops++;
-						try { __compatLast = "" + nm; } catch(e7) { __compatLast = "?"; }
-						__titleTags = (__titleTags == "") ? "" + nm
-							: (__titleTags + "," + nm);
+						__compatLast = "clearlayers";
+						__clearCalls++;
+						__titleTags = (__titleTags == "") ? "clearlayers"
+							: (__titleTags + ",clearlayers");
+						try
+						{
+							if(GalBoxVisual !== void) { GalBoxVisual.clear(); __clearOk++; }
+						}
+						catch(e8) { __clearErrMsg = "" + e8.message; }
+						return 0;
+					} incontextof this;
+				// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
+				// ⚠️ 每个名字必须**各自一个 handler**：`nm` 是外层 while 的
+				// 局部变量，`incontextof this` 绑定后拿不到它 —— 真分发时
+				// 直接撞 `Member "nm" does not exist`（REALTITLERUN 第一次就栽在这，
+				// 而 M4f 只解析不分发，所以完全没暴露）。
+				else if(nm == "sysinit")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "sysinit";
+						__sysinitCalls++;
+						__titleTags = (__titleTags == "") ? "sysinit"
+							: (__titleTags + ",sysinit");
+						return 0;
+					} incontextof this;
+				else if(nm == "syscurrent")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "syscurrent";
+						__syscurrentCalls++;
+						__titleTags = (__titleTags == "") ? "syscurrent"
+							: (__titleTags + ",syscurrent");
+						return 0;
+					} incontextof this;
+				else if(nm == "init")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "init";
+						__initCalls++;
+						__titleTags = (__titleTags == "") ? "init"
+							: (__titleTags + ",init");
+						return 0;
+					} incontextof this;
+				else if(nm == "select")
+					h[nm] = function(elm) {
+						// 选择菜单：真实 title 的 *select 分支是「エキストラ」入口。
+						// 只记账 —— 菜单要等消息框与按钮层做出来才有意义。
+						__compatNoops++;
+						__compatLast = "select";
+						__selectCalls++;
+						__titleTags = (__titleTags == "") ? "select"
+							: (__titleTags + ",select");
 						return 0;
 					} incontextof this;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"

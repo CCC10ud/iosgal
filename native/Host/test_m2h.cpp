@@ -3854,6 +3854,38 @@ static int RunCaseRealTap(const char *dir) {
     return 0;
 }
 
+// ---- M4h：真实 title.ks 进真状态机（clearlayers 真清屏） ------------------
+// 和 M4f 的区别：M4f 只解析（getNextTag），这里真的 open + 分发 + pump。
+// 判据落在「清屏真的发生了」（__clearOk）而不是「标签被看见了」。
+static int RunCaseRealTitleRun(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/title_run_probe.tjs"))
+        return Fail("REALTITLERUN fixture missing title_run_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALTITLERUN fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the REALTITLERUN fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "title_run_probe.tjs",
+        "(kag.mainConductor.curStorage.indexOf(\"title_real\") >= 0 ? 10000 : 0)"
+        " + (kag.mainConductor.__clearCalls >= 1 ? 1000 : 0)"
+        " + (kag.mainConductor.__clearOk >= 1 ? 100 : 0)"
+        " + (kag.mainConductor.__titleTags.indexOf(\"clearlayers\") >= 0 ? 10 : 0)"
+        " + (kag.mainConductor.__tagCount > 10 ? 1 : 0)");
+    const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALTITLERUN probe", NULL);
+    std::printf("[m2h] REALTITLERUN -> %s\n", j);
+    if (!fatal.empty() && fatal != "undefined")
+        return Fail("REALTITLERUN threw while running the real title.ks", j);
+    if (IntField(j, "probeValue") != 11111)
+        return Fail("REALTITLERUN: real title.ks did not clear the layers "
+                    "(clearlayers still a no-op)", j);
+    std::printf("[m2h] REALTITLERUN verdict: the real title.ks ran in the KAG "
+                "state machine and clearlayers cleared the scene\n");
+    return 0;
+}
+
 // ---- M4f：真实 title.ks 的标签序列 ---------------------------------------
 // sysscn/title.ks 全篇只有 syshook / sysjump / 若干状态标签，画面 100%
 // 在 hook 函数里。用 getNextTag 循环（只解析不分发）可以**不被打断**地
@@ -4674,6 +4706,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALTAP") == 0) {
         if (RunCaseRealTap(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALTITLERUN") == 0) {
+        if (RunCaseRealTitleRun(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
