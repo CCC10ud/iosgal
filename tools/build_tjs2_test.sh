@@ -2043,6 +2043,15 @@ with open(os.path.join(root, 'title_run_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write(trun)
 
+# M4i：兜底渲染用的真实标题背景（结构上就是普通 PNG，复制夹具的 room.png 即可；
+# 真包里的同名资源是 image/sys/title_bg_cn.png，644 KB 中文版标题背景）。
+import shutil as _sh
+_os = os.path.join(root, 'image', 'sys')
+if not os.path.isdir(_os):
+    os.makedirs(_os)          # 夹具根里本来没有 image/ 目录，必须自己建
+_sh.copyfile(os.path.join(root, 'bg', 'room.png'),
+             os.path.join(_os, 'title_bg_cn.png'))
+
 
 # M3d：官方 Config.tjs 里 `type` 默认是 MIDI（历史默认值），商业游戏/KAGEX
 # 一律用 Wave。夹具跟着改，否则 BGM 走 KAGMIDISoundBuffer，会去查 .mid 文件

@@ -3843,6 +3843,23 @@ ok("title_run_probe.tjs" in _h8_build and "REALTITLERUN" in _h8_build,
 ok("RunCaseRealTitleRun" in _h8_cpp and "11111" in _h8_cpp,
    "M4h：REALTITLERUN 五位判据（curStorage/clearCalls/clearOk/titleTags/tagCount）")
 
+# ---- M4i：标题页兜底渲染（hook 全未注册时也要看得见） --------------------
+_i9 = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_i9_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+_i9_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+ok("function __applyFallback" in _i9 and "__syshookFallbackHits" in _i9,
+   "M4i：新增兜底渲染入口并记命中位")
+ok('this.handlers["bg"](e3)' in _i9,
+   "M4i：兜底复用已验证的 bg 处理路径（不自己拼 getLayerFromElm+loadImages）")
+ok('image/sys/title_bg_cn.png' in _i9,
+   "M4i：兜底图指向真实资产 image/sys/title_bg_cn.png")
+ok('cs.indexOf("title") >= 0' in _i9,
+   "M4i：clearlayers 清屏后按 storage 判断兜标题背景（不赌 hook 被调）")
+ok('image/sys' in _i9_build and "title_bg_cn.png" in _i9_build,
+   "M4i：夹具生成 image/sys/title_bg_cn.png")
+ok("1111111" in _i9_cpp and "__syshookFallbackHits" in _i9_cpp,
+   "M4i：REALTITLERUN 七位判据含兜底命中与兜底图名")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

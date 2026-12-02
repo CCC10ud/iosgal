@@ -3866,11 +3866,15 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
         return Fail("cannot install the REALTITLERUN fixture", NULL);
     char *j = GalBoxTJS2ExecScript(
         "title_run_probe.tjs",
-        "(kag.mainConductor.curStorage.indexOf(\"title_real\") >= 0 ? 10000 : 0)"
-        " + (kag.mainConductor.__clearCalls >= 1 ? 1000 : 0)"
-        " + (kag.mainConductor.__clearOk >= 1 ? 100 : 0)"
-        " + (kag.mainConductor.__titleTags.indexOf(\"clearlayers\") >= 0 ? 10 : 0)"
-        " + (kag.mainConductor.__tagCount > 10 ? 1 : 0)");
+        // M4i：七位。高→低 —— curStorage=title_real / clearCalls / clearOk /
+        // titleTags(clearlayers) / tagCount / 兜底渲染命中 / 兜底图名非空。
+        "(kag.mainConductor.curStorage.indexOf(\"title_real\") >= 0 ? 1000000 : 0)"
+        " + (kag.mainConductor.__clearCalls >= 1 ? 100000 : 0)"
+        " + (kag.mainConductor.__clearOk >= 1 ? 10000 : 0)"
+        " + (kag.mainConductor.__titleTags.indexOf(\"clearlayers\") >= 0 ? 1000 : 0)"
+        " + (kag.mainConductor.__tagCount > 10 ? 100 : 0)"
+        " + (kag.mainConductor.__syshookFallbackHits >= 1 ? 10 : 0)"
+        " + (kag.mainConductor.__syshookFallbackLast != \"\" ? 1 : 0)");
     const std::string fatal = j ? StrField(j, "fatal") : std::string();
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3878,11 +3882,17 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     std::printf("[m2h] REALTITLERUN -> %s\n", j);
     if (!fatal.empty() && fatal != "undefined")
         return Fail("REALTITLERUN threw while running the real title.ks", j);
-    if (IntField(j, "probeValue") != 11111)
-        return Fail("REALTITLERUN: real title.ks did not clear the layers "
-                    "(clearlayers still a no-op)", j);
+    if (IntField(j, "imageDecoded") < 1)
+        return Fail("REALTITLERUN: the title background was requested but the "
+                    "host never decoded a single PNG", j);
+    if (IntField(j, "probeValue") != 1111111)
+        return Fail("REALTITLERUN: real title.ks ran but the title page is still "
+                    "invisible (no hook fallback render / no decoded image)", j);
+    std::printf("[m2h] REALTITLERUN seven bits = %d (want 1111111)\n",
+                IntField(j, "probeValue"));
     std::printf("[m2h] REALTITLERUN verdict: the real title.ks ran in the KAG "
-                "state machine and clearlayers cleared the scene\n");
+                "state machine, clearlayers cleared the scene, and the title "
+                "background was decoded and pushed to the base layer\n");
     return 0;
 }
 

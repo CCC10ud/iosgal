@@ -250,6 +250,10 @@ class KAGParser
 	var __videoCalls = 0;
 	var __sysjumpResolved = "";
 	var __syshookMissList = "";
+	// M4i：兜底渲染的可观测面
+	var __syshookFallbackHits = 0;
+	var __syshookFallbackLast = "";
+	var __syshookFallbackErr = "";
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -909,6 +913,39 @@ class KAGParser
 		return 0;
 	}
 
+	// M4i：hook 名 → 兜底图。只在**知道该画什么**的几个名字上生效，
+	// 不做前缀通配：通配会在别的页面上误触发（例如 game 页的 *.logo）。
+	// M4i：把一张图真正推到 base 层。syshook 兜底与 clearlayers 兜底共用。
+	function __applyFallback(st)
+	{
+		if(st == "") return 0;
+		try
+		{
+			// 直接借 `bg` 标签的处理路径（它已经在 REALPLAY 上验证过能真解码
+			// 并把 16x16 推上 base 层）。自己拼 getLayerFromElm + loadImages
+			// 会撞 `Invalid argument`，因为那条路要的 elm 形态不一样。
+			var e3 = %[];
+			e3.page = "fore";
+			e3.layer = "base";
+			e3.storage = st;
+			this.handlers["bg"](e3);
+			__syshookFallbackHits++;
+			__syshookFallbackLast = st;
+			return 1;
+		}
+		catch(e6) { __syshookFallbackErr = "" + e6.message; return 0; }
+	}
+
+	function __syshookFallbackFor(hn)
+	{
+		if(hn == "title.logo" || hn == "title.start" || hn == "title.loop"
+			|| hn == "title.movie" || hn == "title.extra")
+			return "image/sys/title_bg_cn.png";
+		if(hn == "first.logo")
+			return "image/sys/title_bg_cn.png";
+		return "";
+	}
+
 	function __installCompatTags(force = 0)
 	{
 		if(__compatInstalled == 1 && force != 1) return;
@@ -1137,6 +1174,16 @@ class KAGParser
 								__syshookMissList = hn;
 							else if(__syshookMissList.length < 512)
 								__syshookMissList = __syshookMissList + "," + hn;
+							// M4i：兜底渲染。真实标题页 100% 由 hook 画（标签本身
+							// 不画图），145 个 hook 又全部没注册 —— 只记 miss 的话
+							// 进了标题页就是一屏黑。真实资产里 logo/按钮是 pimg
+							// （M4 才做），但**标题背景是普通 PNG**
+							// `image/sys/title_bg_{cn,tw,en}.png`，我们能解。
+							// 所以先按 hook 名兜一张背景，把「看得见」这一步拆出来做。
+							// ⚠️ 这是兜底、不是官方语义：真版应由游戏侧
+							// `SystemHook.add("title.logo", …)` 提供（见 main\custom.tjs）。
+							var fbs = __syshookFallbackFor(hn);
+							if(fbs != "") __applyFallback(fbs);
 						}
 						return 0;
 					} incontextof this;
@@ -1156,6 +1203,16 @@ class KAGParser
 							if(GalBoxVisual !== void) { GalBoxVisual.clear(); __clearOk++; }
 						}
 						catch(e8) { __clearErrMsg = "" + e8.message; }
+						// M4i：清屏之后画面是空的。标题页的画全靠 145 个未注册的
+						// hook，所以这里直接兜一张真实标题背景 —— 不赌 hook 被调，
+						// 因为 idle pump 的拍数决定了能不能走到 title.logo。
+						try
+						{
+							var cs = "" + this.curStorage;
+							if(cs.indexOf("title") >= 0)
+								__applyFallback("image/sys/title_bg_cn.png");
+						}
+						catch(e9) { __syshookFallbackErr = "" + e9.message; }
 						return 0;
 					} incontextof this;
 				// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
