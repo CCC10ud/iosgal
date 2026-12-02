@@ -1989,6 +1989,7 @@ tprobe = (
     'c.loadScenario("sysscn/title_real.ks");\n'
     'var n = 0; var hs = 0; var js = 0; var sel = 0; var st = 0;\n'
     'var first = ""; var last = ""; var seq = "";\n'
+    'var nh = 0; var nhs = "";\n'
     'while(true)\n'
     '{\n'
     '    var t = c.getNextTag();\n'
@@ -2002,6 +2003,12 @@ tprobe = (
     # ⚠️ 空串在 TJS2 里是空指针字符串：先判空再取 .length，顺序反了必 SIGSEGV
     '    if(seq == "") seq = t.tagname;\n'
     '    else if(seq.length < 240) seq = seq + "," + t.tagname;\n'
+    '    if(c.handlers[t.tagname] === void)\n'
+    '    {\n'
+    '        nh++;\n'
+    '        if(nhs == "") nhs = t.tagname;\n'
+    '        else if(nhs.length < 300) nhs = nhs + "," + t.tagname;\n'
+    '    }\n'
     '    n++;\n'
     '    if(n > 120) break;\n'
     '}\n'
@@ -2013,6 +2020,8 @@ tprobe = (
     'global.__rtFirst = first;\n'
     'global.__rtLast = last;\n'
     'global.__rtSeq = seq;\n'
+    'global.__rtNoHandler = nh;\n'
+    'global.__rtNoHandlerList = nhs;\n'
 )
 with open(os.path.join(root, 'title_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:

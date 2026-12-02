@@ -235,6 +235,8 @@ class KAGParser
 	// 而此前只会拼 "scenario/<to>.ks" —— 除极少数外全都解不到，
 	// 16 个系统页面一个都进不去。这里按真实优先级逐个试，并记录命中的路径。
 	var __sysjumpTried = "";
+	// M4g：真实 title.ks 里被我们接住的标签记录（诊断用）
+	var __titleTags = "";
 	var __sysjumpResolved = "";
 	var __syshookMissList = "";
 	var __compatLast = "";
@@ -923,7 +925,12 @@ class KAGParser
 		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
 			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call",
-							"end"];
+							"end",
+			// M4g：真实 title.ks 实测缺的 5 个（用 handlers 表逐个问出来的，
+			// 不是猜的）：sysinit / syscurrent / init / clearlayers / select。
+			// 它们都属于「窗口/图层状态重置」这一类，先按状态标签记账，
+			// 真语义等 L2 做标题画面时再补。
+			"sysinit", "syscurrent", "init", "clearlayers", "select"];
 		var i = 0;
 		while(i < names.count)
 		{
@@ -1091,6 +1098,18 @@ class KAGParser
 							else if(__syshookMissList.length < 512)
 								__syshookMissList = __syshookMissList + "," + hn;
 						}
+						return 0;
+					} incontextof this;
+				else if(nm == "sysinit" || nm == "syscurrent" || nm == "init"
+					|| nm == "clearlayers" || nm == "select")
+					h[nm] = function(elm) {
+						// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
+						// 只记账不实现 —— 但必须**先让链路不中断**，
+						// 否则一进标题页就「タグ/マクロ X は存在しません」。
+						__compatNoops++;
+						try { __compatLast = "" + nm; } catch(e7) { __compatLast = "?"; }
+						__titleTags = (__titleTags == "") ? "" + nm
+							: (__titleTags + "," + nm);
 						return 0;
 					} incontextof this;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"

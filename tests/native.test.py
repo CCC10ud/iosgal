@@ -3718,7 +3718,7 @@ _m3m_swift = open("ios-native/GalBoxNative/GBEngineBridge.h", encoding="utf-8").
 # 断言跟着改成 open(hitp) —— 否则这条历史判据会拦下正确的改动。
 ok('__sysjumpLoads++' in _m3m_kp and 'this.open(hitp)' in _m3m_kp,
    "M3m：sysjump 真切剧本（清调用栈 + open 命中的目标 ks）")
-ok('else if(nm == "sysjump")' in _m3m_kp and '"end"];' in _m3m_kp,
+ok('else if(nm == "sysjump")' in _m3m_kp and '"end",' in _m3m_kp,
    "M3m：sysjump 独立 handler、compat 包补 end")
 ok('tTJS *gRetainedEngine' in _m3m_bridge and 'GalBoxTJS2AdvanceTap' in _m3m_bridge,
    "M3m：引擎可保活并暴露点击推进入口")
@@ -3813,6 +3813,17 @@ ok("RunCaseRealTitle" in _m4f_cpp and "REALTITLE" in _m4f_cpp,
    "M4f：REALTITLE 场景用 getNextTag 循环枚举标签序列")
 ok('if(seq == "")' in _m4f_build,
    "M4f：拼接序列前先判空（空串取 .length 必 SIGSEGV）")
+
+
+# ---- M4g：真实 title.ks 的 handler 覆盖 -----------------------------------
+_m4g = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m4g_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok('"sysinit", "syscurrent", "init", "clearlayers", "select"' in _m4g,
+   "M4g：compat 包补上实测缺的 5 个标签")
+ok("__titleTags" in _m4g,
+   "M4g：被接住的 title 标签单独记账（诊断用）")
+ok("__rtNoHandler == 0" in _m4g_cpp and "1111111" in _m4g_cpp,
+   "M4g：REALTITLE 七位判据要求缺口归零")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

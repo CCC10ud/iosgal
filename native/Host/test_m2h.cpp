@@ -3872,7 +3872,10 @@ static int RunCaseRealTitle(const char *dir, const char *storage) {
         " + (global.__rtJump >= 1 ? 1000 : 0)"
         " + (global.__rtSel >= 1 ? 100 : 0)"
         " + (global.__rtStore >= 1 ? 10 : 0)"
-        " + (global.__rtFirst == \"eval\" ? 1 : 0)");
+        " + (global.__rtFirst == \"eval\" ? 1 : 0)"
+        // M4g：整份真实 title.ks 里**每一个**标签都要有 handler。
+        // 这一位是这一轮的核心产出：缺口数必须归零。
+        " + (global.__rtNoHandler == 0 ? 1000000 : 0)");
     const std::string fatal = j ? StrField(j, "fatal") : std::string();
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3882,7 +3885,7 @@ static int RunCaseRealTitle(const char *dir, const char *storage) {
         return Fail("REALTITLE threw while walking the real title.ks", j);
     // 六位含义（高→低）：tags≥20 / syshook≥4 / sysjump≥1 / select≥1 /
     // store≥1 / 首个标签是 eval。全亮 = 真实 title.ks 的标签序列被完整走过。
-    std::printf("[m2h] REALTITLE six bits = %lld (want 111111)\n",
+    std::printf("[m2h] REALTITLE seven bits = %lld (want 1111111)\n",
                 IntField(j, "probeValue"));
     return 0;
 }
