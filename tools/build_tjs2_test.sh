@@ -1895,6 +1895,130 @@ with open(os.path.join(_d, 'title.ks'), 'w',
     f.write(sysscn_title)
 print('[tjs2] M4e sysscn/title.ks fixture: %d bytes' % len(sysscn_title))
 
+# M4f：把**真实 sysscn/title.ks**（UTF-16LE，76 行）放进夹具。
+# 目标不是「画出来」，而是把真实标签序列完整读一遍 —— 用 getNextTag
+# 循环（只解析、不分发）就不会被缺 handler 的标签打断，能一次拿到
+# 「真实 title 到底用了哪些标签、各几次」这份数据。
+real_title = (
+    '*init|タイトル\n'
+    "\t[eval exp='tf.recollect = 0']\n"
+    '\t[startanchor cond=!kag.startAnchorEnabled]\n'
+    '*start|\n'
+    "\t[eval exp='tf.playmovie = false']\n"
+    '\t[sysinit]\n'
+    '\t[store enabled=false storeonly]\n'
+    '\t[syscurrent name="title"]\n'
+    '\t[syshook name="title.init"]\n'
+    '\t\n'
+    '\t[clickskip enabled]\n'
+    '\n'
+    '\t[init]\n'
+    '\t[clearlayers page=fore]\n'
+    ';\t[backlay]\n'
+    '\t[stopbgm]\n'
+    '\t[stopvideo]\n'
+    '\t[video visible=false]\n'
+    '*restore\n'
+    '\t; 回想モードに強制遷移\n'
+    '\t[sysjump from="game" to="scenemode" cond=tf.recollect]\n'
+    '\n'
+    '\t[syshook name="title.start"]\n'
+    '\n'
+    '*logo\n'
+    '\t[syshook name="title.logo"]\n'
+    '\n'
+    '*movie\n'
+    '\t[syshook name="title.movie"]\n'
+    '\n'
+    '*loop\n'
+    '\t[syshook name="title.loop"]\n'
+    '\n'
+    '*wait\n'
+    '\t[store enabled=false storeonly]\n'
+    '\t[s]\n'
+    '\t[s]\n'
+    '\n'
+    '*select\n'
+    '\t[select]\n'
+    '\t[s]\n'
+    '\n'
+    '*extra\n'
+    '\t[syshook name="title.extra"]\n'
+    '\t[s]\n'
+    '\t[s]\n'
+    '\n'
+    '*load\n'
+    '\t[sysjump from="title" to="load"]\n'
+    '\t[jump target=*wait]\n'
+    '\n'
+    '*option\n'
+    '\t[sysjump from="title" to="option"]\n'
+    '\t[jump target=*wait]\n'
+    '\n'
+    '*cgmode\n'
+    '\t[sysjump from="title" to="cgmode"]\n'
+    '\t[jump target=*wait]\n'
+    '\n'
+    '*scenemode\n'
+    '\t[sysjump from="title" to="scenemode"]\n'
+    '\t[jump target=*wait]\n'
+    '\n'
+    '*soundmode\n'
+    '\t[sysjump from="title" to="soundmode"]\n'
+    '\t[jump target=*wait]\n'
+    '\n'
+    '; はじめから\n'
+    '*game\n'
+    '\t[syshook name="title.game"]\n'
+    '\t[clearvar]\n'
+    '\t[historyopt uiload]\n'
+    '\t[sysinit]\n'
+    '\t[sysjump from="title" to="game"]\n'
+    '\t[jump target=*wait]\n'
+)
+_rt = b'\xff\xfe' + real_title.replace('\n', '\r\n').encode('utf-16-le')
+with open(os.path.join(_d, 'title_real.ks'), 'wb') as f:
+    f.write(_rt)
+print('[tjs2] M4f real title.ks: %d bytes / %d chars' % (len(_rt), len(real_title)))
+
+tprobe = (
+    'Scripts.execStorage("startup.tjs");\n'
+    'var c = kag.mainConductor;\n'
+    'c.__scLoadEnabled = 1;\n'
+    'c.__jumpLimit = 6;\n'
+    'c.loadScenario("sysscn/title_real.ks");\n'
+    'var n = 0; var hs = 0; var js = 0; var sel = 0; var st = 0;\n'
+    'var first = ""; var last = ""; var seq = "";\n'
+    'while(true)\n'
+    '{\n'
+    '    var t = c.getNextTag();\n'
+    '    if(t === void) break;\n'
+    '    if(n == 0) first = t.tagname;\n'
+    '    last = t.tagname;\n'
+    '    if(t.tagname == "syshook") hs++;\n'
+    '    if(t.tagname == "sysjump") js++;\n'
+    '    if(t.tagname == "select") sel++;\n'
+    '    if(t.tagname == "store") st++;\n'
+    # ⚠️ 空串在 TJS2 里是空指针字符串：先判空再取 .length，顺序反了必 SIGSEGV
+    '    if(seq == "") seq = t.tagname;\n'
+    '    else if(seq.length < 240) seq = seq + "," + t.tagname;\n'
+    '    n++;\n'
+    '    if(n > 120) break;\n'
+    '}\n'
+    'global.__rtTags = n;\n'
+    'global.__rtHook = hs;\n'
+    'global.__rtJump = js;\n'
+    'global.__rtSel = sel;\n'
+    'global.__rtStore = st;\n'
+    'global.__rtFirst = first;\n'
+    'global.__rtLast = last;\n'
+    'global.__rtSeq = seq;\n'
+)
+with open(os.path.join(root, 'title_probe.tjs'), 'w',
+          encoding='utf-8', newline='') as f:
+    f.write(tprobe)
+
+
 # M3d：官方 Config.tjs 里 `type` 默认是 MIDI（历史默认值），商业游戏/KAGEX
 # 一律用 Wave。夹具跟着改，否则 BGM 走 KAGMIDISoundBuffer，会去查 .mid 文件
 # 并在 MIDISoundBuffer 骨架上撞 `Member "stop" does not exist`（本地实测）。
@@ -2149,12 +2273,12 @@ PYEOF
     # 负向对照就会假红。独立进程 => 每个场景都是干净首跑。
     # M2e-32：NOEVALSTORAGE 的夹具与 A 完全相同（evalStorage 是 C++ 原生方法，
     # 不在 TJS 骨架文件里），变量是宿主注册开关，由场景函数在进程内切换。
-    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY REALTAP REALUTF16 MACRO XP3 LEAK LEAK2; do
+    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY REALTAP REALUTF16 REALTITLE MACRO XP3 LEAK LEAK2; do
       OUTPUT_M2H=$("$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN" 2>&1)
       diag_crash "M2h-$M2H_CASE" "$?" "$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN"
       echo "$OUTPUT_M2H" | sed 's/^/[tjs2]   /'
       case "$M2H_CASE" in
-        A|B|NOMENU|NOSTYLE|NOTIMER|NOFONT|NOKAGPARSER|NOASYNCTRIGGER|NODEBUGLEVEL|NOHITTYPE|NOHITTHRESHOLD|NOIMAGESIZE|NOSIZETOIMAGESIZE|NODRAWFACE|NOFILLRECT|NOCURSOR|NONAME|NOFOCUSABLE|NOSIZE|NOIMAGEMODIFIED|NOCOLORRECT|NOSHOWPARENTHINT|NOCURSORX|NOMIDI|NOWAVE|NOVIDEO|NOWINLEFT|NOPAUSED|NOPAN|NOMODE|NOEVALSTORAGE|NOVISIBLE|NOLOOP|NOFRAME|NOAUDIOSTREAM|NOSEGSTART|NOSEGEND|NOPERIOD|NORESINT|NOCURSTOR|NOCURLINE|NOGETNEXT|NOTAG44|NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|REALTAP|REALUTF16|MACRO|XP3)
+        A|B|NOMENU|NOSTYLE|NOTIMER|NOFONT|NOKAGPARSER|NOASYNCTRIGGER|NODEBUGLEVEL|NOHITTYPE|NOHITTHRESHOLD|NOIMAGESIZE|NOSIZETOIMAGESIZE|NODRAWFACE|NOFILLRECT|NOCURSOR|NONAME|NOFOCUSABLE|NOSIZE|NOIMAGEMODIFIED|NOCOLORRECT|NOSHOWPARENTHINT|NOCURSORX|NOMIDI|NOWAVE|NOVIDEO|NOWINLEFT|NOPAUSED|NOPAN|NOMODE|NOEVALSTORAGE|NOVISIBLE|NOLOOP|NOFRAME|NOAUDIOSTREAM|NOSEGSTART|NOSEGEND|NOPERIOD|NORESINT|NOCURSTOR|NOCURLINE|NOGETNEXT|NOTAG44|NOTAG45|GEO|NOPUMP|NODRAWTEXT|NOTAG49|NOLVOID|NOHOLDALPHA|NOADJUSTGAMMA|NOCLEARSTACK|NOBRINGTOFRONT|NOCLICKSKIP|NOSCENARIOGUARD|SCNPARSE|NOSCNPARSE|SCNWIRE|NOLOADSCEN|REALPLAY|REALTAP|REALUTF16|REALTITLE|MACRO|XP3)
           if ! echo "$OUTPUT_M2H" | grep -q "M2H_RESULT=OK"; then
             echo "[tjs2] 场景 $M2H_CASE 未通过"
             # M2e-32 诊断开关：一次跑完全部场景收集实测停点（判据校准用）。
@@ -2219,6 +2343,7 @@ PYEOF
     echo "[tjs2] M2e-56 自测通过（Layer.clickskip handler，段内 return 0 + NOCLICKSKIP 独立负向对照）"
     echo "[tjs2] M2e-12b 自测通过（内置 xp3 与目录夹具跑出同一条 trace、同一停点）"
     echo "[tjs2] M4b 自测通过（真实 UTF-16LE first.ks 真读：长度/ASCII 标记/日文/CRLF）"
+    echo "[tjs2] M4f 自测通过（真实 title.ks 标签序列可完整枚举）"
   else
     echo "[tjs2] M2e-5 自测链接失败:"; cat "$OUT/link_m2h.log"; exit 1
   fi

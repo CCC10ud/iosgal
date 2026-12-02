@@ -3854,6 +3854,39 @@ static int RunCaseRealTap(const char *dir) {
     return 0;
 }
 
+// ---- M4f：真实 title.ks 的标签序列 ---------------------------------------
+// sysscn/title.ks 全篇只有 syshook / sysjump / 若干状态标签，画面 100%
+// 在 hook 函数里。用 getNextTag 循环（只解析不分发）可以**不被打断**地
+// 把整份真实剧本的标签序列走一遍 —— 这是「L2 到底缺哪些标签」第一手数据。
+static int RunCaseRealTitle(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/title_probe.tjs"))
+        return Fail("REALTITLE fixture missing title_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALTITLE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the REALTITLE fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "title_probe.tjs",
+        "(global.__rtTags >= 20 ? 100000 : 0)"
+        " + (global.__rtHook >= 4 ? 10000 : 0)"
+        " + (global.__rtJump >= 1 ? 1000 : 0)"
+        " + (global.__rtSel >= 1 ? 100 : 0)"
+        " + (global.__rtStore >= 1 ? 10 : 0)"
+        " + (global.__rtFirst == \"eval\" ? 1 : 0)");
+    const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALTITLE probe", NULL);
+    std::printf("[m2h] REALTITLE -> %s\n", j);
+    if (!fatal.empty() && fatal != "undefined")
+        return Fail("REALTITLE threw while walking the real title.ks", j);
+    // 六位含义（高→低）：tags≥20 / syshook≥4 / sysjump≥1 / select≥1 /
+    // store≥1 / 首个标签是 eval。全亮 = 真实 title.ks 的标签序列被完整走过。
+    std::printf("[m2h] REALTITLE six bits = %lld (want 111111)\n",
+                IntField(j, "probeValue"));
+    return 0;
+}
+
 // ---- M4b：真实包里的 UTF-16 剧本真读 -------------------------------------
 // 这一条单独成场景，理由见 ⑨ 差距盘点「结构性发现 1」：真实 34 个 .ks
 // 全是 UTF-16LE + BOM，而此前所有 REALPLAY 夹具都是 cp932。解码层写了
@@ -4638,6 +4671,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALTAP") == 0) {
         if (RunCaseRealTap(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALTITLE") == 0) {
+        if (RunCaseRealTitle(wire, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

@@ -3803,6 +3803,17 @@ ok("sysscn_title" in _m4e_build and "'sysscn'" in _m4e_build,
 ok('__sysjumpResolved == \\"sysscn/title.ks\\"' in _m4e_cpp,
    "M4e：判据要求命中 sysscn 那份（优先级错了会命中 scenario 那份）")
 
+
+# ---- M4f：真实 title.ks 的标签序列 ---------------------------------------
+_m4f_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+_m4f_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok("title_real.ks" in _m4f_build and "real_title = (" in _m4f_build,
+   "M4f：夹具里放的是真实 title.ks（76 行，UTF-16LE）")
+ok("RunCaseRealTitle" in _m4f_cpp and "REALTITLE" in _m4f_cpp,
+   "M4f：REALTITLE 场景用 getNextTag 循环枚举标签序列")
+ok('if(seq == "")' in _m4f_build,
+   "M4f：拼接序列前先判空（空串取 .length 必 SIGSEGV）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)
