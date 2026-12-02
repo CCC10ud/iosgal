@@ -1684,6 +1684,11 @@ if not os.path.isdir(ui_pimg):
     os.makedirs(ui_pimg)
 with open(os.path.join(ui_pimg, "title_test.pimg"), "wb") as _f:
     _f.write(_b)
+# M4l：兜底渲染要读 uipsd 里的 pimg，夹具放同名路径
+_uipsd = os.path.join(root, "uipsd", "cn")
+os.makedirs(_uipsd, exist_ok=True)
+with open(os.path.join(_uipsd, "title_cn.pimg"), "wb") as _f:
+    _f.write(_b)
 with open(os.path.join(root, "pimg_probe.tjs"), "w", encoding="utf-8") as _f:
     _f.write('var g = GalBoxVisual.allocLayer();\n'
              'var info = GalBoxVisual.pimgInfo("ui/title_test.pimg");\n'

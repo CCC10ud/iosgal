@@ -3892,6 +3892,17 @@ ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
 ok("REALTITLERUN PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
+# ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------
+ok("layers.clear()" not in _h11.split("TJS_BEGIN_NATIVE_METHOD_DECL(clear)")[1]
+   .split("TJS_END_NATIVE_METHOD_DECL(clear)")[0],
+   "M4l：clear() 不再拆掉整张场景图（层对象的 _gid 会悬空）")
+ok("__tryPimg" in _i9 and "loadPimg(gid, pimg, -1)" in _i9,
+   "M4l：兜底渲染在 PNG 之后尝试 pimg，-1 自动选最大块")
+ok('"uipsd"' in _i9_build and "title_cn.pimg" in _i9_build,
+   "M4l：夹具在 wire 里放 uipsd/cn/title_cn.pimg（真实资产同路径）")
+ok('pimgUsed' in _i9_cpp and 'uipsd/cn/title_cn.pimg#' in _i9_cpp,
+   "M4l：REALTITLERUN 硬判 base 层真的换成了 pimg 块")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

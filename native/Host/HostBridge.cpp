@@ -1739,6 +1739,16 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
+            if (index < 0) {
+                // M4l：-1 = 自动挑像素面积最大的块。真实 title_cn.pimg 的
+                // 27 块里最大那个就是标题背景板（1961x1198），无需名字映射。
+                long best = 0, bestArea = 0;
+                for (size_t k = 0; k < blocks.size(); ++k) {
+                    long area = (long)blocks[k].w * (long)blocks[k].h;
+                    if (area > bestArea) { bestArea = area; best = (long)k; }
+                }
+                index = (int)best;
+            }
             if (index < 0 || index >= (int)blocks.size()) {
                 ++gImageFailures;
                 gLastImageError = "pimg:index:" + std::to_string(index) + ":" + storage;
@@ -1799,7 +1809,24 @@ public:
 
         TJS_BEGIN_NATIVE_METHOD_DECL(clear)
         {
-            gVisual.layers.clear();
+            // M4l 修正：**不能**把 layers 整表删掉。脚本侧的 Layer 对象还
+            // 攥着自己的 _gid，表一清这些 id 就全悬空 —— 之后 setLayer 返回
+            // TJS_E_INVALIDPARAM、decodeImage 报 no-layer，清屏后的每一次
+            // 铺图都会静默失败（M4i 的标题背景正是踩在这个时序里）。
+            // 清屏的正确语义是「所有层清像素 + 不可见」，不是「把场景图拆了」。
+            for (auto &kv : gVisual.layers) {
+                VisualLayer &L = kv.second;
+                L.image.clear();
+                L.webpB64.clear();
+                L.imageB64.clear();
+                L.imgW = 0;
+                L.imgH = 0;
+                L.pimgBlock = -1;
+                L.imagePath.clear();
+                L.visible = false;
+                L.opacity = 0;
+                ++L.imageRev;
+            }
             gVisual.droppedOps = 0;
             return TJS_S_OK;
         }

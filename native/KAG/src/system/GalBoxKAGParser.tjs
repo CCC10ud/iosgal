@@ -254,6 +254,10 @@ class KAGParser
 	var __syshookFallbackHits = 0;
 	var __syshookFallbackLast = "";
 	var __syshookFallbackErr = "";
+	// M4l：标题页的 pimg 视觉（UI-PSD 容器 + WEBP 块）是否真的挂上去了。
+	var __pimgTried = 0;
+	var __pimgOk = 0;
+	var __pimgErr = "";
 	var __compatLast = "";
 	var __openCalls = 0;
 	var __tagCount = 0;
@@ -931,9 +935,33 @@ class KAGParser
 			this.handlers["bg"](e3);
 			__syshookFallbackHits++;
 			__syshookFallbackLast = st;
+			// M4l：真实标题页的视觉素材是 uipsd 里的 pimg（"PSB\0" 容器里一串
+			// RIFF/WEBP 块）。有就叠在 base 层上 —— 宿主只搬字节，平台侧 ImageIO
+			// 解 WebP；index=-1 表示「自动挑面积最大的块」，即标题背景板。
+			__tryPimg(e3);
 			return 1;
 		}
 		catch(e6) { __syshookFallbackErr = "" + e6.message; return 0; }
+	}
+
+	// M4l：pimg 视觉。取不到层对象/取不到 gid 都只记原因，不抛。
+	function __tryPimg(e3)
+	{
+		__pimgTried = 1;
+		var pimg = "uipsd/cn/title_cn.pimg";
+		try
+		{
+			if(!Storages.isExistentStorage(pimg)) { __pimgErr = "missing"; return 0; }
+			var ly = this.owner.getLayerFromElm(e3);
+			if(ly === void) { __pimgErr = "no-layer"; return 0; }
+			var gid = ly._gid;
+			if(gid === void || gid < 0) { __pimgErr = "no-gid"; return 0; }
+			var r = GalBoxVisual.loadPimg(gid, pimg, -1);
+			if(r != 1) { __pimgErr = "load-fail"; return 0; }
+			__pimgOk = 1;
+			return 1;
+		}
+		catch(e7) { __pimgErr = "" + e7.message; return 0; }
 	}
 
 	function __syshookFallbackFor(hn)

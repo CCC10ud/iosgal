@@ -3876,6 +3876,8 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
         " + (kag.mainConductor.__syshookFallbackHits >= 1 ? 10 : 0)"
         " + (kag.mainConductor.__syshookFallbackLast != \"\" ? 1 : 0)");
     const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    char *snap = (j && (fatal.empty() || fatal == "undefined"))
+                 ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALTITLERUN probe", NULL);
@@ -3890,6 +3892,16 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
                     "invisible (no hook fallback render / no decoded image)", j);
     std::printf("[m2h] REALTITLERUN seven bits = %d (want 1111111)\n",
                 IntField(j, "probeValue"));
+    // M4l：标题兜底渲染还要真的把 pimg 里的 WEBP 块挂到 base 层。
+    if (IntField(j, "pimgUsed") < 1)
+        return Fail("REALTITLERUN: the title fallback kept only the PNG and never "
+                    "attached a pimg WebP block", j);
+    if (!snap)
+        return Fail("REALTITLERUN: the visual snapshot could not be taken", j);
+    const std::string sj(snap);
+    if (sj.find("uipsd/cn/title_cn.pimg#") == std::string::npos)
+        return Fail("REALTITLERUN: the base layer is still showing the old PNG "
+                    "instead of the pimg block", j);
     std::printf("[m2h] REALTITLERUN verdict: the real title.ks ran in the KAG "
                 "state machine, clearlayers cleared the scene, and the title "
                 "background was decoded and pushed to the base layer\n");
