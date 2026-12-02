@@ -3854,6 +3854,64 @@ static int RunCaseRealTap(const char *dir) {
     return 0;
 }
 
+// ---- M4p：对白进行中「真的看得见字」 -------------------------------------
+// REALPLAY 收尾是 [s] → sysjump → clearlayers，快照里可见文字必然是 0，
+// 所以在那里判可见性永远是错的。这里用**点击推进**（不设 __galboxAutoAdvance）
+// 一拍一拍往前推，一旦某拍之后快照里出现「可见层上的 drawText」就当场收工 ——
+// 证明的是「玩家在读对白的那一刻，屏幕上有字」。
+static int RunCaseRealText(const char *dir) {
+    if (!Exists(std::string(dir) + "/tap_probe.tjs"))
+        return Fail("REALTEXT fixture missing tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALTEXT fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALTEXT fixture", NULL);
+
+    GalBoxTJS2SetRetainEngine(1);
+    char *j0 = GalBoxTJS2ExecScript("tap_probe.tjs", "kag.mainConductor.__tagCount");
+    if (!j0) {
+        GalBoxTJS2SetRetainEngine(0); GalBoxTJS2Uninstall(); arc.close();
+        return Fail("REALTEXT startup returned nothing", NULL);
+    }
+    const std::string fatal0 = StrField(j0, "fatal");
+    GalBoxTJS2Free(j0);
+    if (!fatal0.empty())
+        return Fail("REALTEXT startup threw before the first stop", j0);
+
+    int visibleText = 0;
+    int taps = 0;
+    for (int i = 0; i < 120 && !visibleText; i++) {
+        char *tj = GalBoxTJS2AdvanceTap();
+        std::string t = tj ? tj : "";
+        GalBoxTJS2Free(tj);
+        ++taps;
+        if (t.find("no retained engine") != std::string::npos)
+            return Fail("REALTEXT lost the engine between taps", NULL);
+        char *snap = GalBoxTJS2VisualSnapshot();
+        if (snap) {
+            const int vt = IntField(snap, "textVisibleOps");
+            if (vt > 0) visibleText = vt;
+            GalBoxTJS2Free(snap);
+        }
+        if (visibleText) break;
+        if (t.find("beat:") != std::string::npos ||
+            t.find("advance:") != std::string::npos) break;
+    }
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+
+    if (visibleText < 1)
+        return Fail("REALTEXT: after advancing the scenario no dialog line ever "
+                    "sat on a visible layer (the player would read nothing)", NULL);
+    std::printf("[m2h] REALTEXT after %d taps: visibleTextOps=%d\n",
+                taps, visibleText);
+    std::printf("[m2h] REALTEXT verdict: while the scenario was playing, dialog "
+                "text was on a visible layer -- the player can read a line\n");
+    return 0;
+}
+
 // ---- M4h：真实 title.ks 进真状态机（clearlayers 真清屏） ------------------
 // 和 M4f 的区别：M4f 只解析（getNextTag），这里真的 open + 分发 + pump。
 // 判据落在「清屏真的发生了」（__clearOk）而不是「标签被看见了」。
@@ -4809,6 +4867,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "PIMG") == 0) {
         if (RunCasePimg(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALTEXT") == 0) {
+        if (RunCaseRealText(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

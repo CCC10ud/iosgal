@@ -3889,7 +3889,7 @@ ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
 _b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
    "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
-ok("REALTITLERUN PIMG MACRO" in _b11,
+ok("REALTITLERUN" in _b11 and "REALTEXT PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
 # ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------
@@ -3924,6 +3924,14 @@ ok("gLastTextGid" in _h11 and "textVisibleOps" in _h11,
    "M4o：宿主记住最近写字的层，并在快照里单独统计**可见**文字 op")
 ok("if (gTextOps > textBefore" in _h11 and "it->second.opacity = 255;" in _h11,
    "M4o：tap 之后若这一拍写了字，就把该层设为可见且不透明")
+
+# ---- M4p：对白进行中「真的看得见字」---------------------------------------
+ok("RunCaseRealText" in _i9_cpp and '"REALTEXT"' in _i9_cpp,
+   "M4p：新增 REALTEXT 场景（点击推进到对白出现即取快照）")
+ok("textVisibleOps" in _i9_cpp and "REALTEXT after %d taps" in _i9_cpp,
+   "M4p：判据是可见层上的 drawText，而不是「剧本跑完了」")
+ok("REALTEXT" in _i9_build,
+   "M4p：REALTEXT 进场景循环")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
