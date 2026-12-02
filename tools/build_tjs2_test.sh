@@ -1880,6 +1880,21 @@ with open(os.path.join(root, 'scenario', 'title.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(title_ks)
 
+# M4e：真实分布是 sysscn 21 / main 8 / scenario 5。夹具里**两份都放**，
+# 内容故意不同：sysscn 版收在 [end]，scenario 版靠 [s]。
+# 判据看 __sysjumpResolved 命中哪个 —— 只放一份的话优先级错了也验不出来。
+sysscn_title = ('*title\n'
+                '[bg storage="bg/room.png"]\n'
+                '[bgm storage="bgm/tone.ogg" loop=true]\n'
+                '[wait time=50]\n'
+                '[end]\n')
+_d = os.path.join(root, 'sysscn')
+os.makedirs(_d, exist_ok=True)
+with open(os.path.join(_d, 'title.ks'), 'w',
+          encoding='cp932', newline='') as f:
+    f.write(sysscn_title)
+print('[tjs2] M4e sysscn/title.ks fixture: %d bytes' % len(sysscn_title))
+
 # M3d：官方 Config.tjs 里 `type` 默认是 MIDI（历史默认值），商业游戏/KAGEX
 # 一律用 Wave。夹具跟着改，否则 BGM 走 KAGMIDISoundBuffer，会去查 .mid 文件
 # 并在 MIDISoundBuffer 骨架上撞 `Member "stop" does not exist`（本地实测）。

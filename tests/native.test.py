@@ -3714,8 +3714,10 @@ _m3m_kp = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").re
 _m3m_bridge = open("native/Host/HostBridge.cpp", encoding="utf-8").read()
 _m3m_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 _m3m_swift = open("ios-native/GalBoxNative/GBEngineBridge.h", encoding="utf-8").read()
-ok('__sysjumpLoads++' in _m3m_kp and 'this.open("scenario/" + to + ".ks")' in _m3m_kp,
-   "M3m：sysjump 真切剧本（清调用栈 + open 目标 ks）")
+# M4e 之后 open 的入参从「拼死的 scenario/」变成候选链命中的路径，
+# 断言跟着改成 open(hitp) —— 否则这条历史判据会拦下正确的改动。
+ok('__sysjumpLoads++' in _m3m_kp and 'this.open(hitp)' in _m3m_kp,
+   "M3m：sysjump 真切剧本（清调用栈 + open 命中的目标 ks）")
 ok('else if(nm == "sysjump")' in _m3m_kp and '"end"];' in _m3m_kp,
    "M3m：sysjump 独立 handler、compat 包补 end")
 ok('tTJS *gRetainedEngine' in _m3m_bridge and 'GalBoxTJS2AdvanceTap' in _m3m_bridge,
@@ -3786,6 +3788,20 @@ ok('if(__syshookMissList == "")' in _m4d,
    "M4d：空串先判空再取 .length（否则 SIGSEGV，已实测 exit 139）")
 ok("__syshookMissList.indexOf" in _m4d_cpp and "11111111111211111" in _m4d_cpp,
    "M4d：REALPLAY 扩到 17 位，syshook 位在最高位")
+
+
+# ---- M4e：sysjump 的目录解析（sysscn → main → scenario） -------------------
+_m4e = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").read()
+_m4e_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
+_m4e_cpp = open("native/Host/test_m2h.cpp", encoding="utf-8").read()
+ok('"sysscn/" + to + ".ks"' in _m4e and '"main/" + to + ".ks"' in _m4e,
+   "M4e：sysjump 按真实分布 sysscn → main → scenario 逐个试")
+ok("__sysjumpResolved" in _m4e and "isExistentStorage" in _m4e,
+   "M4e：记录命中路径，命中即停")
+ok("sysscn_title" in _m4e_build and "'sysscn'" in _m4e_build,
+   "M4e：夹具里 sysscn/title.ks 与 scenario/title.ks 两份都放")
+ok('__sysjumpResolved == \\"sysscn/title.ks\\"' in _m4e_cpp,
+   "M4e：判据要求命中 sysscn 那份（优先级错了会命中 scenario 那份）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

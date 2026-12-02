@@ -3944,7 +3944,12 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
         // 且跨 storage call 真的读了子剧本 —— 这两条是「播到终局」的证据。
         // M3m：sysjump 必须真把剧本切到 title（M3l 只能靠循环保护硬停），
         // 而且**不能**是硬停收尾 —— 两条一起亮才叫「按真实语义走掉」。
-        " + (kag.mainConductor.__sysjumpLoads >= 1 && kag.mainConductor.__sysjumpErrs == 0 ? 10000000000000 : 0)"
+        // M4e：sysjump 必须按 sysscn → main → scenario 的真实优先级解析。
+        // 夹具里两份都存在，所以「命中 sysscn」才能证明优先级真的生效
+        // （写成 scenario 优先会命中另一份，这一位就灭）。
+        " + (kag.mainConductor.__sysjumpLoads >= 1 && kag.mainConductor.__sysjumpErrs == 0"
+        "   && kag.mainConductor.__sysjumpResolved == \"sysscn/title.ks\""
+        "   ? 10000000000000 : 0)"
         " + (kag.mainConductor.__loopGuarded == 0 ? 1000000000000000 : 0)"
         " + (kag.mainConductor.__callStorageLast == \"scenario/sub.ks\" ? 100000000000000 : 0)");
 

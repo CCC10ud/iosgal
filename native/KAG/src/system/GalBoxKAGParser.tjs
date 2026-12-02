@@ -231,6 +231,11 @@ class KAGParser
 	var __syshookErrMsg = "";
 	var __syshookLast = "";
 	var __syshookNames = "";
+	// M4e：sysjump 的目录解析。真实目标分布是 sysscn 21 / main 8 / scenario 5，
+	// 而此前只会拼 "scenario/<to>.ks" —— 除极少数外全都解不到，
+	// 16 个系统页面一个都进不去。这里按真实优先级逐个试，并记录命中的路径。
+	var __sysjumpTried = "";
+	var __sysjumpResolved = "";
 	var __syshookMissList = "";
 	var __compatLast = "";
 	var __openCalls = 0;
@@ -997,11 +1002,38 @@ class KAGParser
 						var to = (elm.to === void) ? "" : "" + elm.to;
 						__sysjumpTo = to;
 						if(to == "") { __sysjumpErrs++; __sysjumpErrMsg = "no-to"; return 0; }
+						// M4e：候选链按真实分布排 **sysscn → main → scenario**。
+						// 只拼 scenario/ 是此前的真缺陷：真实 16 个页面里
+						// 21 个文件在 sysscn、8 个在 main，scenario 下只有 5 个。
+						var cands = ["sysscn/" + to + ".ks",
+							"main/" + to + ".ks",
+							"scenario/" + to + ".ks"];
+						__sysjumpTried = "";
+						var hitp = "";
+						var ci = 0;
+						while(ci < cands.count)
+						{
+							var cp = cands[ci];
+							__sysjumpTried = (__sysjumpTried == "") ? cp
+								: (__sysjumpTried + "|" + cp);
+							var ex = 0;
+							try { if(Storages.isExistentStorage(cp) == 1) ex = 1; }
+							catch(e6) { ex = 0; }
+							if(ex == 1) { hitp = cp; break; }
+							ci++;
+						}
+						if(hitp == "")
+						{
+							__sysjumpErrs++;
+							__sysjumpErrMsg = "not-found:" + to;
+							return 0;
+						}
+						__sysjumpResolved = hitp;
 						try
 						{
 							__callDepth = 0;
 							__callStackDic = %[];
-							this.open("scenario/" + to + ".ks");
+							this.open(hitp);
 							// open() 只在读到非空文本时才算成功
 							if(typeof __scText == "String" && __scText != "")
 								__sysjumpLoads++;
