@@ -1803,6 +1803,16 @@ public:
                 if (before == 0) ++gTextFrames;
             }
             it->second.ops.push_back(op);
+            // M15：**谁画字谁负责点亮层**。以前「把消息层点亮」只写在
+            // GalBoxTJS2AdvanceTap 里（测试接口），于是自动播放路径
+            // （idle pump / kag.process）跑完 181 句，层还是隐藏的 ——
+            // 快照里 textVisibleOps=0，真机上就是「看到文字 op、屏幕一片黑」。
+            // 骨架的消息层默认 opacity=0，KAG 的 show() 在同步泵里不一定
+            // 被调到，所以在落字这一刻兜底点亮。
+            if (!it->second.visible || it->second.opacity <= 0) {
+                it->second.visible = true;
+                it->second.opacity = 255;
+            }
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
             // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。

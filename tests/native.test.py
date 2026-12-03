@@ -3589,8 +3589,12 @@ ok("GalBoxTJS2SetRetainEngine(1)" in _io14 and "segs=" in _io14 and
    "M14：REALSCNTAP 先保活引擎（M13 那轮 tap 全是 no retained engine），"
    "判据改成 idle 只播一句 + 400 下点击必须推进 30 句以上")
 ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
-   "the story was not fed line by line to the end" in _io14,
+   "the story was not fed line by line to the end" in _io14 and
+   "screen would be blank" in _io14 and
+   "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("textVisibleOps" in _io14 and "measurable" not in _io14,
+   "M15：落字即点亮消息层 —— 自动播放路径的对白也真能看见（textVisibleOps 0 → 16）")
 
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------

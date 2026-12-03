@@ -4246,6 +4246,10 @@ static int RunCaseRealScn(const char *dir) {
     }
     if (!snap) return Fail("REALSCN: the visual snapshot could not be taken", j);
     const int vt = IntField(snap, "textVisibleOps");
+    // M15：文字画了不等于玩家看得见。层隐藏时快照照样有 ops，屏幕却是黑的。
+    if (vt < 1)
+        return Fail("REALSCN: the dialogue was drawn but the layer stayed "
+                    "hidden — the screen would be blank", j);
     // M5：剧情背景。.scn 的图鉴名（"画面_黒"）要经 resolveResource 才能变成
     // bgimage\画面_黒.PNG —— 判「至少一张背景真被解码」，而不是「名字被改写」。
     const int dec = IntField(j, "imageDecoded");
