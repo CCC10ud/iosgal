@@ -3552,6 +3552,10 @@ ok("picturedInWindow" in read("native/Host/HostBridge.cpp") and
    "pictured layers keep piling up" in read("native/Host/test_m2h.cpp"),
    "M10：快照统计「落在窗口内的有图层」，判据卡住 3~8 层（多一层就是泄漏）")
 
+ok("if (L.imagePath == storage && L.hasImage())" in
+   read("native/Host/HostBridge.cpp"),
+   "M11：同层同图不重解码 —— 剧情每句重挂立绘时不再读一遍 700 KB 的 TLG")
+
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

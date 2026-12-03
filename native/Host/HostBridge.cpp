@@ -2083,6 +2083,14 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
                 return TJS_S_OK;
             }
             VisualLayer &L = it->second;
+            // M11：同一层反复要同一张图时别重解码。剧情每句都把立绘重挂一遍，
+            // 层已复用（M10），图却没变 —— 以前每句都读一遍 700 KB 的 TLG、
+            // 重编 base64、++imageRev，平台跟着重建纹理。图没变就什么都不做。
+            if (L.imagePath == storage && L.hasImage()) {
+                gLastImageError.clear();
+                if (result) *result = tTJSVariant((tjs_int)1);
+                return TJS_S_OK;
+            }
             std::vector<unsigned char> bytes;
             std::string err;
             if (!ReadStorageBytes(storage, bytes, err)) {
