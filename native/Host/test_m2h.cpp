@@ -4599,6 +4599,16 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
                     "reached drawText (the screen would be textless)", j);
     if (!snap)
         return Fail("REALPLAY: the visual snapshot could not be taken", j);
+    // M12：声音。夹具里的 first.ks 有一条 [bgm] 一条 [se]，真游戏的声音就是
+    // 从这两条路下来的；宿主一次都没被喊过 = 整部游戏一声不响。
+    {
+        const long long sp = IntField(snap, "soundPlays");
+        std::printf("[m2h] REALPLAY soundPlays=%lld last=%s\n",
+                    (long long)sp, StrField(snap, "lastSound").c_str());
+        if (sp < 2)
+            return Fail("REALPLAY: [bgm]/[se] never asked the host to play "
+                        "anything — the game would run silently", j);
+    }
     // M4r：**不再**要求「收尾快照里必须有 drawText」。消息层每行开头用
     // 「全幅 fillRect 透明」当清屏（现在是真清 ops 了），收尾恰好停在新行
     // 清屏之后是完全合法的中间态 —— 拿它判「屏幕上有没有字」是时序错。

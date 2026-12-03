@@ -1567,6 +1567,16 @@ class KAGParser
 						{
 							this.owner.bgm.play(elm);
 							__bgmPlaying = "" + this.owner.bgm.playingStorage;
+							// M12：真出声的口子。BGM.tjs 里的 KAGWaveSoundBuffer
+							// 覆写了 play，骨架的 WaveSoundBuffer.play 未必被调到，
+							// 所以在这里直接喊宿主：storage + 音量 + 循环。
+							try
+							{
+								GalBoxSound.play(
+									(elm.storage === void) ? "" : "" + elm.storage,
+									(elm.volume === void) ? -1 : +elm.volume,
+									(elm.loop === void) ? 1 : (+elm.loop ? 1 : 0));
+							} catch(eSound) {}
 						}
 						catch(e) { __bgmErrs++; __bgmErrMsg = "" + e.message; }
 						return 0;
@@ -1576,6 +1586,8 @@ class KAGParser
 						__compatNoops++;
 						__compatLast = "stopbgm";
 						__stopbgmCalls++;
+						try { GalBoxSound.stop(
+							(elm.storage === void) ? "" : "" + elm.storage); } catch(eS3) {}
 						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
 						return 0;
 					} incontextof this;
@@ -1855,6 +1867,11 @@ class KAGParser
 							// 语义），所以**不能**拿它做「是否真的播了」的判据；这里直接
 							// 记标签自己的 storage。
 							__sePlaying = (elm.storage === void) ? "" : "" + elm.storage;
+							try
+							{
+								GalBoxSound.play(__sePlaying,
+									(elm.volume === void) ? -1 : +elm.volume, 0);
+							} catch(eSound2) {}
 						}
 						catch(e) { __seErrs++; __seErrMsg = "" + e.message; }
 						return 0;

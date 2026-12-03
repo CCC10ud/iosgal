@@ -3556,6 +3556,15 @@ ok("if (L.imagePath == storage && L.hasImage())" in
    read("native/Host/HostBridge.cpp"),
    "M11：同层同图不重解码 —— 剧情每句重挂立绘时不再读一遍 700 KB 的 TLG")
 
+ok("class tTJSNC_GalBoxSound" in read("native/Host/HostBridge.cpp") and
+   "GalBoxTJS2SetSoundSink" in read("native/Host/HostBridge.cpp") and
+   "GalBoxSound.play(__storage" in read("native/KAG/src/system/GalBoxSound.tjs") and
+   "GalBoxSound.play(" in read("native/KAG/src/system/GalBoxKAGParser.tjs"),
+   "M12：TJS2 侧的声音出口 —— WaveSoundBuffer 与 [bgm]/[se] 两条路都喊宿主")
+ok("GalBoxTJSSoundAdapter" in read("ios-native/GalBoxNative/GBEngineBridge.mm") and
+   "the game would run silently" in read("native/Host/test_m2h.cpp"),
+   "M12：iOS 把 TJS2 的声音接进 KAG 同一个混音器；判据要求至少播过 2 次")
+
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

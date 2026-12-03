@@ -1600,6 +1600,93 @@ std::string JsonEscape(const std::string &s) {
 
 }  // namespace
 
+// ---- M12：TJS2 侧的音频出口 ---------------------------------------------
+// 骨架里的 WaveSoundBuffer / SESoundBuffer 一直只记状态不出声。真游戏的声音
+// 是从 SE.tjs / BGM.tjs 一路 open()+play() 下来的，所以出声的口子就开在
+// 这里：TJS 调 GalBoxSound.play，宿主按 storage 前缀分到 playse / playbgm /
+// playvoice，平台侧（iOS）把它接进同一个混音器 —— KAG 那条链用的也是它。
+static long long gSoundPlays = 0;
+static long long gSoundStops = 0;
+static std::string gLastSound;
+
+typedef void (*GalBoxSoundSink)(void *ctx, const char *verb,
+                               const char *storage, double volume, int loop);
+static GalBoxSoundSink gSoundSink = nullptr;
+static void *gSoundSinkCtx = nullptr;
+
+static std::string SoundVerbFor(const std::string &storage) {
+    std::string low;
+    low.reserve(storage.size());
+    for (char c : storage) low += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+    for (char &c : low) if (c == '\\') c = '/';
+    // 语音和 BGM 在 data.xp3 里分目录放，先认目录再谈别的。
+    if (low.find("voice") != std::string::npos) return "playvoice";
+    if (low.find("bgm") != std::string::npos) return "playbgm";
+    return "playse";
+}
+
+extern "C" void GalBoxTJS2SetSoundSink(void *ctx, GalBoxSoundSink fn) {
+    gSoundSinkCtx = ctx;
+    gSoundSink = fn;
+}
+
+class tTJSNC_GalBoxSound : public tTJSNativeClass {
+public:
+    tTJSNC_GalBoxSound() : tTJSNativeClass(TJS_W("GalBoxSound")) {
+        TJS_BEGIN_NATIVE_MEMBERS(GalBoxSound)
+        TJS_DECL_EMPTY_FINALIZE_METHOD
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(play)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            const std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            if (storage.empty()) return TJS_S_OK;
+            const double vol = (numparams >= 2) ? (double)*param[1] : -1.0;
+            const int loop = (numparams >= 3) ? (int)(*param[2]) : 0;
+            ++gSoundPlays;
+            gLastSound = storage;
+            if (gSoundSink) {
+                const std::string verb = SoundVerbFor(storage);
+                gSoundSink(gSoundSinkCtx, verb.c_str(), storage.c_str(), vol, loop);
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(play)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(stop)
+        {
+            const std::string storage =
+                (numparams >= 1) ? WideToUtf8(ttstr(*param[0]).c_str()) : std::string();
+            ++gSoundStops;
+            if (gSoundSink) {
+                std::string verb = SoundVerbFor(storage);
+                // play → stop 的对照：playse → stopse / playbgm → stopbgm。
+                if (verb.compare(0, 4, "play") == 0) verb = "stop" + verb.substr(4);
+                gSoundSink(gSoundSinkCtx, verb.c_str(), storage.c_str(), -1.0, 0);
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(stop)
+
+        TJS_END_NATIVE_MEMBERS
+    }
+    static tjs_uint32 ClassID;
+};
+
+tjs_uint32 tTJSNC_GalBoxSound::ClassID = (tjs_uint32)-1;
+
+void RegisterGalBoxSoundClass(tTJS *engine) {
+    iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
+    if (!global) return;
+    iTJSDispatch2 *dsp = new tTJSNC_GalBoxSound();
+    tTJSVariant val;
+    val = tTJSVariant(dsp, NULL);
+    dsp->Release();
+    global->PropSet(TJS_MEMBERENSURE, TJS_W("GalBoxSound"), NULL, &val, global);
+}
+
 class tTJSNC_GalBoxVisual : public tTJSNativeClass {
 public:
     tTJSNC_GalBoxVisual() : tTJSNativeClass(TJS_W("GalBoxVisual")) {
@@ -2441,6 +2528,11 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        << ",\"textFrames\":" << gTextFrames
        << ",\"picturedLayers\":" << pictured
        << ",\"picturedInWindow\":" << inWin
+       // M12：真游戏的声音从 SE.tjs / BGM.tjs 走 open+play 下来，这里记的是
+       // 「TJS 到底要求宿主播了多少次」—— 0 就等于整部游戏一声不响。
+       << ",\"soundPlays\":" << gSoundPlays
+       << ",\"soundStops\":" << gSoundStops
+       << ",\"lastSound\":\"" << JsonEscape(gLastSound) << "\""
        << ",\"layers\":[";
     for (size_t i = 0; i < list.size(); ++i) {
         const VisualLayer &L = *list[i];
@@ -2538,6 +2630,7 @@ extern "C" char *GalBoxTJS2RunVisualDemo(void) {
             RegisterSystemClass(tempEngine);
             RegisterDebugClass(tempEngine);
             RegisterGalBoxVisualClass(tempEngine);
+            RegisterGalBoxSoundClass(tempEngine);
             engine = tempEngine;
         } catch (...) {
             if (tempEngine) { try { tempEngine->Release(); } catch (...) {} }
@@ -2690,6 +2783,7 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         RegisterSystemClass(engine);
         RegisterDebugClass(engine);
         RegisterGalBoxVisualClass(engine);
+        RegisterGalBoxSoundClass(engine);
         // M2e-2：先装上 GalBox 的 Layer 骨架（若游戏包里带了），再跑入口脚本。
         // 商业游戏通常自带官方原生 Layer 语义，这里只是过渡兜底。
         LoadEngineShim(engine);

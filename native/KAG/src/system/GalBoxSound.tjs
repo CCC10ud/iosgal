@@ -149,15 +149,21 @@ class WaveSoundBuffer
 		__openCalls++;
 		return 1;
 	}
+	// M12：出声。官方 SE.tjs/BGM.tjs 都是 open(storage) → play()，所以把
+	// GalBoxSound.play 挂在 play() 上就够：宿主按 storage 前缀分到 playse /
+	// playbgm / playvoice，平台侧进的是 KAG 那条链同一个混音器。
+	// 平台没有音频层时（Linux 自测）宿主只记数，不抛。
 	function play()
 	{
 		__playing = __storage;
 		__playCalls++;
+		try { GalBoxSound.play(__storage, __volume, __loop ? 1 : 0); } catch(e) {}
 	}
 	function stop()
 	{
 		__playing = "";
 		__stopCalls++;
+		try { GalBoxSound.stop(__storage); } catch(e) {}
 	}
 	function stopFade() {}
 	function fade(to, time, wait = true) { __volume = to; }

@@ -675,6 +675,19 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
     }
 }
 
+// M12：TJS2 那条链的声音出口。BGM.tjs / SE.tjs 走 open()+play() 下来，
+// 骨架把它们挂到宿主 GalBoxSound.play，宿主再回调这里 —— 于是 KAG 播放链路
+// 和 TJS2 真跑链路用的是**同一个混音器**，不会出现「BGM 响、语音哑」。
+extern "C" void GalBoxTJS2SetSoundSink(
+    void *ctx, void (*fn)(void *, const char *, const char *, double, int));
+
+static void GalBoxTJSSoundAdapter(void *ctx, const char *verb,
+                                 const char *storage, double volume, int loop) {
+    (void)ctx;
+    if (!verb || !storage) return;
+    HandleAudioCue(std::string(verb), std::string(storage), volume, loop != 0, 0);
+}
+
 + (void)attachAudioToPackage {
     galbox::AudioSystem &audio = galbox::AudioSystem::instance();    // 打一行设备日志：既方便真机排查，也让 CI 能在二进制里用 strings 找到
     // GBAUDIO_V1_LIBOPUS_STB（证明音频层不是「编过但被 dead_strip 丢掉」）。
@@ -692,6 +705,8 @@ static void HandleAudioCue(const std::string &verb, const std::string &storage,
         return gArchive.read(path, out, &err);
     });
     gRuntime.setAudioSink(&HandleAudioCue);
+    // 同一条路给 TJS2：引擎在 attachAudio 之前就装好了，所以 sink 是全局的。
+    GalBoxTJS2SetSoundSink(nullptr, &GalBoxTJSSoundAdapter);
 }
 
 + (void)prefetchNextVoice {

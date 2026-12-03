@@ -1794,6 +1794,11 @@ ks = ('*first\n'
       # bg/never.png，判据直接红 —— 光看「bg 正常」证明不了跳过是生效的。
       '[bg storage="bg/never.png"]\n'
       '[endif]\n'
+      # M12：声音。真游戏的声音从 SE.tjs / BGM.tjs 的 open()+play() 下来，
+      # 骨架里挂到 GalBoxSound.play 上。这里放一条 BGM + 一条 SE，判据看
+      # 宿主到底被要求播了几次 —— 0 就等于整部游戏一声不响。
+      '[bgm storage="bgm/bgm01" loop=1 volume=80]\n'
+      '[se storage="se/se01"]\n'
       '[call storage="scenario/sub.ks"]\n'
       '[jump target=*after]\n'
       '[bg storage="bg/never.png"]\n'
