@@ -4105,6 +4105,63 @@ static int RunCaseRealFg(const char *dir) {
     return 0;
 }
 
+// ---- M4v：真实立绘 = 一张画布 + 几十个分层 WebP -------------------------
+// 夹具里放的是 data.xp3 里原样抠出来的芳乃a：层表 83 层、画布 1800x2550、
+// 其中 4 层的 tlg（= WebP）是真的，其余 79 层故意缺图。
+static int RunCaseRealSprite(const char *dir) {
+    if (!Exists(std::string(dir) + "/sprite_probe.tjs"))
+        return Fail("REALSPRITE fixture missing sprite_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSPRITE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSPRITE fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "sprite_probe.tjs",
+        "(kag.mainConductor.__fgMounted == 4 ? 1000 : 0)"
+        " + (kag.mainConductor.__fgCanvasW == 1800 ? 100 : 0)"
+        " + (kag.mainConductor.__fgCanvasH == 2550 ? 100 : 0)"
+        " + (kag.mainConductor.__fgSkipped == 84 ? 10 : 0)"
+        " + (kag.mainConductor.__fgErrCode == 7 ? 1 : 0)");
+    char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALSPRITE probe", NULL);
+    const std::string fatal = StrField(j, "fatal");
+    std::printf("[m2h] REALSPRITE -> probeValue=%d imageDecoded=%d\n",
+                IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+    {
+        const std::string ie = StrField(j, "imageError");
+        if (!ie.empty()) std::printf("[m2h] REALSPRITE imageError: %s\n", ie.c_str());
+    }
+    if (!fatal.empty())
+        return Fail("REALSPRITE threw while mounting the layer table", j);
+    if (IntField(j, "probeValue") != 1211)
+        return Fail("REALSPRITE: mounted/canvas/missing-layer bits are off, so the "
+                    "real sprite would be blank or the wrong size", j);
+    if (IntField(j, "imageDecoded") < 4)
+        return Fail("REALSPRITE: the four layer WebPs were requested but the host "
+                    "decoded fewer", j);
+    if (!snap) return Fail("REALSPRITE: the visual snapshot could not be taken", j);
+
+    const std::string sj(snap);
+    // 主体层：953x1632 的「舞巫女服飾り無し」，层表里 visible=1。
+    const std::size_t at = sj.find("funa_0_1906.tlg");
+    if (at == std::string::npos)
+        return Fail("REALSPRITE: the body layer never reached the scene graph", j);
+    const std::size_t vis = sj.rfind("\"visible\":", at);
+    if (vis == std::string::npos || sj.compare(vis, 14, "\"visible\":true") != 0)
+        return Fail("REALSPRITE: the body layer is hidden — a real sprite would be "
+                    "invisible", j);
+    const std::string ctx = sj.substr(at > 220 ? at - 220 : 0, 240);
+    if (ctx.find("\"width\":953.00") == std::string::npos ||
+        ctx.find("\"height\":1632.00") == std::string::npos)
+        return Fail("REALSPRITE: the body layer geometry does not match the layer "
+                    "table (expected 953x1632)", j);
+    std::printf("[m2h] REALSPRITE verdict: 4 of 83 layers mounted on a 1800x2550 "
+                "canvas, body layer 953x1632 visible\n");
+    return 0;
+}
+
 // ---- M4s 负向对照：同一目标无限跳，守卫必须真的停住 ---------------------
 static int RunCaseRealLoopGuard(const char *dir) {
     if (!Exists(std::string(dir) + "/loop_probe.tjs"))
@@ -5103,6 +5160,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALFG") == 0) {
         if (RunCaseRealFg(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALSPRITE") == 0) {
+        if (RunCaseRealSprite(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

@@ -177,6 +177,51 @@ class KAGParser
 	// handler 表里（和 bg 一样是游戏侧写法）。
 	var __fgCalls = 0;
 	var __fgStorage = "";
+	// M4v：TJS2 的 String **没有 split / lastIndexOf**（实测 `lastIndexOf`
+	// 直接抛 Member does not exist，被 catch 吞掉后整个拼合静默失败）。
+	// 这里用 indexOf + substring 手写，注意 sep 必须是非空字面量（空串取
+	// .length 会 SIGSEGV）。
+	function __fgSplitSep(src, sep)
+	{
+		var out = [];
+		if(src == "") return out;
+		var pos = 0;
+		var w = sep.length;
+		while(true)
+		{
+			var idx = src.indexOf(sep, pos);
+			if(idx < 0) { out.push(src.substring(pos)); break; }
+			// ⚠️ TJS2 的 substring(start, length) 第二参是**长度**，不是结束下标
+			// —— 按结束下标切会整段错位（实测 storage 名后面挂出一串 tab）。
+			out.push(src.substring(pos, idx - pos));
+			pos = idx + w;
+		}
+		return out;
+	}
+
+	function __fgLastSlash(src)
+	{
+		var last = -1;
+		var pos = 0;
+		while(true)
+		{
+			var idx = src.indexOf("/", pos);
+			if(idx < 0) break;
+			last = idx;
+			pos = idx + 1;
+		}
+		return last;
+	}
+
+	// M4v：真实立绘拼合（fgimage 层表 + 每层一张 WebP）
+	var __fgSubLayers = [];
+	var __fgMounted = 0;
+	var __fgSkipped = 0;
+	var __fgRows = 0;
+	var __fgCanvasW = 0;
+	var __fgCanvasH = 0;
+	var __fgSpriteTried = 0;
+	var __fgErrCode = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
 	var _fgLayer2 = void;
@@ -1035,6 +1080,57 @@ class KAGParser
 		catch(e8) { __logoErr = "" + e8.message; return 0; }
 	}
 
+		// M4v：真实立绘 = 一张画布 + 几十个分层 WebP。
+	//   <storage>_0.txt   层表（UTF-16LE TSV：left/top/w/h/opacity/visible/id/group）
+	//   <dir>/<stem>_0_<id>.tlg  每层一张图（本作里就是 WebP）
+	// 这里只负责「读表 + 逐层建子层 + 交给宿主透传解码」，版面全按层表给的坐标。
+	function __fgMountSprite(st, parentLayer)
+	{
+		__fgSpriteTried++;
+		__fgErrCode = 1;
+		var dir = "";
+		var stem = st;
+		var sl = __fgLastSlash(st);
+		if(sl >= 0) { dir = st.substring(0, sl + 1); stem = st.substring(sl + 1); }
+		var tbl = st + "_0.txt";
+		if(!Storages.isExistentStorage(tbl)) { __fgErrs++; __fgErrCode = 2; __fgErrMsg = "no-table:" + tbl; return 0; }
+		__fgErrCode = 3;
+		var body = Storages.readText(tbl);
+		if(body == "") { __fgErrs++; __fgErrCode = 4; __fgErrMsg = "empty-table:" + tbl; return 0; }
+		__fgErrCode = 5;
+		var rows = __fgSplitSep(body, "\n");
+		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
+		for(var i = 0; i < rows.length; i++)
+		{
+			var line = rows[i];
+			// ⚠️ 空串在 TJS2 里是空指针字符串，取 .length 必崩 —— 只用 == 比较。
+			if(line == "") continue;
+			var f = __fgSplitSep(line, "\t");
+			if(f.length < 11) continue;
+			if(canvasW == 0 && f[4] != "") { canvasW = f[4] * 1; canvasH = f[5] * 1; continue; }
+			var lid = f[9];
+			if(lid == "") continue;
+			var sub = new Layer(parentLayer.window, parentLayer);
+			sub.left = f[2] * 1;
+			sub.top = f[3] * 1;
+			sub.width = f[4] * 1;
+			sub.height = f[5] * 1;
+			sub.opacity = f[7] * 1;
+			var gid = GalBoxVisual.loadWebp(sub._gid, dir + stem + "_0_" + lid + ".tlg");
+			if(gid != 1) { skipped++; if(__fgErrCode < 6) __fgErrCode = 6; __fgSubLayers.push(sub); continue; }
+			__fgErrCode = 7;
+			if(f[8] == "1") sub.forceVisible(1);
+			__fgSubLayers.push(sub);
+			mounted++;
+		}
+		__fgCanvasW = canvasW;
+		__fgCanvasH = canvasH;
+		__fgMounted += mounted;
+		__fgSkipped += skipped;
+		__fgRows = rows.length;
+		return mounted;
+	}
+
 	function __syshookFallbackFor(hn)
 	{
 		if(hn == "title.logo" || hn == "title.start" || hn == "title.loop"
@@ -1138,12 +1234,20 @@ class KAGParser
 							// 一 GC 就把层删了）。
 							if (_fgLayer === void) _fgLayer = new Layer(this.owner, null);
 							var layer = _fgLayer;
-							var layer = this.owner.getLayerFromElm(e2);
+							// ⚠️ 这里**不能再**写 var layer = this.owner.getLayerFromElm(e2);
+							// —— 那会把自建层覆盖回缺省层（M4u 踩过一次）。
 							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；
 							// 必须赶在 loadImages 之前设好，否则第一次铺图按旧坐标。
 							if (elm.left !== void) layer.left = elm.left;
 							if (elm.top !== void) layer.top = elm.top;
-							layer.loadImages(elm);
+							if(st != "" && st.length >= 7 && st.substring(0, 7) == "fgimage")
+							{
+								// M4v：真实立绘走分层拼合，不再当单张图铺。
+								__fgMountSprite(st, layer);
+							}
+							else
+							{
+								layer.loadImages(elm);
 							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
 							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
 							// 链不存在 → 实测 fg 层 visible=false，平台一个像素都不画。
@@ -1153,7 +1257,8 @@ class KAGParser
 							// 也不能只改宿主 —— _syncVisual 每次都按骨架的 visible 重发
 							// 一遍 visible=0，把宿主侧改动盖回去。所以走骨架自己的
 							// forceVisible（_syncVisual 会认 _forceVis）。
-							layer.forceVisible(1);
+								layer.forceVisible(1);
+							}
 							__fgLoads++;
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }

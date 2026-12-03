@@ -3468,6 +3468,23 @@ ok("REALFG layers" in read("native/Host/test_m2h.cpp") and
 ok('"\\"visible\\":true"' in read("native/Host/test_m2h.cpp"),
    "M4t：REALFG 硬判立绘层 visible=true（图挂上但层隐藏 = 平台一个像素都不画）")
 
+# --- M4v：真实立绘 = 一张画布 + 几十个分层 WebP ---------------------------
+_b11v = read("tools/build_tjs2_test.sh")
+_h11v = read("native/Host/HostBridge.cpp")
+ok("WebpCanvasSize" in _h11v and "TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)" in _h11v and
+   '"VP8X"' in _h11v and '"VP8L"' in _h11v,
+   "M4v：宿主能认 WebP 容器并读出画布尺寸（本作的 .tlg 就是 RIFF/WEBP）")
+ok("__fgMountSprite" in _p3 and "__fgSplitSep" in _p3 and
+   "idx - pos" in _p3,
+   "M4v：立绘拼合读层表逐层建子层（substring(start,length) 的坑已避开）")
+ok("fun_a_0.txt" in _b11v and "fun_a_0_%d.tlg" in _b11v and
+   os.path.exists(os.path.join(ROOT, "native", "Host", "fixtures", "sprite", "fun_a_0_1906.tlg")),
+   "M4v：夹具是从 data.xp3 原样抠出来的真实芳乃层表 + 4 张真实层图")
+_m4v = read("native/Host/test_m2h.cpp")
+ok("REALSPRITE" in _m4v and "953.00" in _m4v and "1632.00" in _m4v and
+   "__fgMounted == 4" in _m4v,
+   "M4v：REALSPRITE 硬判 4 层挂上 + 画布 1800x2550 + 主体层 953x1632 且可见")
+
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
 _m2h2 = read("native/Host/test_m2h.cpp")
@@ -3968,7 +3985,7 @@ ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
 _b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
    "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
-ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD REALFG PIMG MACRO" in _b11,
+ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD REALFG REALSPRITE PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
 # ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------

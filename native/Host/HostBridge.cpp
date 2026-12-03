@@ -1281,6 +1281,42 @@ VisualScene gVisual;
 //   "PSB\0" / u32 ver=3 / u32 hdr=44 / 5 个分区偏移 / 名字表 / 像素区
 //   像素区 = 连续的 RIFF/WEBP 块（千恋实测 27 块，全是 VP8X 容器）。
 // 宿主**不解 WebP**：只把块字节原样 base64 交给平台（iOS ImageIO 原生支持）。
+// M4v：真实立绘的「.tlg」在本作里其实是**整份 WebP**（RIFF/WEBP 容器，
+// 1680/1680 都是）。宿主照旧不解码，只读出画布尺寸 + 把整份字节透传给平台。
+// 尺寸取 VP8X / VP8L / VP8 三种头里任一个能解出来的。
+static bool WebpCanvasSize(const std::vector<unsigned char> &b, int *w, int *h) {
+    if (b.size() < 16 || std::memcmp(b.data(), "RIFF", 4) != 0 ||
+        std::memcmp(b.data() + 8, "WEBP", 4) != 0)
+        return false;
+    size_t off = 12;
+    while (off + 8 <= b.size()) {
+        const unsigned char *p = b.data() + off;
+        unsigned sz = (unsigned)p[4] | ((unsigned)p[5] << 8) |
+                      ((unsigned)p[6] << 16) | ((unsigned)p[7] << 24);
+        std::string four(p, p + 4);
+        const unsigned char *d = p + 8;
+        if (four == "VP8X" && off + 18 <= b.size()) {
+            *w = 1 + (int)((unsigned)d[4] | ((unsigned)d[5] << 8) | ((unsigned)d[6] << 16));
+            *h = 1 + (int)((unsigned)d[7] | ((unsigned)d[8] << 8) | ((unsigned)d[9] << 16));
+            return true;
+        }
+        if (four == "VP8L" && off + 13 <= b.size()) {
+            unsigned bits = (unsigned)d[1] | ((unsigned)d[2] << 8) |
+                            ((unsigned)d[3] << 16) | ((unsigned)d[4] << 24);
+            *w = 1 + (int)(bits & 0x3FFF);
+            *h = 1 + (int)((bits >> 14) & 0x3FFF);
+            return true;
+        }
+        if (four == "VP8 " && off + 18 <= b.size()) {
+            *w = (int)(((unsigned)d[6] | ((unsigned)d[7] << 8)) & 0x3FFF);
+            *h = (int)(((unsigned)d[8] | ((unsigned)d[9] << 8)) & 0x3FFF);
+            return true;
+        }
+        off += 8 + sz + (sz & 1);
+    }
+    return false;
+}
+
 struct PimgBlock { long off; long size; int w; int h; };
 
 static bool ParsePimg(const std::vector<unsigned char> &b,
@@ -1831,6 +1867,51 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadPimg)
+
+        // M4v：把任意一份 WebP storage 直接铺到某个层上（真实立绘的每一层
+        // 就是一张 WebP —— 见上面的 WebpCanvasSize 注释）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            int gid = (int)(*param[0]);
+            std::string storage = WideToUtf8(ttstr(*param[1]).c_str());
+            auto it = gVisual.layers.find(gid);
+            if (it == gVisual.layers.end()) {
+                gLastImageError = "no-layer:" + std::to_string(gid);
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            VisualLayer &L = it->second;
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                ++gImageFailures;
+                L.imagePath = "readfail:" + storage;
+                gLastImageError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            int w = 0, h = 0;
+            if (!WebpCanvasSize(bytes, &w, &h)) {
+                ++gImageFailures;
+                L.imagePath = "notwebp:" + storage;
+                gLastImageError = "webp:not-a-webp:" + storage;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            L.image.clear();
+            L.webpB64 = Base64Encode(bytes.data(), bytes.size());
+            L.imgW = w;
+            L.imgH = h;
+            L.imagePath = storage;
+            L.pimgBlock = -1;
+            ++L.imageRev;
+            ++gImagesDecoded;
+            gLastImageError.clear();
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadWebp)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(imageWidth)
         {
