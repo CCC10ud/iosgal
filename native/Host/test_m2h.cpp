@@ -4054,9 +4054,25 @@ static int RunCaseRealFg(const char *dir) {
                     "decoded it", j);
     if (!snap)
         return Fail("REALFG: the visual snapshot could not be taken", j);
-    if (std::string(snap).find("fg/char.png") == std::string::npos)
+    const std::string sj(snap);
+    const std::size_t at = sj.find("fg/char.png");
+    if (at == std::string::npos)
         return Fail("REALFG: the character image never reached a layer in the "
                     "snapshot (nothing for the platform to draw)", j);
+    // M4t：图挂上了还不够 —— 层是隐藏的，平台一个像素都不会画。
+    // 字段顺序里 visible 在 image 之前，从 storage 往回找最近的那个。
+    {
+        const std::size_t vis = sj.rfind("\"visible\":", at);
+        const bool shown = vis != std::string::npos &&
+                           sj.compare(vis, 14, "\"visible\":true") == 0;
+        std::printf("[m2h] REALFG layer visible=%d\n", shown ? 1 : 0);
+        if (!shown)
+            std::printf("[m2h] REALFG snap ctx: %s\n",
+                        sj.substr(at > 160 ? at - 160 : 0, 240).c_str());
+        if (!shown)
+            return Fail("REALFG: the sprite layer is hidden (visible=false), so "
+                        "the platform would draw nothing even with the image", j);
+    }
     std::printf("[m2h] REALFG verdict: [fg] loaded a sprite onto a layer and the "
                 "snapshot carries it\n");
     return 0;

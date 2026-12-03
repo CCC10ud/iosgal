@@ -3447,6 +3447,15 @@ ok('"fg", "fg2", "fg3"' in _p3 and 'nm == "fg"' in _p3 and 'nm == "fg3"' in _p3 
 ok("RunCaseRealFg" in read("native/Host/test_m2h.cpp") and
    "fg/char.png" in read("native/Host/test_m2h.cpp"),
    "M4t：REALFG 判「fg 层收到图 + 宿主真解码 + 快照里带得上」")
+_ly4t = read("native/KAG/src/system/GalBoxLayer.tjs")
+ok("var _forceVis = 0;" in _ly4t and "function forceVisible(v)" in _ly4t and
+   "if (_forceVis == 1) vis = 1;" in _ly4t,
+   "M4t：可见性走 forceVisible —— AnimationLayer 的 visible 是只读 property")
+_fgb = _p3.split('nm == "fg"')[1].split('nm == "fg2"')[0]
+ok("layer.forceVisible(1)" in _fgb and "layer.visible = true;" not in _fgb,
+   "M4t：[fg] 用 forceVisible 点亮（直赋 visible 会被只读 property 挡掉）")
+ok('"\\"visible\\":true"' in read("native/Host/test_m2h.cpp"),
+   "M4t：REALFG 硬判立绘层 visible=true（图挂上但层隐藏 = 平台一个像素都不画）")
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

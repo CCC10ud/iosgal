@@ -56,6 +56,17 @@ class Layer
 	// 骨架必须仍能跑，否则 M2e 的一批负向对照会连带失真。
 	var _gid = -1;
 	var _parId = -1;
+	// M4t：显式可见性开关。官方 AnimationLayer 用
+	// `property visible { getter(){ return super.visible; } }`（**只读**）覆写了
+	// visible —— 在它身上 `visible = true` 直接抛异常。立绘要在 loadImages 之后
+	// 露出来，只能走这条路。
+	var _forceVis = 0;   // 单下划线：TJS2 的 `__` 是**按类隔离**的私有成员，
+
+	function forceVisible(v)
+	{
+		_forceVis = v ? 1 : 0;
+		_syncVisual();
+	}
 
 	function _syncVisual()
 	{
@@ -68,7 +79,8 @@ class Layer
 		// 整条官方启动链顶死（首轮 CI 46262643941 就是这么红的）。
 		var vis = 1;
 		try {
-			if (!visible) vis = 0;
+			if (_forceVis == 1) vis = 1;
+			else if (!visible) vis = 0;
 		} catch (e) {
 			vis = 1;
 		}

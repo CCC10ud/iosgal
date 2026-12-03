@@ -1128,6 +1128,16 @@ class KAGParser
 							e2.layer = (elm.layer === void) ? "fg" : elm.layer;
 							var layer = this.owner.getLayerFromElm(e2);
 							layer.loadImages(elm);
+							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
+							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
+							// 链不存在 → 实测 fg 层 visible=false，平台一个像素都不画。
+							// 不能写 `layer.visible = true`：AnimationLayer 用
+							// `property visible { getter(){ return super.visible; } }`（只读）
+							// 覆写了它，赋值抛异常被 catch 吞掉，层永远隐藏。
+							// 也不能只改宿主 —— _syncVisual 每次都按骨架的 visible 重发
+							// 一遍 visible=0，把宿主侧改动盖回去。所以走骨架自己的
+							// forceVisible（_syncVisual 会认 _forceVis）。
+							layer.forceVisible(1);
 							__fgLoads++;
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
@@ -1145,6 +1155,16 @@ class KAGParser
 							e2.layer = (elm.layer === void) ? "fg2" : elm.layer;
 							var layer = this.owner.getLayerFromElm(e2);
 							layer.loadImages(elm);
+							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
+							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
+							// 链不存在 → 实测 fg 层 visible=false，平台一个像素都不画。
+							// 不能写 `layer.visible = true`：AnimationLayer 用
+							// `property visible { getter(){ return super.visible; } }`（只读）
+							// 覆写了它，赋值抛异常被 catch 吞掉，层永远隐藏。
+							// 也不能只改宿主 —— _syncVisual 每次都按骨架的 visible 重发
+							// 一遍 visible=0，把宿主侧改动盖回去。所以走骨架自己的
+							// forceVisible（_syncVisual 会认 _forceVis）。
+							layer.forceVisible(1);
 							__fgLoads++;
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
@@ -1162,6 +1182,16 @@ class KAGParser
 							e2.layer = (elm.layer === void) ? "fg3" : elm.layer;
 							var layer = this.owner.getLayerFromElm(e2);
 							layer.loadImages(elm);
+							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
+							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
+							// 链不存在 → 实测 fg 层 visible=false，平台一个像素都不画。
+							// 不能写 `layer.visible = true`：AnimationLayer 用
+							// `property visible { getter(){ return super.visible; } }`（只读）
+							// 覆写了它，赋值抛异常被 catch 吞掉，层永远隐藏。
+							// 也不能只改宿主 —— _syncVisual 每次都按骨架的 visible 重发
+							// 一遍 visible=0，把宿主侧改动盖回去。所以走骨架自己的
+							// forceVisible（_syncVisual 会认 _forceVis）。
+							layer.forceVisible(1);
 							__fgLoads++;
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
