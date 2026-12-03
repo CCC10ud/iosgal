@@ -4156,6 +4156,13 @@ static int RunCaseRealScn(const char *dir) {
     if (dec < 1)
         return Fail("REALSCN: the story's background was never decoded — the "
                     "picture would stay black even though the text runs", j);
+    // M6：剧情立绘。真实 .scn 只写得出立绘的 .stand 名（"ムラサメ.stand"），
+    // 宿主把它换成 KAG 的 storage 基名（"fgimage/３ムラサメ/ムラサメa"），
+    // [fg] 再按层表把「主体 + 髪かぶせ + 表情」三层挂上。判「立绘真的解出
+    // 像素」，而不是「名字被改写」：2 张背景之外还得有至少 3 层立绘。
+    if (dec < 5)
+        return Fail("REALSCN: the character sprite never composited — the story "
+                    "would play with talking heads and empty benches", j);
     const int peak = IntField(snap, "maxFrameTextOps");
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
@@ -4166,8 +4173,8 @@ static int RunCaseRealScn(const char *dir) {
     if (peak < 1)
         return Fail("REALSCN: the translated dialogue never reached the message "
                     "layer — a real story would stay silent", j);
-    std::printf("[m2h] REALSCN verdict: [sceneplay] -> 真实 .scn -> KAG 自己对白，"
-                "消息层点亮\n");
+    std::printf("[m2h] REALSCN verdict: [sceneplay] -> 真实 .scn -> 背景 + 立绘上屏，"
+                "KAG 自己对白，消息层点亮\n");
     return 0;
 }
 

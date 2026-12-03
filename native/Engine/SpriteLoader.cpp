@@ -155,6 +155,32 @@ bool loadSpriteSheet(XP3Archive& archive, const std::string& standName,
     return true;
 }
 
+bool standSpriteBase(XP3Archive& archive, const std::string& standName,
+                     std::string* out, std::string* err) {
+    SpriteSheet sheet;
+    if (!loadSpriteSheet(archive, standName, sheet, err)) return false;
+    // sheet.fileStem 是 <base>_<variant>（"芳乃a_0"），而 KAG 的 [fg] 要的基名
+    // 是 <base>（"芳乃a"）—— 它自己再拼 "_0.txt" / "_0_<id>.tlg"。
+    std::string base = sheet.fileStem;
+    size_t us = base.rfind('_');
+    if (us != std::string::npos) {
+        bool digits = us + 1 < base.size();
+        for (size_t i = us + 1; i < base.size(); ++i)
+            if (!std::isdigit((unsigned char)base[i])) digits = false;
+        if (digits) base = base.substr(0, us);
+    }
+    if (!out) return true;
+    if (base.empty() || sheet.dirPath.empty()) {
+        if (err) *err = "立绘定义定位不到层表";
+        return false;
+    }
+    std::string p = sheet.dirPath + "/" + base;
+    for (size_t i = 0; i < p.size(); ++i)
+        if (p[i] == '\\') p[i] = '/';
+    *out = p;
+    return true;
+}
+
 bool spriteLayersFor(XP3Archive& archive, const std::string& standName,
                      const std::string& dress, const std::string& face,
                      std::vector<SpritePiece>& out, std::string* err) {

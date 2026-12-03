@@ -53,6 +53,7 @@
 #include "HostInterface.hpp"
 #include "XP3Archive.hpp"
 #include "ScnEngine.hpp"
+#include "SpriteLoader.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -273,6 +274,7 @@ int gScnPlayTexts = 0;
 int gScnPlayScenes = 0;
 std::string gScnPlayStorage;
 std::string gScnPlayError;
+int gScnSprites = 0;   // M6：剧情立绘成功对上层表基名的数量
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
 // 和「非 PNG 占位」。
@@ -1915,6 +1917,58 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
+            // M6：剧情立绘。Image 节点的 storage 是 ".stand" 名（"ムラサメ.stand"），
+            // 而 KAG 的 [fg] 要的是 storage 基名（"fgimage/３ムラサメ/ムラサメa"）。
+            // 这一步用 SpriteLoader（和 iOS 侧同一条规则）把两者对上；
+            // 对不上就保留原名，让 KAG 侧报缺图，而不是静默丢人。
+            if (arc) {
+                int imgN = 0, standN = 0;
+                for (auto &n : r.script.nodes) {
+                    if (n.type != galbox::KagType::Image) continue;
+                    ++imgN;
+                    // spriteParams 形如 "file|dress|face"；老格式 .scn 的 file 段
+                    // 可能为空，那时退回 storage 自己的 ".stand" 名。
+                    std::string sp = n.spriteParams;
+                    std::vector<std::string> parts;
+                    if (sp != "hide") {
+                        size_t p0 = 0;
+                        while (true) {
+                            size_t bar = sp.find('|', p0);
+                            if (bar == std::string::npos) { parts.push_back(sp.substr(p0)); break; }
+                            parts.push_back(sp.substr(p0, bar - p0));
+                            p0 = bar + 1;
+                        }
+                    }
+                    std::string stand;
+                    if (!parts.empty() && !parts[0].empty()) stand = parts[0];
+                    else {
+                        const std::string &st = n.storage;
+                        if (st.size() < 6 || st.compare(st.size() - 6, 6, ".stand") != 0) continue;
+                        size_t sl = st.find_last_of("/\\");
+                        stand = (sl == std::string::npos) ? st : st.substr(sl + 1);
+                    }
+                    // 一律用裸名交给 SpriteLoader（它按 archive 里的 basename 匹配）。
+                    size_t sl2 = stand.find_last_of("/\\");
+                    if (sl2 != std::string::npos) stand = stand.substr(sl2 + 1);
+                    ++standN;
+                    std::string base, serr;
+                    if (!galbox::standSpriteBase(*arc, stand, &base, &serr)) {
+                        std::fprintf(stderr, "[host] standSpriteBase %s -> %s\n",
+                                     stand.c_str(), serr.c_str());
+                        continue;
+                    }
+                    if (gScnSprites < 3)
+                        std::fprintf(stderr, "[host] fg ok %s -> %s sp=[%s]\n",
+                                     stand.c_str(), base.c_str(), sp.c_str());
+                    n.storage = base;
+                    std::string dress = parts.size() > 1 ? parts[1] : "";
+                    std::string face = parts.size() > 2 ? parts[2] : "";
+                    n.spriteParams = dress + "|" + face;
+                    ++gScnSprites;
+                }
+                std::fprintf(stderr, "[host] scn sprites: img=%d stand=%d ok=%d\n",
+                             imgN, standN, gScnSprites);
+            }
             std::string text = galbox::kagScriptToText(r.script);
             if (text.empty()) {
                 gScnPlayError = "empty-translation";
@@ -1935,6 +1989,13 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadScnScript)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSpriteCount)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnSprites);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSpriteCount)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayCount)
         {
@@ -2006,6 +2067,33 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadWebp)
+
+        // 这张图**真的能解**吗？坑：ReadStorageBytes 对不存在的路径也「成功」
+        // 返回 0 字节，于是 loadWebp 只报 not-a-webp，脚本分不清「缺图」和
+        // 「坏图」。M6 的服装兜底需要一个可信的存在性探针，就是它。
+        TJS_BEGIN_NATIVE_METHOD_DECL(webpExists)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            int w = 0, h = 0;
+            bool ok = ReadStorageBytes(storage, bytes, err) && bytes.size() > 16 &&
+                      WebpCanvasSize(bytes, &w, &h);
+            if (result) *result = tTJSVariant((tjs_int)(ok ? 1 : 0));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(webpExists)
+
+        // 骨架里没有 printf；排查「选层怎么选的」只能靠这个出口。
+        TJS_BEGIN_NATIVE_METHOD_DECL(note)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::fprintf(stderr, "[tjs] %s\n",
+                         WideToUtf8(ttstr(*param[0]).c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(note)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(imageWidth)
         {

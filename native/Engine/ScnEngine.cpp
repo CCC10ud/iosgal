@@ -1114,6 +1114,20 @@ std::string kagScriptToText(const KagScript& sc) {
         case KagType::Narr:
             out += KgEscape(n.text) + "\n";
             break;
+        case KagType::Image: {
+            // M6：剧情立绘。宿主管线里 storage 已换成 KAG 的 storage 基名
+            // （"fgimage/３ムラサメ/ムラサメa"），spriteParams 只剩 "dress|face"。
+            if (n.storage.empty()) break;
+            out += "[fg storage=" + KgQuote(n.storage);
+            std::string sp = n.spriteParams;
+            size_t bar = sp.find('|');
+            std::string dress = (bar == std::string::npos) ? sp : sp.substr(0, bar);
+            std::string face = (bar == std::string::npos) ? "" : sp.substr(bar + 1);
+            if (!dress.empty()) out += " dress=" + dress;
+            if (!face.empty()) out += " face=" + face;
+            out += " time=0]\n";
+            break;
+        }
         case KagType::Jump:
             if (!n.target.empty()) out += "[jump target=" + n.target + "]\n";
             break;

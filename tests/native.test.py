@@ -3504,6 +3504,18 @@ ok("kagScriptToText" in read("native/Engine/ScnEngine.cpp") and
 ok("__fgPickLayers" in _p3 and "__fgInPicks" in _p3 and "dress" in _p3 and
    "info_funa.txt" in _b11v and "dress=舞巫女 face=01" in _b11v,
    "M4x：dress/face 按 _info.txt 选层（真实 芳乃a_info.txt 进夹具）")
+ok("standSpriteBase" in read("native/Engine/SpriteLoader.cpp") and
+   "standSpriteBase" in read("native/Host/HostBridge.cpp") and
+   "KagType::Image" in read("native/Host/HostBridge.cpp"),
+   "M6：剧情立绘名字桥 —— .stand 名换成 KAG 的 storage 基名")
+ok("__fgLayerId" in _p3 and "webpExists" in _p3 and "no-picks" in _p3 and
+   "webpExists" in read("native/Host/HostBridge.cpp"),
+   "M6：剧情立绘选层 —— 按「像素文件真能解」挑一套齐的服装（裸/私服/制服/刀服）")
+ok("ムラサメa_0_1950.tlg" in read("tools/build_tjs2_test.sh") and
+   "ムラサメa_0_1273.tlg" in read("tools/build_tjs2_test.sh") and
+   "the character sprite never composited" in read("native/Host/test_m2h.cpp"),
+   "M6：真实 ムラサメ 立绘三层进夹具（刀服 797x1458 + 髪かぶせ 176x84 + 表情 170x131）")
+
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

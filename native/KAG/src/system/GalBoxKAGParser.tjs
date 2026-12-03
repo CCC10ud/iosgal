@@ -1107,15 +1107,106 @@ class KAGParser
 	// `face <号> base <组>/<层名>`）。同一 dress 有多个 diff（手臂差分），
 	// 真实游戏按当前动作挑；这里取**第一个出现的 diff**（和
 	// tools/make_sprite_preview.py 的参考实现一致），保证可复现。
-	function __fgPickLayers(stem, dress, face)
+	// M6：层表里 "层名 -> layer_id"，用来判断某套服装的像素文件到底在不在。
+	function __fgLayerId(body, name)
+	{
+		var rows = __fgSplitSep(body, "\n");
+		for(var i = 0; i < rows.length; i++)
+		{
+			var ln = rows[i];
+			if(ln == "") continue;
+			var cr = ln.indexOf("\r");
+			if(cr >= 0) ln = ln.substring(0, cr);
+			var f = __fgSplitSep(ln, "\t");
+			if(f.length < 10) continue;
+			if(f[1] == name) return f[9];
+		}
+		return "";
+    }
+
+	// 某套服装（info 里 dress <名> diff 1 ...）的全部层名，只取 diff 1。
+	function __fgDressLayerNames(ilines, key)
+	{
+		var out = [];
+		var d = -1;
+		for(var k = 0; k < ilines.length; k++)
+		{
+			var ln = ilines[k];
+			if(ln == "") continue;
+			var cr = ln.indexOf("\r");
+			if(cr >= 0) ln = ln.substring(0, cr);
+			var g = __fgSplitSep(ln, "\t");
+			if(g.length < 5) continue;
+			if(g[0] != "dress" || g[1] != key) continue;
+			var dv = g[3] * 1;
+			if(d < 0) d = dv;
+			if(dv != d) continue;
+			var dup = 0;
+			for(var q = 0; q < out.length; q++) if(out[q] == g[4]) dup = 1;
+			if(dup == 0) out.push(g[4]);
+		}
+		return out;
+	}
+
+	function __fgPickLayers(stem, dress, face, dir, body)
 	{
 		var picks = [];
-		if(dress == "" && face == "") return picks;
 		var infoPath = "fgimage/" + stem + "_info.txt";
 		if(!Storages.isExistentStorage(infoPath)) return picks;
 		var info = Storages.readText(infoPath);
 		if(info == "") return picks;
 		var ilines = __fgSplitSep(info, "\n");
+		// M6：老格式 .scn 里立绘只写得出 .stand 名，**没有** dress/face
+		// （真实游戏这两项来自存档变量和剧本表达式）。那种情况下退回 info
+		// 里的第一套：默认服装 + 默认表情，否则主线对白旁边一个人都没有。
+		if(dress == "" || face == "")
+		{
+			// ⚠️ 不能盲取 info 第一条：有的服装（例如「裸」）的像素不在
+			// 本目录的 "<stem>_0_<id>.tlg" 里，而在别的加工目录，盲取会
+			// 挂出一具没有身体的头。这里逐套检查像素文件，挑第一套齐的。
+			var dk = [];
+			var fk = [];
+			for(var z = 0; z < ilines.length; z++)
+			{
+				var lz = ilines[z];
+				if(lz == "") continue;
+				var cz = lz.indexOf("\r");
+				if(cz >= 0) lz = lz.substring(0, cz);
+				var gz = __fgSplitSep(lz, "\t");
+				if(gz.length < 2) continue;
+				var dupz = 0;
+				if(gz[0] == "dress")
+				{
+					for(var q1 = 0; q1 < dk.length; q1++) if(dk[q1] == gz[1]) dupz = 1;
+					if(dupz == 0) dk.push(gz[1]);
+				}
+				else if(gz[0] == "face")
+				{
+					for(var q2 = 0; q2 < fk.length; q2++) if(fk[q2] == gz[1]) dupz = 1;
+					if(dupz == 0) fk.push(gz[1]);
+				}
+			}
+			if(dress == "" && dk.length > 0)
+			{
+				dress = dk[0];
+				for(var a = 0; a < dk.length; a++)
+				{
+					var dl = __fgDressLayerNames(ilines, dk[a]);
+					var allOk = 1;
+					if(dl.length == 0) allOk = 0;
+					for(var b = 0; b < dl.length; b++)
+					{
+						var lidx = __fgLayerId(body, dl[b]);
+						if(lidx == "") { allOk = 0; break; }
+						if(GalBoxVisual.webpExists(dir + stem + "_0_" + lidx + ".tlg") == 0) { allOk = 0; break; }
+					}
+					if(allOk == 1) { dress = dk[a]; break; }
+				}
+			}
+			if(face == "" && fk.length > 0) face = fk[0];
+		}
+		__fgPickDress = dress;
+		__fgPickFace = face;
 		var dressDiff = -1;
 		for(var k = 0; k < ilines.length; k++)
 		{
@@ -1149,6 +1240,9 @@ class KAGParser
 		return picks;
 	}
 
+	var __fgPickDress = "";
+	var __fgPickFace = "";
+
 	function __fgMountSprite(st, parentLayer, dress, face)
 	{
 		__fgSpriteTried++;
@@ -1163,10 +1257,27 @@ class KAGParser
 		var body = Storages.readText(tbl);
 		if(body == "") { __fgErrs++; __fgErrCode = 4; __fgErrMsg = "empty-table:" + tbl; return 0; }
 		__fgErrCode = 5;
-		var picks = __fgPickLayers(stem, dress, face);
-		var usePicks = picks.length > 0 ? 1 : 0;
+		var picks = [];
+		try { picks = __fgPickLayers(stem, dress, face, dir, body); }
+		catch(e)
+		{
+			GalBoxVisual.note("pickErr " + stem + ": " + e.message);
+			__fgErrs++; __fgErrCode = 9; __fgErrMsg = "pick-err:" + e.message;
+			return 0;
+		}
 		__fgPickCount = picks.length;
-		for(var q = 0; q < picks.length; q++) __fgPicks += picks[q] + "|";
+		__fgPicks = "";
+		for(var qz = 0; qz < picks.length; qz++) __fgPicks += picks[qz] + "|";
+		// picks 空说明「这套立绘没有可挂的层」（info 里没有对应服装/表情）。
+		// 这时直接放弃，不要退化成「把所有层都 load 一遍」—— 那样既慢，
+		// 也会把 0×0 的组占位层、目录不在本层表的加工层全撞出来报错。
+		if(picks.length == 0)
+		{
+			__fgErrs++; __fgErrCode = 8;
+			__fgErrMsg = "no-picks:" + stem + "/" + __fgPickDress + "/" + __fgPickFace;
+			return 0;
+		}
+		var usePicks = 1;
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
 		// M4w：1800×2550 的大画布得先塞进 1280×720 的窗口，否则立绘整个跑到屏幕外。
@@ -1196,6 +1307,8 @@ class KAGParser
 			}
 			var lid = f[9];
 			if(lid == "") continue;
+			// 组占位层（"表情" 组、0×0）没有像素文件，先跳过再谈解码。
+			if(f[4] == "0" || f[5] == "0") { skipped++; continue; }
 			if(usePicks == 1 && __fgInPicks(picks, f[1]) == 0) { skipped++; continue; }
 			var sub = new Layer(parentLayer.window, parentLayer);
 			// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
