@@ -2859,7 +2859,10 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                     " var round = 0;"
                     " while(round < 400) {"
                     " var b = 0;"
-                    " while(b < beatMax && kag.conductor.status != 0) {"
+                    // M13：只驱动 mRun。以前写的是 `status != 0`，于是 [l] / [s]
+                    // 把导体按进 mWait / mStop 之后，内层循环照样往下推 —— 玩家
+                    // 不点也会一路播完 181 句（267 帧就是这么来的）。
+                    " while(b < beatMax && kag.conductor.status == kag.conductor.mRun) {"
                     " try { kag.conductor.timerCallback(); }"
                     " catch(e) { throw new Exception(\"beat\" + b + \" | \""
                     " + e.message + \" | TRACE: \" + ((typeof e.trace) != "

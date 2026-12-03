@@ -2296,7 +2296,7 @@ ok('extern "C" void GalBoxTJS2SetIdlePumpEnabled(int enabled) {' in hb_test,
 # 官方 Initialize.tjs:232 `global.kag = new KAGWindow() if
 # typeof global.kag == "undefined";` 是先例：软访问 + "undefined"。
 ok('if((typeof global.kag) != \\"undefined\\") {' in hb_test and
-   'while(b < beatMax && kag.conductor.status != 0) {' in hb_test and
+   'while(b < beatMax && kag.conductor.status == kag.conductor.mRun) {' in hb_test and
    'var beatMax = am == 1 ? 20000 : 8;' in hb_test and   # M3l：真机仍是 8 拍
    'try { kag.conductor.timerCallback(); }' in hb_test and
    'catch(e) { throw new Exception(' in hb_test,
@@ -3564,6 +3564,14 @@ ok("class tTJSNC_GalBoxSound" in read("native/Host/HostBridge.cpp") and
 ok("GalBoxTJSSoundAdapter" in read("ios-native/GalBoxNative/GBEngineBridge.mm") and
    "the game would run silently" in read("native/Host/test_m2h.cpp"),
    "M12：iOS 把 TJS2 的声音接进 KAG 同一个混音器；判据要求至少播过 2 次")
+
+ok("kag.conductor.status == kag.conductor.mRun" in read("native/Host/HostBridge.cpp") and
+   "scn_tap_probe.tjs" in read("tools/build_tjs2_test.sh"),
+   "M13：idle pump 只驱动 mRun —— 导体等点击/停住时不再被硬推着往下走")
+ok("REALSCNTAP" in read("native/Host/test_m2h.cpp") and
+   "click pacing itself needs the real event loop" in read("native/Host/test_m2h.cpp"),
+   "M13：新增 REALSCNTAP 场景；点击节奏宿主侧验不了（同步泵里 oneshot 不重触发），"
+   "只守住「点 800 下不倒退、不崩」")
 
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------

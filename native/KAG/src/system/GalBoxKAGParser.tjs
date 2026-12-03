@@ -215,6 +215,10 @@ class KAGParser
 
 	// M4v：真实立绘拼合（fgimage 层表 + 每层一张 WebP）
 	var __fgSubLayers = [];
+	// M13 结论：官方的 timerCallback 是个同步 for(;;)，一次调用就把整个剧本
+	// 跑完（267 帧）。「本帧到此为止」要靠 handler 返回 -4 并由 oneshot 在下
+	// 一次 tick 重触发，而同步泵里 oneshot 不会重触发 —— 所以点击节奏只能
+	// 在真机上验，宿主侧验不了。这条结论写在这里，省得下一轮又去试。
 	var __fgMounted = 0;
 	var __fgSkipped = 0;
 	var __fgRows = 0;

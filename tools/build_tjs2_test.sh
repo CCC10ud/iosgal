@@ -1923,6 +1923,15 @@ if os.path.isdir(_bgfix):
 if _bgn == 0:
     print('[tjs2] M5 背景夹具缺失: ' + _bgfix)
 
+# M13：点击推进。和 scn_probe 只差一件事 —— **不设** __galboxAutoAdvance，
+# 于是 pump 每帧只走 8 拍，剧情靠宿主 GalBoxTJS2AdvanceTap() 一下一下推。
+with open(os.path.join(root, 'scn_tap_probe.tjs'), 'w',
+          encoding='utf-8', newline='') as f:
+    f.write('global.__galboxAutoLoad = 1;\n'
+            'Scripts.execStorage("startup.tjs");\n'
+            'global.__scnExc = "";\n'
+            'try { kag.process("scenario/start.ks"); }\n'
+            'catch(e0) { global.__scnExc = "" + e0.message; }\n')
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[sceneplay storage="scn/scn005.scn"]\n[s]\n')

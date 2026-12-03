@@ -1109,6 +1109,11 @@ std::string kagScriptToText(const KagScript& sc) {
         case KagType::Say:
             // 真实 .scn 的文本本身就带「…」（ScnEngine 只把说话人拆出来），
             // 再包一层就是「」套「」。
+            // M13 试过在这后面挂等待点（[s]/[l]/[wait]/自建标签 + 返回 -4），
+            // 结论是**宿主侧验不了**：Conductor 的 timerCallback 是同步
+            // for(;;)，-4（本帧到此为止）要靠 oneshot 在下一次 tick 重触发，
+            // 而同步泵里 oneshot 不会重触发 —— 剧情照样一口气跑到尾。
+            // 真机有事件循环才成立，所以这里先不加标签，等 iOS 能编译再验。
             out += KgEscape(n.who) + KgEscape(n.text) + "\n";
             break;
         case KagType::Narr:

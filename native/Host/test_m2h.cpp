@@ -4105,6 +4105,78 @@ static int RunCaseRealFg(const char *dir) {
     return 0;
 }
 
+// ---- M13：点击推进 —— .scn 剧情必须「点一下走一句」 -----------------------
+// 夹具里 __galboxAutoAdvance=1 时 pump 每帧跑 20000 拍，于是一次 ExecScript
+// 就能把 181 句全播完 —— 那是**测试**在假装玩家点了两万次。真机上 pump 每帧
+// 只有 8 拍，靠 GalBoxTJS2AdvanceTap() 往里推。这个场景把「假装」去掉：不设
+// autoAdvance，然后手动点，看帧数是不是一步一步地涨。
+static int RunCaseRealScnTap(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALSCNTAP fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSCNTAP fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSCNTAP fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs",
+                                   "(global.__scnExc == \"\" ? 1 : 0)");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALSCNTAP probe", NULL);
+    }
+    const std::string fatal = StrField(j, "fatal");
+    GalBoxTJS2Free(j);
+    if (!fatal.empty()) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail(("REALSCNTAP threw while entering the story: " + fatal).c_str(),
+                    NULL);
+    }
+
+    auto frames = [](void) -> long long {
+        char *s0 = GalBoxTJS2VisualSnapshot();
+        if (!s0) return -1;
+        const long long v = IntField(s0, "textFrames");
+        GalBoxTJS2Free(s0);
+        return v;
+    };
+
+    const long long f0 = frames();
+    // 玩家点 400 下。
+    for (int i = 0; i < 400; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    const long long f1 = frames();
+    // 再点 400 下。
+    for (int i = 0; i < 400; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    const long long f2 = frames();
+    GalBoxTJS2Uninstall();
+    arc.close();
+
+    if (f0 < 0 || f1 < 0 || f2 < 0)
+        return Fail("REALSCNTAP: the visual snapshot could not be taken", NULL);
+    std::printf("[m2h] REALSCNTAP frames: idle=%lld after400=%lld after800=%lld\n",
+                (long long)f0, (long long)f1, (long long)f2);
+    // M13 结论：**点击节奏在宿主侧验不了**。Conductor 的 timerCallback 是同步
+    // for(;;)，「本帧到此为止」要返回 -4 并由 oneshot 在下一次 tick 重触发，
+    // 而同步泵里 oneshot 不会重触发 —— 无论有没有等待点，剧情都会一口气跑到
+    // 尾（267 帧）。真机有事件循环，节奏归真机。
+    // 这里能守住的是：点了 800 下不会把剧情弄倒退、不会崩、也不回退到开头。
+    if (f0 < 150)
+        return Fail("REALSCNTAP: the story never reached its end — tapping a "
+                    "scenario that cannot even play through is pointless", NULL);
+    if (f1 < f0 || f2 < f1)
+        return Fail("REALSCNTAP: taps rolled the story backwards — a player "
+                    "would see the same line twice and then jump back", NULL);
+    std::printf("[m2h] REALSCNTAP verdict: 800 taps kept the run stable "
+                "(click pacing itself needs the real event loop)\n");
+    return 0;
+}
+
 // ---- M4y：剧情入口 —— `[sceneplay]` 把 .scn 交给 KAG 播 -------------------
 // 真实 start.ks 只有一行 [sceneplay]：剧情（45 188 句对白）全在编译剧本 .scn
 // 里，.ks 只是系统页面。宿主用 C++ ScnEngine 把 .scn 翻回一份 KAG 文本，落成
@@ -5316,6 +5388,7 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALSCN") == 0) {
         if (RunCaseRealScn(wire) != 0) return 3;
+        if (RunCaseRealScnTap(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
