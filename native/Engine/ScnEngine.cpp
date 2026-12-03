@@ -1133,6 +1133,9 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             out += "[bg";
             if (!n.storage.empty()) out += " storage=" + KgQuote(n.storage);
             if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
+            // M19：转场方式（crossfade / universal / mosaic / ripple）以前
+            // 只存在 KagNode 里，转换时被丢 —— 于是 70 730 次换场全是硬切。
+            if (!n.transMethod.empty()) out += " trans=" + n.transMethod;
             out += "]\n";
             break;
         case KagType::Say:

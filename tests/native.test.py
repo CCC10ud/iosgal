@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("trans=" in _se14 and "_transCalls" in _kp14 and
+   "kag.mainConductor._transCalls > 5" in _io14,
+   "M19：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数，"
+   "probeValue 加一亿位（11111110 → 111111110）")
+
 ok("voice/\" + voice + \".ogg" in _se14 and "voices pile up" in _io14,
    "M18：语音 storage 补成 voice/<id>.ogg（裸名平台打不开），"
    "每句停上一条（stops 5 → 128）")

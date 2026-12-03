@@ -4219,7 +4219,9 @@ static int RunCaseRealScn(const char *dir) {
         " + (global.__scnExc == \"\" ? 10 : 0)"
         // M14：分段进料。一千万位 = 段数够（>150），百万位 = 光标走到底。
         " + (GalBoxVisual.scnSegCount() > 150 ? 10000000 : 0)"
-        " + (GalBoxVisual.scnSegCursor() >= GalBoxVisual.scnSegTotal() ? 1000000 : 0)");
+        " + (GalBoxVisual.scnSegCursor() >= GalBoxVisual.scnSegTotal() ? 1000000 : 0)"
+        // M19：换场转场真的进了链路（time>0 的 bg 至少 5 次）。
+        " + (kag.mainConductor._transCalls > 5 ? 100000000 : 0)");
     char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();
     arc.close();
@@ -4238,7 +4240,7 @@ static int RunCaseRealScn(const char *dir) {
         return Fail("REALSCN: [sceneplay] did not translate the .scn into a KAG "
                     "script that KAG itself then opened", j);
     // M14：分段进度 —— 剧情必须被切成一段一句、并且整本走完。
-    if (IntField(j, "probeValue") < 11111110) {
+    if (IntField(j, "probeValue") < 111111110) {
         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
                     IntField(j, "scnSegTotal"));

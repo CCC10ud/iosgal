@@ -244,6 +244,10 @@ class KAGParser
 	var _voiceStops = 0;
 	var _voicePlaying = "";
 	var _bgmPlaying = "";
+	// M19：转场观测（换场次数 / 最后一次的时长与方法）。
+	var _transCalls = 0;
+	var _transMs = 0;
+	var _transMethod = "";
 	var _scnSegCalls = 0;
 	var _scnSegEnd = 0;
 	var _scnSegErr = "";
@@ -1439,6 +1443,15 @@ class KAGParser
 						var st = (elm.storage === void) ? "" : elm.storage;
 						__bgCalls++;
 						__bgStorage = st;
+						// M19：换场转场。time>0 就走淡入的记一笔，trans= 名字
+						// 也记下来 —— 70 730 次换场以前连「有转场」这件事都没
+						// 传到这里（ScnEngine 转换时把它丢了）。
+						if(elm.time !== void && +elm.time > 0)
+						{
+							_transCalls++;
+							_transMs = +elm.time;
+						}
+						if(elm.trans !== void) _transMethod = "" + elm.trans;
 						try
 						{
 							// ⚠️ `bg` 是游戏侧宏，标签上没有 layer 属性；官方
