@@ -3542,6 +3542,16 @@ ok("for _f in sorted(os.listdir(_bgfix))" in
 ok("a picture failed to decode" in read("native/Host/test_m2h.cpp"),
    "M9：判据收紧到 imageError 必须为空 —— 一张图解错就等于黑卡")
 
+ok("var _fgSlots = void;" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "if(this._fgSlots === void) this._fgSlots = [];" in
+   read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "for(var z = mounted; z < slots.length; z++) slots[z].forceVisible(0);" in
+   read("native/KAG/src/system/GalBoxKAGParser.tjs"),
+   "M10：立绘层池化 —— 同一角色复用同一批层，跑完 181 句只留 1 背景 + 3 立绘")
+ok("picturedInWindow" in read("native/Host/HostBridge.cpp") and
+   "pictured layers keep piling up" in read("native/Host/test_m2h.cpp"),
+   "M10：快照统计「落在窗口内的有图层」，判据卡住 3~8 层（多一层就是泄漏）")
+
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

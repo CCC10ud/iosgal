@@ -226,6 +226,10 @@ class KAGParser
 	// M4x：dress/face 选中的层名（"|" 拼接，判据直接读）
 	var __fgPicks = "";
 	var __fgPickCount = 0;
+	// M10：立绘层复用池。TJS2 类实例**读未声明属性会抛 Member does not exist**，
+	// 所以新加的成员必须在这里声明（`=== void` 判空之前就已经崩了）。
+	var _fgSlots = void;
+	var __fgPoolSlots = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
 	var _fgLayer2 = void;
@@ -1278,6 +1282,12 @@ class KAGParser
 			return 0;
 		}
 		var usePicks = 1;
+		// M10：**层要复用**。以前每句对白都 new 一套三层，181 句跑完留下 79 个
+		// 图层、每个都攥着整张 1920×1080 的像素（iOS 上必 OOM，快照也爆）。
+		// 按 stem 建一个槽池：第 k 个要挂的层复用第 k 个旧层。
+		// ⚠️ 不能写 global.xxx —— 类方法里那句会静默失败（踩过），挂 this 上。
+		if(this._fgSlots === void) this._fgSlots = [];
+		var slots = this._fgSlots;
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
 		// M4w：1800×2550 的大画布得先塞进 1280×720 的窗口，否则立绘整个跑到屏幕外。
@@ -1310,7 +1320,10 @@ class KAGParser
 			// 组占位层（"表情" 组、0×0）没有像素文件，先跳过再谈解码。
 			if(f[4] == "0" || f[5] == "0") { skipped++; continue; }
 			if(usePicks == 1 && __fgInPicks(picks, f[1]) == 0) { skipped++; continue; }
-			var sub = new Layer(parentLayer.window, parentLayer);
+			var sub = void;
+			if(mounted < slots.length) sub = slots[mounted];
+			else { sub = new Layer(parentLayer.window, parentLayer); slots.push(sub); }
+			if(sub === void) { skipped++; continue; }
 			// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
 			sub.left = f[2] * 1 * sc2 + (winW - canvasW * sc2) / 2;
 			sub.top = f[3] * 1 * sc2;
@@ -1324,6 +1337,10 @@ class KAGParser
 			__fgSubLayers.push(sub);
 			mounted++;
 		}
+		// 这次只挂到 mounted 层，后面的旧槽必须收起来，否则上一套衣服的
+		// 手臂会留在屏幕上。
+		for(var z = mounted; z < slots.length; z++) slots[z].forceVisible(0);
+		__fgPoolSlots = slots.length;
 		__fgCanvasW = canvasW;
 		__fgCanvasH = canvasH;
 		__fgMounted += mounted;

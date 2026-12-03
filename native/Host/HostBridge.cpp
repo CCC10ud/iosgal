@@ -2408,6 +2408,20 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
         for (const auto &op : L->ops)
             if (op.kind == 1) ++vtext;
     }
+    // M10：真正会画出像素、并且落在窗口里的图层数。有图不等于看得见 ——
+    // 层可能 visible=false、w/h 是 0、或者被挪到屏幕外。这一项是「画面里
+    // 真的有东西」的度量。
+    unsigned pictured = 0, inWin = 0;
+    const double winW = (double)gVisual.width, winH = (double)gVisual.height;
+    for (const VisualLayer *L : list) {
+        if (!L->hasImage()) continue;
+        ++pictured;
+        if (!L->visible) continue;
+        if (L->width <= 0 || L->height <= 0) continue;
+        const double x1 = L->left + L->width, y1 = L->top + L->height;
+        if (x1 <= 0 || y1 <= 0 || L->left >= winW || L->top >= winH) continue;
+        ++inWin;
+    }
     js << "{\"textVisibleOps\":" << vtext
        << ",\"window\":{\"width\":" << gVisual.width
        << ",\"height\":" << gVisual.height
@@ -2417,6 +2431,8 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        // 清屏（末尾 textVisibleOps=0 是正常的），所以「真写过字」要看峰值。
        << ",\"maxFrameTextOps\":" << gMaxFrameTextOps
        << ",\"textFrames\":" << gTextFrames
+       << ",\"picturedLayers\":" << pictured
+       << ",\"picturedInWindow\":" << inWin
        << ",\"layers\":[";
     for (size_t i = 0; i < list.size(); ++i) {
         const VisualLayer &L = *list[i];

@@ -4163,6 +4163,25 @@ static int RunCaseRealScn(const char *dir) {
     if (dec < 5)
         return Fail("REALSCN: the character sprite never composited — the story "
                     "would play with talking heads and empty benches", j);
+    // M10：图层不许泄漏。以前每句对白都 new 一套三层，181 句跑完屏上摞着
+    // 79 个图层、每个都攥着整张背景/立绘的像素（快照几十 MB，iOS 必 OOM）。
+    // 池化后应当只剩「1 背景 + 3 立绘」这一档。
+    {
+        const long long pw = IntField(snap, "picturedLayers");
+        const long long iw = IntField(snap, "picturedInWindow");
+        std::printf("[m2h] REALSCN pictured=%lld inWindow=%lld\n",
+                    (long long)pw, (long long)iw);
+        if (iw < 3)
+            return Fail("REALSCN: fewer than 3 pictured layers inside the window "
+                        "— the scene would be a black card", j);
+        if (iw > 8) {
+            const std::string why =
+                "REALSCN: pictured layers keep piling up (" +
+                std::to_string((long long)iw) +
+                ") — every line would leak a layer and iOS would OOM";
+            return Fail(why.c_str(), j);
+        }
+    }
     // M9：背景一个都不许解错。本作背景写着 `.png`、内容却是 RIFF/WEBP，
     // 早先按扩展名挑解码器 → 每换一张刷一条 not-png，画面还是黑的。
     const std::string imerr = StrField(j, "imageError");
