@@ -4149,7 +4149,12 @@ static int RunCaseRealScn(const char *dir) {
     if (!snap) return Fail("REALSCN: the visual snapshot could not be taken", j);
     const int vt = IntField(snap, "textVisibleOps");
     const int peak = IntField(snap, "maxFrameTextOps");
-    std::printf("[m2h] REALSCN maxFrameTextOps=%d textVisibleOps=%d\n", peak, vt);
+    const int frames = IntField(snap, "textFrames");
+    std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
+                peak, frames, vt);
+    if (frames < 8)
+        return Fail("REALSCN: the story stopped after a couple of frames — 181 "
+                    "lines should stream one page after another", j);
     if (peak < 1)
         return Fail("REALSCN: the translated dialogue never reached the message "
                     "layer — a real story would stay silent", j);

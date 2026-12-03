@@ -3487,6 +3487,10 @@ ok("REALSPRITE" in _m4v and "aspect ratio drifted" in _m4v and
 ok("__fgScale" in _p3 and "canvasH > 0) sc2 = winH / canvasH" in _p3 and
    "winW - canvasW * sc2" in _p3,
    "M4w：立绘按窗口等比缩放并水平居中（1800x2550 否则整个跑出屏幕）")
+ok("textFrames" in read("native/Host/HostBridge.cpp") and
+   "textFrames" in read("native/Host/test_m2h.cpp") and
+   "__galboxAutoAdvance" in read("tools/build_tjs2_test.sh"),
+   "M4z：剧情连续播（消息层换帧计数 + 夹具自动推进）")
 ok("kagScriptToText" in read("native/Engine/ScnEngine.cpp") and
    "loadScnScript" in read("native/Host/HostBridge.cpp") and
    "sceneplay" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and

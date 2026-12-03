@@ -1097,13 +1097,19 @@ std::string kagScriptToText(const KagScript& sc) {
             out += "*" + n.text + "\n";
             break;
         case KagType::Bg:
+            // .scn 里的背景名是**游戏自己的图鉴名**（「画面_黒」「朝武_自室m」），
+            // 和 data.xp3 里的文件名不是一回事 —— 名字映射是下一步（M4z）。
+            // 这里照样写成 [bg]，让它在链路上走一遍：解不出来只是没有图，
+            // 不会掐断对白（decodeImage 失败只记 imageError）。
             out += "[bg";
             if (!n.storage.empty()) out += " storage=" + KgQuote(n.storage);
             if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
             out += "]\n";
             break;
         case KagType::Say:
-            out += KgEscape(n.who) + "\xE3\x80\x8C" + KgEscape(n.text) + "\xE3\x80\x8D\n";
+            // 真实 .scn 的文本本身就带「…」（ScnEngine 只把说话人拆出来），
+            // 再包一层就是「」套「」。
+            out += KgEscape(n.who) + KgEscape(n.text) + "\n";
             break;
         case KagType::Narr:
             out += KgEscape(n.text) + "\n";

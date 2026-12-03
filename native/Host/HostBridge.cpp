@@ -258,6 +258,7 @@ unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬
 // 一层里的 ops 就是「这一帧画面」。一拍能跑 8 个 beat，一整句 60 字可能在
 // 一次 AdvanceTap 里就打完并被我清掉 —— 靠事后取快照永远看不到完整的一句。
 // 所以要在 drawText 当场统计：这一帧最多摆了多少字、最多几行。
+unsigned int gTextFrames = 0;      // M4y：消息层的换帧次数 = 真正播了几句
 unsigned int gMaxFrameTextOps = 0;
 unsigned int gMaxFrameTextRows = 0;
 int gLastTextGid = -1;       // M4o：最近一次写字的层（tap 后据此点亮消息层）
@@ -1696,6 +1697,14 @@ public:
             ttstr text(*param[3]);
             op.text = WideToUtf8(text.c_str());
             op.color = (int)param[4]->AsInteger();
+            // M4y：剧情一次上百句时，每句开头 KAG 都会把整幅清成透明（
+            // M4r），所以「峰值 ops」永远只有一句。真正的「播了多少句」要看
+            // 这里的换帧次数：该层上一帧已经没有文字了，这一笔就是新的一帧。
+            {
+                unsigned before = 0;
+                for (const auto &o : it->second.ops) if (o.kind == 1) ++before;
+                if (before == 0) ++gTextFrames;
+            }
             it->second.ops.push_back(op);
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
@@ -2264,6 +2273,7 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        // M4y：本帧峰值文字 op —— 剧情一次跑上百句，跑完时消息层可能已被
        // 清屏（末尾 textVisibleOps=0 是正常的），所以「真写过字」要看峰值。
        << ",\"maxFrameTextOps\":" << gMaxFrameTextOps
+       << ",\"textFrames\":" << gTextFrames
        << ",\"layers\":[";
     for (size_t i = 0; i < list.size(); ++i) {
         const VisualLayer &L = *list[i];

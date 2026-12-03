@@ -1646,7 +1646,10 @@ class KAGParser
 						{
 							_scnPlayOk++;
 							_scnPlayLen = len;
-							try { this.open("__scn_play.ks"); }
+							// 用 kag.process（官方 MainWindow 入口，Initialize.tjs 就是这么
+							// 开 first.ks）：它会 loadScenario + 触发 oneshot，由下一拍接上，
+							// 而不是在 handler 里递归跑（那会把当前执行栈搅乱）。
+							try { kag.process("__scn_play.ks"); }
 							catch(e2) { _scnPlayErr = "" + e2.message; }
 						}
 						else

@@ -1871,6 +1871,7 @@ with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
 with open(os.path.join(root, 'scn_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write('global.__galboxAutoLoad = 1;\n'
+            'global.__galboxAutoAdvance = 1;\n'
             'Scripts.execStorage("startup.tjs");\n'
             'global.__scnExc = "";\n'
             'try { kag.process("scenario/start.ks"); }\n'
