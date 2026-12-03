@@ -253,6 +253,12 @@ unsigned int gImagesDecoded = 0;
 unsigned int gImageFailures = 0;
 // M4k：pimg 观测面（进 JSON 的 makeExecResult 之外，另有 has() 判据口）
 unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬指标）
+// M4r：**单帧**排版统计。KAG 的消息层每行开头用全幅 fillRect 清屏，所以
+// 一层里的 ops 就是「这一帧画面」。一拍能跑 8 个 beat，一整句 60 字可能在
+// 一次 AdvanceTap 里就打完并被我清掉 —— 靠事后取快照永远看不到完整的一句。
+// 所以要在 drawText 当场统计：这一帧最多摆了多少字、最多几行。
+unsigned int gMaxFrameTextOps = 0;
+unsigned int gMaxFrameTextRows = 0;
 int gLastTextGid = -1;       // M4o：最近一次写字的层（tap 后据此点亮消息层）
 unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
@@ -445,6 +451,9 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"kagDiag\":\"" + JsonEscape(gKagDiag.c_str()) + "\"";
     // M4n：文字 op 计数 —— 对白是否真的走到 drawText（快照里能不能看见字）。
     s += ",\"textOps\":" + std::to_string(gTextOps);
+    // M4r：单帧排版上限 —— 一帧最多摆几个字 / 几行（折行的硬证据）。
+    s += ",\"frameTextOps\":" + std::to_string(gMaxFrameTextOps);
+    s += ",\"frameTextRows\":" + std::to_string(gMaxFrameTextRows);
     s += ",\"pimgNames\":" + std::to_string(gPimgNames) +
          ",\"pimgBlocks\":" + std::to_string(gPimgBlocksSeen) +
          ",\"pimgUsed\":" + std::to_string(gPimgBlocksUsed) +
@@ -1579,6 +1588,22 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(setLayer)
 
+        // M4r：清空某个层已有的绘制指令（不清图、不清几何）。
+        // KAG 的 MessageLayer 每行开头用「全幅 fillRect 透明」当清屏
+        //（MessageLayer.tjs:973），宿主侧 ops 是累积的，不丢旧 op 就会
+        // 每拍重绘再堆一份，64 条上限一到开始吞字。
+        TJS_BEGIN_NATIVE_METHOD_DECL(clearOps)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            auto it = gVisual.layers.find((int)param[0]->AsInteger());
+            if (it != gVisual.layers.end()) {
+                it->second.ops.clear();
+                // 快照每次都重发 ops，不需要 rev
+            }
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(clearOps)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(removeLayer)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
@@ -1630,6 +1655,21 @@ public:
             it->second.ops.push_back(op);
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
+            // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。
+            {
+                unsigned n = 0, rows = 1;
+                double lastY = 0;
+                bool first = true;
+                for (std::size_t i = 0; i < it->second.ops.size(); ++i) {
+                    const VisualOp &o = it->second.ops[i];
+                    if (o.kind != 1) continue;
+                    ++n;
+                    if (first) { lastY = o.y; first = false; }
+                    else if (o.y != lastY) { ++rows; lastY = o.y; }
+                }
+                if (n > gMaxFrameTextOps) gMaxFrameTextOps = n;
+                if (rows > gMaxFrameTextRows) gMaxFrameTextRows = rows;
+            }
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(drawText)
@@ -2604,6 +2644,15 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
             "  + \"|st=\" + st;\n"
+            " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
+            " try {\n"
+            "  var _ml = kag.fore.messages[0];\n"
+            "  global.__galbox_tap += \"|iw=\" + _ml.imageWidth\n"
+            "   + \",rx=\" + _ml.relinexpos\n"
+            "   + \",fs=\" + _ml.fontSize\n"
+            "   + \",fh=\" + _ml.lineLayer.font.height\n"
+            "   + \",ar=\" + _ml.autoReturn;\n"
+            " } catch(e4) { global.__galbox_tap += \"|diag:\" + e4.message; }\n"
             "}\n";
         const unsigned int textBefore = gTextOps;
         std::wstring w = Utf8ToWide(kTapSnippet);
@@ -2629,6 +2678,11 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
     }
     std::string out = "{\"ok\":true,\"tap\":\"";
     out += JsonEscape(tap.c_str());
-    out += "\"}";
+    // M4r：单帧排版上限跟着每拍返回 —— 一整句可能在**一次 tap 内**打完又清掉，
+    // 事后取快照只能看到残帧，这里读的是当场累计的峰值。
+    out += "\",\"frameTextOps\":" + std::to_string(gMaxFrameTextOps);
+    out += ",\"frameTextRows\":" + std::to_string(gMaxFrameTextRows);
+    out += ",\"textOps\":" + std::to_string(gTextOps);
+    out += "}";
     return DupString(out.c_str());
 }

@@ -160,6 +160,12 @@ class Layer
 	{
 		if (GalBoxVisual === void) return;
 		if (_gid < 0) return;
+		// M4r：KAG 拿「全幅 fillRect 透明」当清屏 —— MessageLayer.tjs:973
+		// 每行开头 `ll.fillRect(0, 0, lliw, llih, 0)`。宿主侧 ops 是累积的，
+		// 全幅填充不丢旧 op，每拍重绘就往同一层再堆一份，64 条上限一到开始
+		// 吞字（实测 60 字只上屏 52 条，且坐标在 (4,12)…(532,12) 反复）。
+		if(w >= imageWidth && h >= imageHeight && imageWidth > 0 && imageHeight > 0)
+			GalBoxVisual.clearOps(_gid);
 		GalBoxVisual.fillRect(_gid, l, t, w, h, color, 255);
 	}
 	// M2E16_FILLRECT_END
@@ -272,6 +278,13 @@ class Layer
 	{
 		width = w;
 		height = h;
+		// M4r：**纯文字层的版面宽 = 显示尺寸**。官方 MessageLayer 用 imageWidth
+		// 算折行边界（MessageLayer.tjs:724 `relinexpos = imageWidth - marginR -
+		// marginRCh * _fontSize`），而消息层没有图，imageWidth 一直是 0 →
+		// relinexpos 变 NaN → `x >= NaN` 恒 false → 一行 60 字全摊到屏幕外、
+		// 永不折行（实测 52 个 glyph 只有 1 个 y）。有图的层不受影响（图幅优先）。
+		if(imageWidth <= 0) imageWidth = w;
+		if(imageHeight <= 0) imageHeight = h;
 		_syncVisual();
 	}
 	// M2E20_END

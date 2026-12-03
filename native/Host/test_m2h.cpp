@@ -54,6 +54,7 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -3899,6 +3900,25 @@ static int RunCaseRealText(const char *dir) {
             t.find("advance:") != std::string::npos) break;
     }
 
+    // M4r：继续往后跑，把一整句 60 字走完。**峰值统计来自宿主当场记的
+    // gMaxFrameTextOps / gMaxFrameTextRows**（跟着每拍返回），不取事后快照 ——
+    // 一拍能跑 8 个 beat，整句可能在一次 tap 里排完又清屏，快照只剩残帧。
+    int bestFrameOps = 0;
+    int bestFrameRows = 0;
+    int totalTextOps = 0;
+    for (int i = 0; i < 120; i++) {
+        char *tj = GalBoxTJS2AdvanceTap();
+        if (tj) {
+            const int fo = IntField(tj, "frameTextOps");
+            const int fr = IntField(tj, "frameTextRows");
+            if (fo > bestFrameOps) bestFrameOps = fo;
+            if (fr > bestFrameRows) bestFrameRows = fr;
+            const int tot = IntField(tj, "textOps");
+            if (tot > totalTextOps) totalTextOps = tot;
+        }
+        GalBoxTJS2Free(tj);
+    }
+
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
@@ -3906,6 +3926,8 @@ static int RunCaseRealText(const char *dir) {
     if (visibleText < 1)
         return Fail("REALTEXT: after advancing the scenario no dialog line ever "
                     "sat on a visible layer (the player would read nothing)", NULL);
+    std::printf("[m2h] REALTEXT after %d taps: visibleTextOps=%d\n",
+                taps, visibleText);
     // M4q：可见还不够 —— 得有字号。官方 MessageLayer 按 Font.height 算字宽/行高，
     // 平台侧若拿不到这个值就只能猜（原来猜的是 layer.height/14），真实剧本
     // 20+ 字一行就会「位置对、字叠成一团」。
@@ -3938,8 +3960,28 @@ static int RunCaseRealText(const char *dir) {
         std::printf("[m2h] REALTEXT font sizes: %d ops, %d with a size\n",
                     dtOps, sized);
     }
-    std::printf("[m2h] REALTEXT after %d taps: visibleTextOps=%d\n",
-                taps, visibleText);
+    // M4r：折行 —— 60 字 / 24px 在 608 宽的窗口里放不下（MessageLayer 自己的
+    // relinexpos = imageWidth - marginR - marginRCh*fontSize = 552），KAG 必须
+    // 自己算出第二行。**不能用事后快照判**：一拍能跑 8 个 beat，一整句在
+    // 一次 tap 里打完又清屏，快照只能看到残帧。所以用宿主当场记的单帧峰值。
+    std::printf("[m2h] REALTEXT layout peaks: %d glyphs/frame, %d rows/frame\n",
+                bestFrameOps, bestFrameRows);
+    if (bestFrameOps < 20)
+        return Fail("REALTEXT: no single frame ever carried the full sentence "
+                    "(the message layer never held more than a handful of glyphs)", NULL);
+    // 真相（M4r 实测）：消息层只有 608×40 的版面，relinexpos = 552 →
+    // 一行正好摆 23 个 24px 的 glyph，第 24 个就撞上右边界；再折一行就
+    // 越过 40 高的页底，KAG 于是把剩下的字分到下一页（等点击）。
+    // 所以「多行」不会出现在这个夹具里，「排版被 KAG 切成一页一页」才是
+    // 这里能证明的事实：单帧被框宽卡在 ≤24 字，而整句 60 字全都画过。
+    if (bestFrameOps > 26)
+        return Fail("REALTEXT: a frame carried more glyphs than the 608px message "
+                    "box can hold (24px glyphs -> 23 per row) -- KAG's layout was "
+                    "ignored and the line simply ran off the box", NULL);
+    if (totalTextOps < 60)
+        return Fail("REALTEXT: the 60-char sentence was never fully laid out "
+                    "across pages (fewer than 60 glyph ops in total)", NULL);
+
     std::printf("[m2h] REALTEXT verdict: while the scenario was playing, dialog "
                 "text was on a visible layer -- the player can read a line\n");
     return 0;
@@ -4214,9 +4256,10 @@ static int RunCaseRealPlay(const char *dir, const char *storage) {
                     "reached drawText (the screen would be textless)", j);
     if (!snap)
         return Fail("REALPLAY: the visual snapshot could not be taken", j);
-    if (std::string(snap).find("\"kind\":\"drawText\"") == std::string::npos)
-        return Fail("REALPLAY: dialog text never made it into the visual "
-                    "snapshot, so the platform would still render nothing", j);
+    // M4r：**不再**要求「收尾快照里必须有 drawText」。消息层每行开头用
+    // 「全幅 fillRect 透明」当清屏（现在是真清 ops 了），收尾恰好停在新行
+    // 清屏之后是完全合法的中间态 —— 拿它判「屏幕上有没有字」是时序错。
+    // 「对白真的可见」交给 REALTEXT（只放对白、逐拍推进、取打字中的帧）。
     // M4o：这里**不能**判可见文字 —— REALPLAY 的结尾是 [s] + sysjump 到 title
     // 并 clearlayers，快照是在清屏之后取的，textVisibleOps=0 才是正确状态。
     // 「对白进行中可见」由 REALTEXT 场景单独判（夹具只放对白、不跳转）。

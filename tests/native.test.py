@@ -3439,6 +3439,20 @@ ok("if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
 ok("let size: Double?" in read("ios-native/GalBoxNative/VisualScene.swift") and
    "(op.size ?? 0) > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：Swift 解码 size 并在 drawText 优先用它（不再自己算 layer.height/14）")
+# --- M4r：排版（折行/分页）交给 KAG，平台只按给的坐标摆 ------------------
+_hb_cpp2 = read("native/Host/HostBridge.cpp")
+ok("gMaxFrameTextOps" in _hb_cpp2 and "gMaxFrameTextRows" in _hb_cpp2 and
+   "frameTextOps" in _hb_cpp2 and "frameTextRows" in _hb_cpp2,
+   "M4r：宿主当场记「单帧最多几个字/几行」，跟着每拍返回（事后快照只剩残帧）")
+ok("TJS_BEGIN_NATIVE_METHOD_DECL(clearOps)" in _hb_cpp2 and
+   "GalBoxVisual.clearOps(_gid);" in read("native/KAG/src/system/GalBoxLayer.tjs"),
+   "M4r：全幅 fillRect 透明 = 清屏（KAG 每行开头就这么干），ops 不再越堆越多")
+ok("ks = ks.replace('ゆず「おはよう」'" in read("tools/build_tjs2_test.sh") and
+   "'あ' * 60" in read("tools/build_tjs2_test.sh"),
+   "M4r：夹具换成 60 字长句（24px × 60 远超 608 宽的框，排版必被切页）")
+ok("layout peaks" in read("native/Host/test_m2h.cpp") and
+   "bestFrameOps > 26" in read("native/Host/test_m2h.cpp"),
+   "M4r：REALTEXT 判「单帧不超过框宽能放的 23 字」且整句 60 字全部画出")
 ok("label.numberOfLines = 1" in read("ios-native/GalBoxNative/VisualSceneView.swift") and
    "label.lineBreakMode = .byClipping" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：KAG 已经算好折行，UILabel 不许再折一次（numberOfLines=1 + clip）")

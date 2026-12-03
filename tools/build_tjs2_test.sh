@@ -1813,6 +1813,10 @@ if os.path.exists(_png):
     shutil.copyfile(_png, os.path.join(_bd, 'room.png'))
 else:
     print('[tjs2] M3e 背景 PNG 夹具缺失: ' + _png)
+# M4r：把对白拉长到 60 字 —— 24px × 60 = 1440 > 1280 窗口宽，MessageLayer
+# 必然折行。折行是**它自己**的布局（reline + autoReturn），平台只要按给的
+# 每个 glyph 的 (x,y) 摆就行；判据看「同一帧里出现了两个不同的 y」。
+ks = ks.replace('ゆず「おはよう」', 'ゆず「' + 'あ' * 60 + '」')
 with open(os.path.join(root, 'scenario', 'first.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write(ks)
