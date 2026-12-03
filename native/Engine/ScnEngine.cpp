@@ -1096,6 +1096,25 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
     const size_t end = (to > cnt) ? cnt : to;
     for (size_t idx = begin; idx < end; ++idx) {
         const auto& n = sc.nodes[idx];
+        // M17：**音频先于对白**。以前整段转换根本没输出过 audioVerb ——
+        // 181 句的 [playvoice]、全部 bgm/se 都被静默丢了，玩家只看得见字，
+        // 听不到一句。cue 挂在 Meta 上，也可能挂在 Say 上，所以在这里统一发。
+        if (!n.audioVerb.empty() && !n.audioStorage.empty()) {
+            // .scn 的音频设备名会拼出 playlse / playlse2 / stoplse …（"lse" 是
+            // 本地 SE 设备）。KAG 只认 playse / stopse，这里统一归一，别让
+            // 一个设备名把整条剧情链掐断（上一版就是这么断在 playlse 上的）。
+            std::string verb = n.audioVerb;
+            if (verb.compare(0, 6, "playls") == 0) verb = "playse";
+            else if (verb.compare(0, 6, "stopls") == 0) verb = "stopse";
+            else if (verb.compare(0, 6, "playvo") == 0) verb = "playvoice";
+            else if (verb.compare(0, 6, "stopvo") == 0) verb = "stopvoice";
+            out += "[" + verb + " storage=" + KgQuote(n.audioStorage);
+            if (n.audioVolume >= 0)
+                out += " volume=" + std::to_string((int)(n.audioVolume + 0.5));
+            if (n.audioLoop) out += " loop=1";
+            if (n.audioFadeMs > 0) out += " time=" + std::to_string(n.audioFadeMs);
+            out += "]\n";
+        }
         switch (n.type) {
         case KagType::Label:
             out += "*" + n.text + "\n";

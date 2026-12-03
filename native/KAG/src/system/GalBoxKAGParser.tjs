@@ -239,6 +239,11 @@ class KAGParser
 	// M14：剧情分段进料（「点一下走一句」）。kag.process 是同步跑到底的，
 	// 只能由宿主按句切片；这里记进度与调用数。
 	var _scnActive = 0;
+	// M17：语音（每句一条）。只记「真喊了哪条 storage」，播放归平台混音器。
+	var _voiceCalls = 0;
+	var _voiceStops = 0;
+	var _voicePlaying = "";
+	var _bgmPlaying = "";
 	var _scnSegCalls = 0;
 	var _scnSegEnd = 0;
 	var _scnSegErr = "";
@@ -1393,7 +1398,15 @@ class KAGParser
 		// KAGParser.tjs 特判；我们的解析器不做特判，就在这里收成显式
 		// 语义（能记的记、能清的清），让真实剧本不再抛
 		// 「タグ/マクロ X は存在しません」而中断整链。
-		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy",
+		// M17：剧情每句都带 voice（scn005 181 句 181 条 [playvoice]），
+		// 官方核心包没有这个 handler，于是 181 句全被兜底静默吃掉 ——
+		// 玩家看到对白，却一句都听不见。
+		// M17：ScnEngine 输出的音频 cue 用的是 KAG 原生的 playbgm / playse /
+		// playvoice / stopse / bgmvolume，核心包里一个都没有 —— 不接管就
+		// 直接抛「タグ X は存在しません」，整条剧情链断在第一句。
+		var names = ["bg", "bgm", "se", "playvoice", "stopvoice",
+			"playbgm", "playse", "stopse", "bgmvolume",
+			"loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
 			"fg", "fg2", "fg3",
 			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call",
@@ -1887,6 +1900,70 @@ class KAGParser
 							} catch(eSound2) {}
 						}
 						catch(e) { __seErrs++; __seErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "playvoice")
+					h[nm] = function(elm) {
+						_voiceCalls++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						if(st == "")
+						{
+							var buf = (elm.buf === void) ? 0 : +elm.buf;
+							try { st = "" + this.owner.voice[buf].currentStorage; }
+							catch(e0) { st = ""; }
+						}
+						if(st != "")
+						{
+							_voicePlaying = st;
+							try
+							{
+								GalBoxSound.play(st,
+									(elm.volume === void) ? -1 : +elm.volume, 0);
+							} catch(eV) {}
+						}
+						return 0;
+					} incontextof this;
+				else if(nm == "playbgm")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						if(st != "")
+						{
+							_bgmPlaying = st;
+							try
+							{
+								GalBoxSound.play(st,
+									(elm.volume === void) ? -1 : +elm.volume,
+									(elm.loop === void) ? 1 : +elm.loop);
+							} catch(eB) {}
+						}
+						return 0;
+					} incontextof this;
+				else if(nm == "playse")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						if(st != "")
+						{
+							try
+							{
+								GalBoxSound.play(st,
+									(elm.volume === void) ? -1 : +elm.volume, 0);
+							} catch(eS4) {}
+						}
+						return 0;
+					} incontextof this;
+				else if(nm == "stopse")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						try { GalBoxSound.stop(st); } catch(eS5) {}
+						return 0;
+					} incontextof this;
+				else if(nm == "bgmvolume")
+					h[nm] = function(elm) { return 0; } incontextof this;
+				else if(nm == "stopvoice")
+					h[nm] = function(elm) {
+						_voiceStops++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						try { GalBoxSound.stop(st); } catch(eV2) {}
 						return 0;
 					} incontextof this;
 				else

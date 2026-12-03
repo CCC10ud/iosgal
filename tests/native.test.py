@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("audioVerb" in _se14 and "playvoice" in _kp14 and "playbgm" in _kp14 and
+   "the story ran silently" in _io14,
+   "M17：剧情语音 —— ScnEngine 输出 playvoice/playbgm/playse（设备名归一），"
+   "KAG 侧接管这 5 个标签，判据要求至少 100 次出声")
+
 ok("scnSegs" in _hb14 and "L.ops.clear(); ++L.imageRev;" in _hb14 and
    "ops.size() >= 512" in _hb14,
    "M16：段间清掉上一段的字（181 段叠在同一层会糊成一坨），单层 op 上限 64 → 512；"

@@ -4298,6 +4298,15 @@ static int RunCaseRealScn(const char *dir) {
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d segs=%d\n",
                 peak, frames, vt, IntField(snap, "scnSegs"));
+    const int sp = IntField(snap, "soundPlays");
+    std::printf("[m2h] REALSCN soundPlays=%d stops=%d lastSound=%s\n",
+                sp, IntField(snap, "soundStops"),
+                StrField(snap, "lastSound").c_str());
+    // M17：剧情一句话一条语音。以前整段转换从不输出 audioVerb，181 句
+    // 一句都不出声 —— 「看得见」有了，「听得见」还是零。
+    if (sp < 100)
+        return Fail("REALSCN: the story ran silently — 181 lines should carry "
+                    "their voices", j);
     // M14：改成一段一句后，帧数从 266 降到「真上屏的句数」。段数/光标
     // 已由上面守住「整本走完」，这里守「文字确实上了屏」。
     // M16：181 句真画了 1817 个 glyph op，但 KAG 快进时不会每句都清层，
