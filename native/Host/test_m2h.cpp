@@ -4022,6 +4022,46 @@ static int RunCaseRealJump(const char *dir) {
     return 0;
 }
 
+// ---- M4t：立绘（fg）真的挂到图层上 -------------------------------------
+// `[fg]` 和 `[bg]` 一样不在官方 handler 表里（游戏侧写法），走的是同一条
+// `getLayerFromElm(elm).loadImages(elm)` 通道，只是默认层名不同。
+static int RunCaseRealFg(const char *dir) {
+    if (!Exists(std::string(dir) + "/fg_probe.tjs"))
+        return Fail("REALFG fixture missing fg_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALFG fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALFG fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "fg_probe.tjs",
+        "(kag.mainConductor.__fgCalls >= 1 ? 1000 : 0)"
+        " + (kag.mainConductor.__fgLoads >= 1 ? 100 : 0)"
+        " + (kag.mainConductor.__fgStorage == \"fg/char.png\" ? 10 : 0)");
+    char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALFG probe", NULL);
+    const std::string fatal = StrField(j, "fatal");
+    std::printf("[m2h] REALFG -> probeValue=%d imageDecoded=%d\n",
+                IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+    if (!fatal.empty())
+        return Fail("REALFG threw while loading a character image", j);
+    if (IntField(j, "probeValue") != 1110)
+        return Fail("REALFG: [fg] never reached the owner's layer (fgCalls/fgLoads/"
+                    "storage bits), so a character sprite would stay invisible", j);
+    if (IntField(j, "imageDecoded") < 1)
+        return Fail("REALFG: the character PNG was requested but the host never "
+                    "decoded it", j);
+    if (!snap)
+        return Fail("REALFG: the visual snapshot could not be taken", j);
+    if (std::string(snap).find("fg/char.png") == std::string::npos)
+        return Fail("REALFG: the character image never reached a layer in the "
+                    "snapshot (nothing for the platform to draw)", j);
+    std::printf("[m2h] REALFG verdict: [fg] loaded a sprite onto a layer and the "
+                "snapshot carries it\n");
+    return 0;
+}
+
 // ---- M4s 负向对照：同一目标无限跳，守卫必须真的停住 ---------------------
 static int RunCaseRealLoopGuard(const char *dir) {
     if (!Exists(std::string(dir) + "/loop_probe.tjs"))
@@ -5015,6 +5055,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALLOOPGUARD") == 0) {
         if (RunCaseRealLoopGuard(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALFG") == 0) {
+        if (RunCaseRealFg(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

@@ -3439,6 +3439,15 @@ ok("if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
 ok("let size: Double?" in read("ios-native/GalBoxNative/VisualScene.swift") and
    "(op.size ?? 0) > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：Swift 解码 size 并在 drawText 优先用它（不再自己算 layer.height/14）")
+# --- M4t：立绘（fg / fg2 / fg3）真的挂到图层 -------------------------------
+_p3 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
+ok('"fg", "fg2", "fg3"' in _p3 and 'nm == "fg"' in _p3 and 'nm == "fg3"' in _p3 and
+   "var __fgLoads = 0;" in _p3,
+   "M4t：[fg]/[fg2]/[fg3] 各自一个 handler（不复用闭包里的 nm —— M4h 的坑）")
+ok("RunCaseRealFg" in read("native/Host/test_m2h.cpp") and
+   "fg/char.png" in read("native/Host/test_m2h.cpp"),
+   "M4t：REALFG 判「fg 层收到图 + 宿主真解码 + 快照里带得上」")
+
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
 _m2h2 = read("native/Host/test_m2h.cpp")
@@ -3939,7 +3948,7 @@ ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
 _b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
    "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
-ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD PIMG MACRO" in _b11,
+ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD REALFG PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
 # ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------

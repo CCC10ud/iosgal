@@ -172,6 +172,14 @@ class KAGParser
 	// M3c：诊断/状态一律放实例成员。实测在**类方法里**对 global 写成员会
 	// 静默失败（try 吞掉），所以之前几轮诊断位全是 0、bg 也只落在别人身上。
 	var __bgCalls = 0;
+	// M4t：立绘（fg / fg2 / fg3）。和 bg 同一条路径（getLayerFromElm + loadImages），
+	// 只是默认层名不同 —— 真实 galgame 没有立绘就没法玩，而 `[fg]` 不在官方
+	// handler 表里（和 bg 一样是游戏侧写法）。
+	var __fgCalls = 0;
+	var __fgStorage = "";
+	var __fgLoads = 0;
+	var __fgErrs = 0;
+	var __fgErrMsg = "";
 	// M3h：真实首屏标签面的消费计数（linemode/textwrite/skip/syshook/emb/call…）
 	var __compatNoops = 0;
 	// M3i：if/else/endif 流程控制
@@ -1057,6 +1065,7 @@ class KAGParser
 		// 「タグ/マクロ X は存在しません」而中断整链。
 		var names = ["bg", "bgm", "se", "loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
+			"fg", "fg2", "fg3",
 			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call",
 							"end",
 			// M4g：真实 title.ks 实测缺的 5 个（用 handlers 表逐个问出来的，
@@ -1101,6 +1110,61 @@ class KAGParser
 							__bgLoads++;
 						}
 						catch(e) { __bgLoadErrs++; __bgErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				// M4t：立绘三个层。写法与 bg 完全相同（getLayerFromElm + loadImages），
+				// 只有默认层名不同。**一名字一 handler**：M4h 踩过「用一个 handler
+				// 靠闭包里的 nm 区分」的坑 —— `incontextof this` 下 while 的局部变量
+				// 拿不到，运行时报 `Member "nm" does not exist`。
+				else if(nm == "fg")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						__fgCalls++;
+						__fgStorage = st;
+						try
+						{
+							var e2 = %[];
+							e2.page = (elm.page === void) ? "fore" : elm.page;
+							e2.layer = (elm.layer === void) ? "fg" : elm.layer;
+							var layer = this.owner.getLayerFromElm(e2);
+							layer.loadImages(elm);
+							__fgLoads++;
+						}
+						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "fg2")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						__fgCalls++;
+						__fgStorage = st;
+						try
+						{
+							var e2 = %[];
+							e2.page = (elm.page === void) ? "fore" : elm.page;
+							e2.layer = (elm.layer === void) ? "fg2" : elm.layer;
+							var layer = this.owner.getLayerFromElm(e2);
+							layer.loadImages(elm);
+							__fgLoads++;
+						}
+						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
+						return 0;
+					} incontextof this;
+				else if(nm == "fg3")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						__fgCalls++;
+						__fgStorage = st;
+						try
+						{
+							var e2 = %[];
+							e2.page = (elm.page === void) ? "fore" : elm.page;
+							e2.layer = (elm.layer === void) ? "fg3" : elm.layer;
+							var layer = this.owner.getLayerFromElm(e2);
+							layer.loadImages(elm);
+							__fgLoads++;
+						}
+						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
 						return 0;
 					} incontextof this;
 				else if(nm == "bgm")
