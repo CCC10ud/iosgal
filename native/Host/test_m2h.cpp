@@ -4153,12 +4153,29 @@ static int RunCaseRealSprite(const char *dir) {
         return Fail("REALSPRITE: the body layer is hidden — a real sprite would be "
                     "invisible", j);
     const std::string ctx = sj.substr(at > 220 ? at - 220 : 0, 240);
-    if (ctx.find("\"width\":953.00") == std::string::npos ||
-        ctx.find("\"height\":1632.00") == std::string::npos)
-        return Fail("REALSPRITE: the body layer geometry does not match the layer "
-                    "table (expected 953x1632)", j);
+    std::printf("[m2h] REALSPRITE body ctx: %s\n", ctx.c_str());
+    // M4w：1800×2550 的画布要缩进窗口，所以绝对尺寸不等于层表的 953×1632。
+    // 判两件事：**长宽比必须还是 953:1632**（缩放是等比的），且真的缩过（<953）。
+    {
+        const std::size_t wq = ctx.find("\"width\":");
+        const std::size_t hq = ctx.find("\"height\":");
+        if (wq == std::string::npos || hq == std::string::npos || hq < wq)
+            return Fail("REALSPRITE: the body layer has no geometry in the snapshot", j);
+        const double w = std::atof(ctx.c_str() + wq + 8);
+        const double h = std::atof(ctx.c_str() + hq + 9);
+        std::printf("[m2h] REALSPRITE body size: %.2fx%.2f (ratio %.4f)\n", w, h,
+                    h > 0 ? w / h : 0.0);
+        if (!(w > 20.0 && w < 953.0 && h > 20.0 && h < 1632.0))
+            return Fail("REALSPRITE: the body layer was not scaled into the window "
+                        "(a 1800x2550 canvas would sit entirely off-screen)", j);
+        const double want = 953.0 / 1632.0;
+        const double got = w / h;
+        if (got < want - 0.01 || got > want + 0.01)
+            return Fail("REALSPRITE: the body layer aspect ratio drifted (scale must "
+                        "be uniform)", j);
+    }
     std::printf("[m2h] REALSPRITE verdict: 4 of 83 layers mounted on a 1800x2550 "
-                "canvas, body layer 953x1632 visible\n");
+                "canvas, body layer visible and scaled into the window\n");
     return 0;
 }
 

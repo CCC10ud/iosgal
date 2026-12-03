@@ -222,6 +222,7 @@ class KAGParser
 	var __fgCanvasH = 0;
 	var __fgSpriteTried = 0;
 	var __fgErrCode = 0;
+	var __fgScale = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
 	var _fgLayer2 = void;
@@ -1100,6 +1101,14 @@ class KAGParser
 		__fgErrCode = 5;
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
+		// M4w：1800×2550 的大画布得先塞进 1280×720 的窗口，否则立绘整个跑到屏幕外。
+		// 真实游戏的缩放来自 Config/Macro（还没对齐），这里先用「画布高度恰好占满
+		// 窗口高 + 水平居中」—— 能看见、尺寸可判，后续再拿真值校准。
+		var winW = parentLayer.window.width;
+		var winH = parentLayer.window.height;
+		if(winW <= 0) winW = 1280;
+		if(winH <= 0) winH = 720;
+		var sc2 = 1;
 		for(var i = 0; i < rows.length; i++)
 		{
 			var line = rows[i];
@@ -1107,14 +1116,24 @@ class KAGParser
 			if(line == "") continue;
 			var f = __fgSplitSep(line, "\t");
 			if(f.length < 11) continue;
-			if(canvasW == 0 && f[4] != "") { canvasW = f[4] * 1; canvasH = f[5] * 1; continue; }
+			if(canvasW == 0 && f[4] != "")
+			{
+				canvasW = f[4] * 1;
+				canvasH = f[5] * 1;
+				// ⚠️ 缩放必须在**拿到画布尺寸之后**算：表头行与画布行都在循环里，
+				// 放在循环外会拿到 canvasH=0 → sc2=1 → 立绘按原尺寸铺到屏幕外。
+				if(canvasH > 0) sc2 = winH / canvasH;
+				__fgScale = sc2;
+				continue;
+			}
 			var lid = f[9];
 			if(lid == "") continue;
 			var sub = new Layer(parentLayer.window, parentLayer);
-			sub.left = f[2] * 1;
-			sub.top = f[3] * 1;
-			sub.width = f[4] * 1;
-			sub.height = f[5] * 1;
+			// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
+			sub.left = f[2] * 1 * sc2 + (winW - canvasW * sc2) / 2;
+			sub.top = f[3] * 1 * sc2;
+			sub.width = f[4] * 1 * sc2;
+			sub.height = f[5] * 1 * sc2;
 			sub.opacity = f[7] * 1;
 			var gid = GalBoxVisual.loadWebp(sub._gid, dir + stem + "_0_" + lid + ".tlg");
 			if(gid != 1) { skipped++; if(__fgErrCode < 6) __fgErrCode = 6; __fgSubLayers.push(sub); continue; }

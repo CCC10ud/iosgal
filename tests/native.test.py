@@ -3481,9 +3481,12 @@ ok("fun_a_0.txt" in _b11v and "fun_a_0_%d.tlg" in _b11v and
    os.path.exists(os.path.join(ROOT, "native", "Host", "fixtures", "sprite", "fun_a_0_1906.tlg")),
    "M4v：夹具是从 data.xp3 原样抠出来的真实芳乃层表 + 4 张真实层图")
 _m4v = read("native/Host/test_m2h.cpp")
-ok("REALSPRITE" in _m4v and "953.00" in _m4v and "1632.00" in _m4v and
-   "__fgMounted == 4" in _m4v,
-   "M4v：REALSPRITE 硬判 4 层挂上 + 画布 1800x2550 + 主体层 953x1632 且可见")
+ok("REALSPRITE" in _m4v and "aspect ratio drifted" in _m4v and
+   "__fgMounted == 4" in _m4v, 
+   "M4v：REALSPRITE 硬判 4 层挂上 + 画布 1800x2550 + 主体层可见且等比缩放")
+ok("__fgScale" in _p3 and "canvasH > 0) sc2 = winH / canvasH" in _p3 and
+   "winW - canvasW * sc2" in _p3,
+   "M4w：立绘按窗口等比缩放并水平居中（1800x2550 否则整个跑出屏幕）")
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
