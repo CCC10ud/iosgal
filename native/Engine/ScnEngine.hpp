@@ -67,6 +67,8 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2
 // 只写剧本语义（label / bg / 对白 / 跳转 / 终止）：音频、转场、立绘摆放各有
 // 自己的里程碑，这里不塞半成品指令，免得把播放链打歪。
 std::string kagScriptToText(const KagScript& sc);
+// M14：按节点区间取文本 —— 「点一下走一句」要一片一片地喂给 KAG。
+std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to);
 
 // Parse only (for diagnostics): returns the root PsbValue on success.
 bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);

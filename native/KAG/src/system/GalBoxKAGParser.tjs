@@ -236,6 +236,12 @@ class KAGParser
 	var __fgPoolSlots = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
+	// M14：剧情分段进料（「点一下走一句」）。kag.process 是同步跑到底的，
+	// 只能由宿主按句切片；这里记进度与调用数。
+	var _scnActive = 0;
+	var _scnSegCalls = 0;
+	var _scnSegEnd = 0;
+	var _scnSegErr = "";
 	var _fgLayer2 = void;
 	var _fgLayer3 = void;
 	var __fgLoads = 0;
@@ -1792,11 +1798,14 @@ class KAGParser
 						{
 							_scnPlayOk++;
 							_scnPlayLen = len;
-							// 用 kag.process（官方 MainWindow 入口，Initialize.tjs 就是这么
-							// 开 first.ks）：它会 loadScenario + 触发 oneshot，由下一拍接上，
-							// 而不是在 handler 里递归跑（那会把当前执行栈搅乱）。
-							try { kag.process("__scn_play.ks"); }
-							catch(e2) { _scnPlayErr = "" + e2.message; }
+							// M14：不再一次性 kag.process 全本（那会把 181 句在
+							// 一次同步 for(;;) 里播完，玩家根本来不及读），改成
+							// 一次只喂一句：_scnSegPlay 让宿主从缓存节点里取一句
+							// 写到 __scn_seg.ks，再交给 KAG。
+							_scnActive = 1;
+							_scnSegCalls = 0;
+							_scnSegEnd = 0;
+							_scnSegPlay();
 						}
 						else
 						{
@@ -2000,6 +2009,23 @@ class KAGParser
 	// AnimationConductor extends Conductor extends KAGParser）⇒ run
 	// 44899892227 的实测停点 `Member "clearCallStack" does not exist`。
 	// 骨架无调用栈可清，空实现即可；返回值官方为 void。
+	// M14：喂一句。返回宿主写出的字节数：>0 = 有下一句；0 = 剧本播完；-1 = 失败。
+	function _scnSegPlay()
+	{
+		if(_scnActive != 1) return 0;
+		var n = -1;
+		try { n = GalBoxVisual.loadScnScriptSeg(1); }
+		catch(eSeg) { _scnSegErr = "" + eSeg.message; return -1; }
+		if(n > 0)
+		{
+			_scnSegCalls++;
+			try { kag.process("__scn_seg.ks"); }
+			catch(eSeg2) { _scnSegErr = "" + eSeg2.message; return -1; }
+		}
+		else if(n == 0) _scnSegEnd = 1;
+		return n;
+	}
+
 	function clearCallStack()
 	{
 	}

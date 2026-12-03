@@ -277,6 +277,12 @@ std::string gScnPlayStorage;
 std::string gScnPlayError;
 int gScnSprites = 0;
 int gScnSpriteMissing = 0;   // M6：剧情立绘成功对上层表基名的数量
+// M14：剧情分段进料。`kag.process` 是同步跑到底的，所以「点一下走一句」只能
+// 靠宿主按句切片：解析一次 .scn 把节点缓存下来，每段只写一句到 __scn_seg.ks。
+std::vector<galbox::KagNode> gScnNodes;
+size_t gScnCursor = 0;
+long long gScnSegCount = 0;
+long long gScnSegEnds = 0;
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
 // 和「非 PNG 占位」。
@@ -2102,6 +2108,12 @@ public:
                 std::fprintf(stderr, "[host] scn sprites: img=%d stand=%d ok=%d\n",
                              imgN, standN, gScnSprites);
             }
+            // M14：整本留一份（__scn_play.ks 仍是完整的，判据和历史路径都靠它），
+            // 同时把节点缓存下来供分段进料用。
+            gScnNodes = r.script.nodes;
+            gScnCursor = 0;
+            gScnSegCount = 0;
+            gScnSegEnds = 0;
             std::string text = galbox::kagScriptToText(r.script);
             if (text.empty()) {
                 gScnPlayError = "empty-translation";
@@ -2123,12 +2135,91 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(loadScnScript)
 
+        // M14：取一段（默认 1 句）写到 __scn_seg.ks。返回写出的字节数，
+        // 0 = 剧本已经播完，-1 = 还没有解析过剧本。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadScnScriptSeg)
+        {
+            const int want = (numparams >= 1) ? (int)(*param[0]) : 1;
+            if (gScnNodes.empty()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            if (gScnCursor >= gScnNodes.size()) {
+                ++gScnSegEnds;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            size_t i = gScnCursor;
+            int said = 0;
+            // Label / Jump 一出现就把剩下的并进这一段 —— 跨段跳转和跨段 label
+            // 在 KAG 里都不成立（每次 process 都是新的调用栈）。
+            while (i < gScnNodes.size()) {
+                const auto t = gScnNodes[i].type;
+                // 只有 Jump 需要「剩下的并进来」（跳转目标必须在同一段里）。
+                // Label 只是段首标签，跨段各自定义互不冲突，可以照常切。
+                if (t == galbox::KagType::Jump) {
+                    i = gScnNodes.size();
+                    break;
+                }
+                const bool isText = (t == galbox::KagType::Say ||
+                                     t == galbox::KagType::Narr);
+                ++i;
+                if (isText) {
+                    ++said;
+                    if (said >= (want <= 0 ? 1 : want)) break;
+                }
+            }
+            galbox::KagScript sub;
+            sub.nodes.assign(gScnNodes.begin() + gScnCursor,
+                             gScnNodes.begin() + i);
+            gScnCursor = i;
+            const std::string text = galbox::kagScriptToText(sub);
+            if (text.empty()) {
+                ++gScnSegEnds;
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            if (!galbox::host::WriteTextStorage("__scn_seg.ks", text)) {
+                gScnPlayError = "seg-write-failed";
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            ++gScnSegCount;
+            if (gScnSegCount <= 3 || gScnSegCount % 20 == 0)
+                std::fprintf(stderr, "[host] scn seg %lld: cursor=%zu nodes=%zu bytes=%zu\n",
+                             gScnSegCount, i, gScnNodes.size(), text.size());
+            if (result) *result = tTJSVariant((tjs_int)text.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadScnScriptSeg)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(scnSpriteCount)
         {
             if (result) *result = tTJSVariant((tjs_int)gScnSprites);
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(scnSpriteCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSegCount)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnSegCount);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSegCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSegCursor)
+        {
+            if (result) *result = tTJSVariant((tjs_int)(long long)gScnCursor);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSegCursor)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSegTotal)
+        {
+            if (result) *result = tTJSVariant((tjs_int)(long long)gScnNodes.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSegTotal)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayCount)
         {
@@ -2483,6 +2574,14 @@ extern "C" int GalBoxTJS2Install(void *archive, const char *storageRoot,
 extern "C" void GalBoxTJS2Uninstall(void) {
     ReleaseRetainedEngine();
     galbox::host::Uninstall();
+    // M14：换场景时把剧情进度一起清掉，否则下一个场景的 textFrames 会
+    // 接着上一个场景的计数往下数（REALSCN 112 → REALSCNTAP 113）。
+    gTextFrames = 0;
+    gTextOps = 0;
+    gScnNodes.clear();
+    gScnCursor = 0;
+    gScnSegCount = 0;
+    gScnSegEnds = 0;
 }
 
 extern "C" char *GalBoxTJS2VisualSnapshot(void) {
@@ -2854,10 +2953,11 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                     // 只有一次 ExecScript，所以自动推进模式下把单帧拍数放大，
                     // 否则播到第 8 个字符（ch）就停住 —— 实测 bg 之后就走不动。
                     // M7：300 拍只够 13 句对白（一帧一步）。181 句要 3 000+ 拍，
-                    // 这里按「一部剧本跑到底」给足，仍由 while(round < 400) 兜底。
+                    // 这里按「一部剧本跑到底」给足，仍由 while(round < 1600) 兜底。
                     " var beatMax = am == 1 ? 20000 : 8;"
                     " var round = 0;"
-                    " while(round < 400) {"
+                    // M14：分段后一次 process 只走一句，轮数要够全本（scn005 664 节点）。
+                    " while(round < 1600) {"
                     " var b = 0;"
                     // M13：只驱动 mRun。以前写的是 `status != 0`，于是 [l] / [s]
                     // 把导体按进 mWait / mStop 之后，内层循环照样往下推 —— 玩家
@@ -2868,6 +2968,19 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                     " + e.message + \" | TRACE: \" + ((typeof e.trace) != "
                     "\"undefined\" ? e.trace : \"none\")); }"
                     " b++;"
+                    " }"
+                    // M14：剧情分段 —— 导体停住时先问宿主「还有下一句吗」，
+                    // 有就再 process 一段；真机点一下走一句，夹具的自动推进
+                    // 也走这条（每轮补一句）。
+                    " if(am == 1"
+                    " && (typeof kag.mainConductor._scnActive) != \"undefined\""
+                    " && kag.mainConductor._scnActive == 1"
+                    " && kag.mainConductor._scnSegEnd == 0"
+                    " && kag.conductor.status != kag.conductor.mRun) {"
+                    " var segFeed = 0;"
+                    " try { var sn = kag.mainConductor._scnSegPlay();"
+                    " if(sn !== void && sn > 0) segFeed = 1; } catch(esg) {}"
+                    " if(segFeed == 1) { round++; continue; }"
                     " }"
                     " if((typeof global.__galboxAutoAdvance) != \"undefined\""
                     " && global.__galboxAutoAdvance == 1"
@@ -3063,9 +3176,20 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
         static const char *kTapSnippet =
             "global.__galbox_tap = \"\";\n"
             "if((typeof global.kag) != \"undefined\") {\n"
+            // M14：剧情分段 —— 点一下就把下一句喂进去（fer 之前 conductor 已经
+            // 停在上一句的结尾）。
+            " var segfed = 0;"
+            " try {"
+            "  if(kag.mainConductor._scnActive == 1 && kag.mainConductor._scnSegEnd == 0"
+            "     && kag.conductor.status != kag.conductor.mRun) {"
+            "   var _sn = kag.mainConductor._scnSegPlay();"
+            "   if(_sn !== void && _sn > 0) segfed = 1;"
+            "  }"
+            " } catch(esg0) {}\n"
             " var before = kag.conductor.status;\n"
             " try {\n"
-            "  if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
+            "  if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }\n"
+            "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
             " var b = 0;\n"

@@ -4117,14 +4117,20 @@ static int RunCaseRealScnTap(const char *dir) {
     if (!OpenDir(dir, arc)) return Fail("cannot open the REALSCNTAP fixture", NULL);
     if (!GalBoxTJS2Install(&arc, "first.ks", ""))
         return Fail("cannot install the REALSCNTAP fixture", NULL);
+    // M14 修正：**必须**先让引擎保活，否则 GalBoxTJS2AdvanceTap 每次都
+    // 返回 no retained engine —— M13 那轮 tap 一次都没真跑过。
+    GalBoxTJS2SetRetainEngine(1);
     char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs",
-                                   "(global.__scnExc == \"\" ? 1 : 0)");
+                                   "(global.__scnExc == \"\" ? 1 : 0) * 10000"
+                                   " + GalBoxVisual.scnSegCount()");
     if (!j) {
         GalBoxTJS2Uninstall();
         arc.close();
         return Fail("cannot run the REALSCNTAP probe", NULL);
     }
     const std::string fatal = StrField(j, "fatal");
+    std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d\n",
+                IntField(j, "probeValue"), IntField(j, "probeValue") % 10000);
     GalBoxTJS2Free(j);
     if (!fatal.empty()) {
         GalBoxTJS2Uninstall();
@@ -4145,6 +4151,9 @@ static int RunCaseRealScnTap(const char *dir) {
     // 玩家点 400 下。
     for (int i = 0; i < 400; ++i) {
         char *r = GalBoxTJS2AdvanceTap();
+        if (r && (i == 0 || i == 399)) {
+            std::printf("[m2h] REALSCNTAP tap#%d %s\n", i, r);
+        }
         if (r) GalBoxTJS2Free(r);
     }
     const long long f1 = frames();
@@ -4154,6 +4163,7 @@ static int RunCaseRealScnTap(const char *dir) {
         if (r) GalBoxTJS2Free(r);
     }
     const long long f2 = frames();
+    GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
 
@@ -4166,9 +4176,15 @@ static int RunCaseRealScnTap(const char *dir) {
     // 而同步泵里 oneshot 不会重触发 —— 无论有没有等待点，剧情都会一口气跑到
     // 尾（267 帧）。真机有事件循环，节奏归真机。
     // 这里能守住的是：点了 800 下不会把剧情弄倒退、不会崩、也不回退到开头。
-    if (f0 < 150)
-        return Fail("REALSCNTAP: the story never reached its end — tapping a "
-                    "scenario that cannot even play through is pointless", NULL);
+    // M14 之后：分段进料让「点击推进」在宿主侧第一次可验 ——
+    // idle 只该播开头一点，连点 400 下要把 181 句推到底。
+    if (f0 > 10)
+        return Fail("REALSCNTAP: idle alone played the whole story — the segments "
+                    "must wait for a tap, otherwise the player sees a bare "
+                    "auto-play", NULL);
+    if (f1 < f0 + 30)
+        return Fail("REALSCNTAP: 400 taps advanced almost nothing — the tap is "
+                    "not feeding the next line", NULL);
     if (f1 < f0 || f2 < f1)
         return Fail("REALSCNTAP: taps rolled the story backwards — a player "
                     "would see the same line twice and then jump back", NULL);
@@ -4200,7 +4216,10 @@ static int RunCaseRealScn(const char *dir) {
         " + (kag.mainConductor._scnPlayOk * 10000)"
         " + (GalBoxVisual.scnPlayTexts() >= 100 ? 1000 : 0)"
         " + (kag.mainConductor._scnPlayLen > 10000 ? 100 : 0)"
-        " + (global.__scnExc == \"\" ? 10 : 0)");
+        " + (global.__scnExc == \"\" ? 10 : 0)"
+        // M14：分段进料。一千万位 = 段数够（>150），百万位 = 光标走到底。
+        " + (GalBoxVisual.scnSegCount() > 150 ? 10000000 : 0)"
+        " + (GalBoxVisual.scnSegCursor() >= GalBoxVisual.scnSegTotal() ? 1000000 : 0)");
     char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();
     arc.close();
@@ -4215,9 +4234,16 @@ static int RunCaseRealScn(const char *dir) {
     }
     const std::string err = StrField(j, "scriptError");
     if (!err.empty()) std::printf("[m2h] REALSCN scriptError: %s\n", err.c_str());
-    if (IntField(j, "probeValue") != 111110)
+    if (IntField(j, "probeValue") < 111110)
         return Fail("REALSCN: [sceneplay] did not translate the .scn into a KAG "
                     "script that KAG itself then opened", j);
+    // M14：分段进度 —— 剧情必须被切成一段一句、并且整本走完。
+    if (IntField(j, "probeValue") < 11111110) {
+        std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
+                    IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
+                    IntField(j, "scnSegTotal"));
+        return Fail("REALSCN: the story was not fed line by line to the end", j);
+    }
     if (!snap) return Fail("REALSCN: the visual snapshot could not be taken", j);
     const int vt = IntField(snap, "textVisibleOps");
     // M5：剧情背景。.scn 的图鉴名（"画面_黒"）要经 resolveResource 才能变成
@@ -4268,7 +4294,9 @@ static int RunCaseRealScn(const char *dir) {
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
                 peak, frames, vt);
-    if (frames < 150)
+    // M14：改成一段一句后，帧数从 266 降到「真上屏的句数」。段数/光标
+    // 已由上面守住「整本走完」，这里守「文字确实上了屏」。
+    if (frames < 100)
         return Fail("REALSCN: the story stopped after a couple of frames — 181 "
                     "lines should stream one page after another", j);
     if (peak < 1)

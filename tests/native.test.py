@@ -3512,8 +3512,9 @@ ok("__fgLayerId" in _p3 and "webpExists" in _p3 and "no-picks" in _p3 and
    "webpExists" in read("native/Host/HostBridge.cpp"),
    "M6：剧情立绘选层 —— 按「像素文件真能解」挑一套齐的服装（裸/私服/制服/刀服）")
 ok("am == 1 ? 20000 : 8" in read("native/Host/HostBridge.cpp") and
-   "frames < 150" in read("native/Host/test_m2h.cpp"),
-   "M7：剧情跑到底 —— 自动推进拍数 300 → 20000，判据从 8 帧提到 150 帧")
+   "frames < 100" in read("native/Host/test_m2h.cpp"),
+   "M7：剧情跑到底 —— 自动推进拍数 300 → 20000；M14 分段后帧数门槛 150 → 100"
+   "（整本走完改由段数/光标守）")
 ok("gScnSpriteMissing" in read("native/Host/HostBridge.cpp"),
    "M7：缺立绘的角色节点直接丢弃（否则 storage=\"玄十郎.stand\" 会被当 PNG 解）")
 ok("for _f in sorted(os.listdir(_mufix))" in read("tools/build_tjs2_test.sh") and
@@ -3570,8 +3571,26 @@ ok("kag.conductor.status == kag.conductor.mRun" in read("native/Host/HostBridge.
    "M13：idle pump 只驱动 mRun —— 导体等点击/停住时不再被硬推着往下走")
 ok("REALSCNTAP" in read("native/Host/test_m2h.cpp") and
    "click pacing itself needs the real event loop" in read("native/Host/test_m2h.cpp"),
-   "M13：新增 REALSCNTAP 场景；点击节奏宿主侧验不了（同步泵里 oneshot 不重触发），"
-   "只守住「点 800 下不倒退、不崩」")
+   "M13：新增 REALSCNTAP 场景；M13 当时只守住「点 800 下不倒退、不崩」")
+
+# --- M14：剧情分段播放 —— 点一下走一句 -----------------------------------
+_hb14 = read("native/Host/HostBridge.cpp")
+_se14 = read("native/Engine/ScnEngine.cpp")
+_kp14 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
+_io14 = read("native/Host/test_m2h.cpp")
+ok("kagScriptToTextRange" in _se14 and "_scnSegPlay" in _kp14 and
+   "loadScnScriptSeg" in _hb14 and "__scn_seg.ks" in _hb14,
+   "M14：kag.process 一次跑到底 → 宿主按「一句一段」切片写 __scn_seg.ks，"
+   "KAG 侧 _scnSegPlay 一段一段地 process")
+ok("if(am == 1" in _hb14 and "segFeed" in _hb14,
+   "M14：idle pump 只在自动模式补段 —— 真机不点就不播，避免「一进剧情就自动跑完」")
+ok("GalBoxTJS2SetRetainEngine(1)" in _io14 and "segs=" in _io14 and
+   "idle alone played the whole story" in _io14,
+   "M14：REALSCNTAP 先保活引擎（M13 那轮 tap 全是 no retained engine），"
+   "判据改成 idle 只播一句 + 400 下点击必须推进 30 句以上")
+ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
+   "the story was not fed line by line to the end" in _io14,
+   "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
 
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------

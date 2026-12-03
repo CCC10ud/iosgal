@@ -1089,9 +1089,13 @@ std::string KgEscape(const std::string& s) {
 
 }  // namespace
 
-std::string kagScriptToText(const KagScript& sc) {
+std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
     std::string out;
-    for (const auto& n : sc.nodes) {
+    const size_t cnt = sc.nodes.size();
+    const size_t begin = (from > cnt) ? cnt : from;
+    const size_t end = (to > cnt) ? cnt : to;
+    for (size_t idx = begin; idx < end; ++idx) {
+        const auto& n = sc.nodes[idx];
         switch (n.type) {
         case KagType::Label:
             out += "*" + n.text + "\n";
@@ -1144,6 +1148,12 @@ std::string kagScriptToText(const KagScript& sc) {
         }
     }
     return out;
+}
+
+// M14：分段取文本。剧情要「点一下走一句」，就得按句切片进 KAG ——
+// kag.process 是同步跑到底的。
+std::string kagScriptToText(const KagScript& sc) {
+    return kagScriptToTextRange(sc, 0, sc.nodes.size());
 }
 
 }  // namespace galbox
