@@ -63,6 +63,11 @@ struct ScnResult {
 ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex = 2,
                          const ScnResourceResolver& resolver = nullptr);
 
+// M4y：把翻好的节点写回一份 KAG 文本，交给**真正跑 KAG 的那条链路**执行。
+// 只写剧本语义（label / bg / 对白 / 跳转 / 终止）：音频、转场、立绘摆放各有
+// 自己的里程碑，这里不塞半成品指令，免得把播放链打歪。
+std::string kagScriptToText(const KagScript& sc);
+
 // Parse only (for diagnostics): returns the root PsbValue on success.
 bool parsePsb(const std::vector<uint8_t>& data, PsbValue& out, std::string* err);
 

@@ -52,6 +52,7 @@
 #include "tjsError.h"
 #include "HostInterface.hpp"
 #include "XP3Archive.hpp"
+#include "ScnEngine.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -264,6 +265,13 @@ unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
 unsigned int gPimgBlocksUsed = 0;
 std::string gLastImageError;
+// M4y：剧情入口。`[sceneplay]` 把一份 .scn 交给 C++ 翻成 KAG 文本，
+// 落成 __scn_play.ks 再由 KAG 自己执行；这几个是它的观测面。
+int gScnPlayCount = 0;
+int gScnPlayTexts = 0;
+int gScnPlayScenes = 0;
+std::string gScnPlayStorage;
+std::string gScnPlayError;
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
 // 和「非 PNG 占位」。
@@ -1870,7 +1878,75 @@ public:
 
         // M4v：把任意一份 WebP storage 直接铺到某个层上（真实立绘的每一层
         // 就是一张 WebP —— 见上面的 WebpCanvasSize 注释）。
-        TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadScnScript)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                gScnPlayError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            galbox::ScnResult r = galbox::scnToKagScript(bytes, 2, nullptr);
+            if (!r.ok) {
+                gScnPlayError = "scn:" + r.error;
+                std::fprintf(stderr, "[host] loadScnScript %s -> %s (%zu bytes)\n",
+                             storage.c_str(), r.error.c_str(), bytes.size());
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            std::string text = galbox::kagScriptToText(r.script);
+            if (text.empty()) {
+                gScnPlayError = "empty-translation";
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            if (!galbox::host::WriteTextStorage("__scn_play.ks", text)) {
+                gScnPlayError = "write-failed";
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            ++gScnPlayCount;
+            gScnPlayTexts = r.textCount;
+            gScnPlayScenes = r.sceneCount;
+            gScnPlayStorage = storage;
+            gScnPlayError.clear();
+            if (result) *result = tTJSVariant((tjs_int)text.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadScnScript)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayCount)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnPlayCount);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnPlayCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayTexts)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnPlayTexts);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnPlayTexts)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayScenes)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnPlayScenes);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnPlayScenes)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnPlayError)
+        {
+            if (result) *result = tTJSVariant(ttstr(Utf8ToWide(gScnPlayError.c_str()).c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnPlayError)
+
+TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
         {
             if (numparams < 2) return TJS_E_BADPARAMCOUNT;
             int gid = (int)(*param[0]);
@@ -2185,6 +2261,9 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        << ",\"height\":" << gVisual.height
        << ",\"visible\":" << (gVisual.visible ? "true" : "false") << "}"
        << ",\"droppedOps\":" << gVisual.droppedOps
+       // M4y：本帧峰值文字 op —— 剧情一次跑上百句，跑完时消息层可能已被
+       // 清屏（末尾 textVisibleOps=0 是正常的），所以「真写过字」要看峰值。
+       << ",\"maxFrameTextOps\":" << gMaxFrameTextOps
        << ",\"layers\":[";
     for (size_t i = 0; i < list.size(); ++i) {
         const VisualLayer &L = *list[i];

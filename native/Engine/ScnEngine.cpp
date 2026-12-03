@@ -1069,4 +1069,56 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
     return res;
 }
 
+namespace {
+
+std::string KgQuote(const std::string& s) { return "\"" + s + "\""; }
+
+// 文本里的 [ ] 会被 KAG 当标签起止；换成全角，保证一个字都不丢。
+std::string KgEscape(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '[') o += "\xEF\xBC\xBB";
+        else if (c == ']') o += "\xEF\xBC\xBD";
+        else if (c == '\r') continue;
+        else if (c == '\n') o += " ";
+        else o += c;
+    }
+    return o;
+}
+
+}  // namespace
+
+std::string kagScriptToText(const KagScript& sc) {
+    std::string out;
+    for (const auto& n : sc.nodes) {
+        switch (n.type) {
+        case KagType::Label:
+            out += "*" + n.text + "\n";
+            break;
+        case KagType::Bg:
+            out += "[bg";
+            if (!n.storage.empty()) out += " storage=" + KgQuote(n.storage);
+            if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
+            out += "]\n";
+            break;
+        case KagType::Say:
+            out += KgEscape(n.who) + "\xE3\x80\x8C" + KgEscape(n.text) + "\xE3\x80\x8D\n";
+            break;
+        case KagType::Narr:
+            out += KgEscape(n.text) + "\n";
+            break;
+        case KagType::Jump:
+            if (!n.target.empty()) out += "[jump target=" + n.target + "]\n";
+            break;
+        case KagType::End:
+            out += "[s]\n";
+            break;
+        default:
+            break;
+        }
+    }
+    return out;
+}
+
 }  // namespace galbox

@@ -461,6 +461,12 @@ TJS::tTJSBinaryStream* CreateBinaryWrite(const ttstr& name, const ttstr&) {
 namespace galbox {
 namespace host {
 
+// M4y：把 UTF-8 文本写成一份 storage（内部走 WriteAll，和官方 Storages 同一条路径）。
+bool WriteTextStorage(const std::string& name, const std::string& utf8) {
+    std::vector<uint8_t> bytes(utf8.begin(), utf8.end());
+    return WriteAll(name, bytes);
+}
+
 void Install(XP3Archive* archive,
              const std::string& storageRoot,
              const std::string& bundleRoot) {

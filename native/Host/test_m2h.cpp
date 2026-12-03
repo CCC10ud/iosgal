@@ -4105,6 +4105,59 @@ static int RunCaseRealFg(const char *dir) {
     return 0;
 }
 
+// ---- M4y：剧情入口 —— `[sceneplay]` 把 .scn 交给 KAG 播 -------------------
+// 真实 start.ks 只有一行 [sceneplay]：剧情（45 188 句对白）全在编译剧本 .scn
+// 里，.ks 只是系统页面。宿主用 C++ ScnEngine 把 .scn 翻回一份 KAG 文本，落成
+// __scn_play.ks，再由 KAG **自己** open —— 于是剧情仍然走已经验证过的
+// 对白/立绘/背景链路，而不是另起一套播放器。
+static int RunCaseRealScn(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_probe.tjs"))
+        return Fail("REALSCN fixture missing scn_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSCN fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSCN fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "scn_probe.tjs",
+        // 1000 = sceneplay 真把 .scn 翻成了 KAG 文本（ok=1）
+        //  100 = 翻出来的对白行数够真实（181 句，门槛 100）
+        //   10 = handler 确实被调用过
+        //    1 = 落盘的 .ks 不是空壳（>10 KB）
+        // 诊断：把 sceneplay 的失败原因编进返回值（read / scn / write / empty）
+        "(kag.mainConductor._scnPlayCalls * 100000)"
+        " + (kag.mainConductor._scnPlayOk * 10000)"
+        " + (GalBoxVisual.scnPlayTexts() >= 100 ? 1000 : 0)"
+        " + (kag.mainConductor._scnPlayLen > 10000 ? 100 : 0)"
+        " + (global.__scnExc == \"\" ? 10 : 0)");
+    char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALSCN probe", NULL);
+    std::printf("[m2h] REALSCN -> probeValue=%d\n", IntField(j, "probeValue"));
+    const std::string fatal = StrField(j, "fatal");
+    if (!fatal.empty()) {
+        std::printf("[m2h] REALSCN fatal: %s | block=%s line=%d exception=%s\n",
+                    fatal.c_str(), StrField(j, "fatalBlock").c_str(),
+                    IntField(j, "fatalLine"), StrField(j, "fatalException").c_str());
+        return Fail("REALSCN threw while entering the story", j);
+    }
+    const std::string err = StrField(j, "scriptError");
+    if (!err.empty()) std::printf("[m2h] REALSCN scriptError: %s\n", err.c_str());
+    if (IntField(j, "probeValue") != 111110)
+        return Fail("REALSCN: [sceneplay] did not translate the .scn into a KAG "
+                    "script that KAG itself then opened", j);
+    if (!snap) return Fail("REALSCN: the visual snapshot could not be taken", j);
+    const int vt = IntField(snap, "textVisibleOps");
+    const int peak = IntField(snap, "maxFrameTextOps");
+    std::printf("[m2h] REALSCN maxFrameTextOps=%d textVisibleOps=%d\n", peak, vt);
+    if (peak < 1)
+        return Fail("REALSCN: the translated dialogue never reached the message "
+                    "layer — a real story would stay silent", j);
+    std::printf("[m2h] REALSCN verdict: [sceneplay] -> 真实 .scn -> KAG 自己对白，"
+                "消息层点亮\n");
+    return 0;
+}
+
 // ---- M4v：真实立绘 = 一张画布 + 几十个分层 WebP -------------------------
 // 夹具里放的是 data.xp3 里原样抠出来的芳乃a：层表 83 层、画布 1800x2550、
 // 其中 4 层的 tlg（= WebP）是真的，其余 79 层故意缺图。
@@ -5179,6 +5232,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "REALFG") == 0) {
         if (RunCaseRealFg(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALSCN") == 0) {
+        if (RunCaseRealScn(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

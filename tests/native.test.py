@@ -3487,6 +3487,11 @@ ok("REALSPRITE" in _m4v and "aspect ratio drifted" in _m4v and
 ok("__fgScale" in _p3 and "canvasH > 0) sc2 = winH / canvasH" in _p3 and
    "winW - canvasW * sc2" in _p3,
    "M4w：立绘按窗口等比缩放并水平居中（1800x2550 否则整个跑出屏幕）")
+ok("kagScriptToText" in read("native/Engine/ScnEngine.cpp") and
+   "loadScnScript" in read("native/Host/HostBridge.cpp") and
+   "sceneplay" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "RunCaseRealScn" in read("native/Host/test_m2h.cpp"),
+   "M4y：`[sceneplay]` 把真实 .scn 翻成 KAG 文本交给 KAG 自己播（剧情入口）")
 ok("__fgPickLayers" in _p3 and "__fgInPicks" in _p3 and "dress" in _p3 and
    "info_funa.txt" in _b11v and "dress=舞巫女 face=01" in _b11v,
    "M4x：dress/face 按 _info.txt 选层（真实 芳乃a_info.txt 进夹具）")
@@ -3991,7 +3996,7 @@ ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
 _b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
    "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
-ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD REALFG REALSPRITE PIMG MACRO" in _b11,
+ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD REALFG REALSPRITE REALSCN PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
 # ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------

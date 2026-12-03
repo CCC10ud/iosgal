@@ -64,6 +64,10 @@ std::string LastResolvedPath();
 bool IsExistentStorage(const std::string& name);
 std::string GetPlacedPath(const std::string& name);
 
+// M4y：把一段 UTF-8 文本落成可写 storage（剧情 .scn 翻成 .ks 后交给 KAG 执行）。
+// 走的是和官方 Storages 同一套写入路径，因此 KAG 的 process() 能照常读到。
+bool WriteTextStorage(const std::string& name, const std::string& utf8);
+
 // ---- Milestone 2b：文本解码诊断 ----
 // 官方 KAG3 与商业游戏的 system/*.tjs 是 Shift-JIS（无 BOM）。
 // 「脚本没抛异常」不足以证明解码正确：逐字节 latin-1 兜底也能让注释/字符串

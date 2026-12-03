@@ -259,6 +259,15 @@ class KAGParser
 	// 就整段停掉，等于剧情走不过去。现在两条线：
 	//   ① 同一 (storage,target) 连续重复 >= 5 次 → 认为在绕圈；
 	//   ② 总次数 512（极端兜底，防止探针把引擎跑飞）。
+	// M4y：剧情入口。真实 start.ks 用 `[sceneplay]` 把控制权交给编译剧本
+	// （.scn）—— 45 188 句对白全在 .scn 里，.ks 只是系统页面。
+	// ⚠️ 单下划线，不用 `__`：TJS2 的 `__` 私有成员**按类隔离**，探针从外面
+	// 读 `kag.mainConductor.__scnPlayCalls` 会直接撞 Member does not exist。
+	var _scnPlayCalls = 0;
+	var _scnPlayOk = 0;
+	var _scnPlayLen = 0;
+	var _scnPlayStorage = "";
+	var _scnPlayErr = "";
 	var __jumpLimit = 512;
 	var __jumpTotal = 0;
 	var __repeatTg = "";
@@ -1254,6 +1263,8 @@ class KAGParser
 			// 它们都属于「窗口/图层状态重置」这一类，先按状态标签记账，
 			// 真语义等 L2 做标题画面时再补。
 			"sysinit", "syscurrent", "init", "clearlayers", "select",
+			// M4y：真实 start.ks 的剧情入口；不在官方 handler 表里。
+			"sceneplay",
 			// M4h：真实 title.ks 第 16~17 行的 `[stopbgm] [stopvideo]`。
 			// 它们在官方 handler 表里**有**条目，但骨架 MainWindow 没有
 			// 对应的停止面，真分发时炸 `Member "stop" does not exist`。
@@ -1614,6 +1625,35 @@ class KAGParser
 								__applyFallback("image/sys/title_bg_cn.png");
 						}
 						catch(e9) { __syshookFallbackErr = "" + e9.message; }
+						return 0;
+					} incontextof this;
+				// M4y：`[sceneplay]` = 「进剧情」。宿主 loadScnScript 用 C++
+				// ScnEngine 把 .scn 翻回一份 KAG 文本，落成 __scn_play.ks；这里
+				// 再让 KAG **自己** open 它 —— 剧情仍然走同一条真 KAG 链路，
+				// 而不是另起一套播放器（那会绕开已经验证过的对白/立绘/背景）。
+				else if(nm == "sceneplay")
+					h[nm] = function(elm) {
+						_scnPlayCalls++;
+						__titleTags = (__titleTags == "") ? "sceneplay"
+							: (__titleTags + ",sceneplay");
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						if(st == "") st = "scn/scenelist.scn";
+						_scnPlayStorage = st;
+						var len = -1;
+						try { len = GalBoxVisual.loadScnScript(st); }
+						catch(e1) { _scnPlayErr = "" + e1.message; }
+						if(len > 0)
+						{
+							_scnPlayOk++;
+							_scnPlayLen = len;
+							try { this.open("__scn_play.ks"); }
+							catch(e2) { _scnPlayErr = "" + e2.message; }
+						}
+						else
+						{
+							try { _scnPlayErr = "" + GalBoxVisual.scnPlayError(); }
+							catch(e3) { _scnPlayErr = _scnPlayErr; }
+						}
 						return 0;
 					} incontextof this;
 				// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
