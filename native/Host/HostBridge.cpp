@@ -1219,6 +1219,7 @@ struct VisualOp {
     double x = 0, y = 0, w = 0, h = 0;
     int color = 0;            // 0xRRGGBB
     int opacity = 255;
+    double size = 0;          // M4q：字号（像素）。KAG 侧 Font.height，0 = 未给
     std::string text;         // drawText 正文（UTF-8）
 };
 
@@ -1618,6 +1619,11 @@ public:
             op.kind = 1;
             op.x = (double)param[1]->AsReal();
             op.y = (double)param[2]->AsReal();
+            // M4q：第 6 参 = KAG 侧 Font.height。**这是排版精度的关键**：
+            // 官方 MessageLayer 用 font.height 做字宽/行高，平台侧要按同一个
+            // 字号画，否则每个 glyph 的位置是 KAG 算的、字形大小却是猜的，
+            // 真实文本会挤在一起或者撑破消息框。
+            if (numparams >= 6) op.size = (double)param[5]->AsReal();
             ttstr text(*param[3]);
             op.text = WideToUtf8(text.c_str());
             op.color = (int)param[4]->AsInteger();
@@ -2100,8 +2106,10 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
             const VisualOp &op = L.ops[k];
             if (k) js << ",";
             if (op.kind == 1) {
-                js << "{\"kind\":\"drawText\",\"x\":" << op.x << ",\"y\":" << op.y
-                   << ",\"color\":" << op.color
+                js << "{\"kind\":\"drawText\",\"x\":" << op.x << ",\"y\":" << op.y;
+                // 只在真给了字号时才发 —— m1v 的 5 参直调保持原来的字段顺序。
+                if (op.size > 0) js << ",\"size\":" << op.size;
+                js << ",\"color\":" << op.color
                    << ",\"text\":\"" << JsonEscape(op.text) << "\"}";
             } else {
                 js << "{\"kind\":\"fillRect\",\"x\":" << op.x << ",\"y\":" << op.y

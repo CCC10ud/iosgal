@@ -29,6 +29,8 @@ struct VisualOp: Decodable {
     /// fillRect 才有；drawText 的透明度由图层 alpha 决定。
     let opacity: Int?
     let text: String?
+    /// M4q：drawText 的字号（像素）。KAG 侧 Font.height 原值，0/缺省 = 未给。
+    let size: Double?
 
     var rect: CGRect {
         CGRect(x: x, y: y, width: w ?? 0, height: h ?? 0)

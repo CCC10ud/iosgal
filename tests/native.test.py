@@ -3423,9 +3423,25 @@ ok("if (GalBoxVisual === void) return;" in _layer_tjs and
    "GalBoxVisual.setLayer(_gid, _parId," in _layer_tjs and
    "GalBoxVisual.allocLayer()" in _layer_tjs,
    "M1：Layer 骨架在宿主缺省时仍可跑，有宿主才登记场景图")
-ok("GalBoxVisual.drawText(_gid, x, y, text, color);" in _layer_tjs and
+ok("GalBoxVisual.drawText(_gid, x, y, text, color, fs);" in _layer_tjs and
    "GalBoxVisual.fillRect(_gid, l, t, w, h, color, 255);" in _layer_tjs,
    "M1：fillRect/colorRect 与 drawText 真的把指令交给宿主")
+
+# --- M4q：字号（KAG 的 Font.height）要真的传到平台 -------------------------
+ok("double size = 0;" in read("native/Host/HostBridge.cpp") and
+   "if (numparams >= 6) op.size" in read("native/Host/HostBridge.cpp") and
+   'if (op.size > 0) js << ",\\"size\\":"' in read("native/Host/HostBridge.cpp"),
+   "M4q：宿主 drawText 收第 6 参字号，快照按需发 size")
+ok("if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
+   "if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
+   "if(fs < 1) fs = 24;" in read("native/KAG/src/system/GalBoxLayer.tjs"),
+   "M4q：TJS 取 Font.height 的绝对值（官方用负数表示像素高），兜底 24 = 官方默认")
+ok("let size: Double?" in read("ios-native/GalBoxNative/VisualScene.swift") and
+   "(op.size ?? 0) > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
+   "M4q：Swift 解码 size 并在 drawText 优先用它（不再自己算 layer.height/14）")
+ok("first glyph font size" in read("native/Host/test_m2h.cpp") and
+   "layer.height/14 guess" in read("native/Host/test_m2h.cpp"),
+   "M4q：REALTEXT 判「字号确实来自 KAG」，≤12px 视为旧猜法直接红")
 ok("GalBoxVisual.removeLayer(_gid);" in _layer_tjs and
    "GalBoxVisual.setWindow(0, 0, 1);" in _window_tjs,
    "M1：Layer.finalize 注销自身，Window 构造登记窗口根")

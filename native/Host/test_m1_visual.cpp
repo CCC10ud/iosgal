@@ -101,8 +101,12 @@ int main(int argc, char **argv) {
     // 6) 绘制指令
     if (!Has(j, "{\"kind\":\"fillRect\",\"x\":0.00,\"y\":0.00,\"w\":1200.00,\"h\":180.00,\"color\":0,"))
         return Fail("colorRect did not become a fillRect op", j);
-    if (!Has(j, "{\"kind\":\"drawText\",\"x\":10.00,\"y\":20.00,\"color\":16777215,\"text\":\"hello GalBox\"}"))
+    // M4q：Layer.drawText 现在把 Font.height 一起透传，快照多出 "size" 字段
+    //（数值不锁定 —— 字号来源是官方 MessageLayer，夹具里没有字体配置时走兜底）。
+    if (!Has(j, "{\"kind\":\"drawText\",\"x\":10.00,\"y\":20.00,\"size\":"))
         return Fail("drawText did not carry text/color", j);
+    if (!Has(j, "\"color\":16777215,\"text\":\"hello GalBox\"}"))
+        return Fail("drawText lost its color/text after the font size was added", j);
     if (!Has(j, "\"droppedOps\":0")) return Fail("ops were dropped unexpectedly", j);
 
     // 7) finalize 移除：gone 层（第 4 个分配）不在快照里

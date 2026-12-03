@@ -3880,6 +3880,7 @@ static int RunCaseRealText(const char *dir) {
 
     int visibleText = 0;
     int taps = 0;
+    std::string lastSnap;
     for (int i = 0; i < 120 && !visibleText; i++) {
         char *tj = GalBoxTJS2AdvanceTap();
         std::string t = tj ? tj : "";
@@ -3890,7 +3891,7 @@ static int RunCaseRealText(const char *dir) {
         char *snap = GalBoxTJS2VisualSnapshot();
         if (snap) {
             const int vt = IntField(snap, "textVisibleOps");
-            if (vt > 0) visibleText = vt;
+            if (vt > 0) { visibleText = vt; lastSnap.assign(snap); }
             GalBoxTJS2Free(snap);
         }
         if (visibleText) break;
@@ -3905,6 +3906,38 @@ static int RunCaseRealText(const char *dir) {
     if (visibleText < 1)
         return Fail("REALTEXT: after advancing the scenario no dialog line ever "
                     "sat on a visible layer (the player would read nothing)", NULL);
+    // M4q：可见还不够 —— 得有字号。官方 MessageLayer 按 Font.height 算字宽/行高，
+    // 平台侧若拿不到这个值就只能猜（原来猜的是 layer.height/14），真实剧本
+    // 20+ 字一行就会「位置对、字叠成一团」。
+    {
+        int dtOps = 0, sized = 0;
+        for (std::size_t at = lastSnap.find("\"kind\":\"drawText\"");
+             at != std::string::npos;
+             at = lastSnap.find("\"kind\":\"drawText\"", at + 1)) ++dtOps;
+        for (std::size_t at = lastSnap.find(",\"size\":");
+             at != std::string::npos;
+             at = lastSnap.find(",\"size\":", at + 1)) ++sized;
+        if (dtOps < 1 || sized < dtOps)
+            return Fail("REALTEXT: dialog ops reached a visible layer without a "
+                        "font size (the platform would have to guess the typeface "
+                        "scale -- text would overlap)", NULL);
+        if (lastSnap.find(",\"size\":0") != std::string::npos)
+            return Fail("REALTEXT: a dialog op carried a zero font size", NULL);
+        // 旧口径是 layer.height/14 再 clamp 到 [12,96]（消息层高 40 → 12px），
+        // 字号 ≤ 12 就说明还在走平台自己猜的那条路，KAG 的 Font.height 没接上。
+        {
+            std::size_t at = lastSnap.find(",\"size\":");
+            const double fs = at == std::string::npos
+                              ? 0.0 : std::atof(lastSnap.c_str() + at + 8);
+            if (fs <= 12.0)
+                return Fail("REALTEXT: the dialog font size still looks like the "
+                            "old layer.height/14 guess (<=12px) -- Font.height did "
+                            "not reach the platform", NULL);
+            std::printf("[m2h] REALTEXT first glyph font size = %.2f px\n", fs);
+        }
+        std::printf("[m2h] REALTEXT font sizes: %d ops, %d with a size\n",
+                    dtOps, sized);
+    }
     std::printf("[m2h] REALTEXT after %d taps: visibleTextOps=%d\n",
                 taps, visibleText);
     std::printf("[m2h] REALTEXT verdict: while the scenario was playing, dialog "

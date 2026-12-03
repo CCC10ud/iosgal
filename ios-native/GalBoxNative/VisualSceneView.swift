@@ -77,12 +77,17 @@ final class VisualSceneView: UIView {
                     fill.isUserInteractionEnabled = false
                     container.addSubview(fill)
                 case .drawText:
+                    // M4q：字号优先用宿主透传的 Font.height —— KAG 就是按这个
+                    // 值算字宽和行高的，平台侧必须一致，否则每个 glyph 的位置
+                    // 正确但字形大小是错的，一行 20+ 字会叠成一团。
+                    let fs: CGFloat = (op.size ?? 0) > 0
+                        ? CGFloat(op.size ?? 0) : Self.fontSize(for: layer)
                     let label = UILabel(frame: CGRect(x: op.x, y: op.y,
                                                       width: max(64, layer.width - op.x),
-                                                      height: Self.fontSize(for: layer) * 1.6))
+                                                      height: fs * 1.6))
                     label.text = op.text
                     label.textColor = Self.color(op.color)
-                    label.font = .systemFont(ofSize: Self.fontSize(for: layer), weight: .semibold)
+                    label.font = .systemFont(ofSize: fs, weight: .semibold)
                     label.isUserInteractionEnabled = false
                     container.addSubview(label)
                 }

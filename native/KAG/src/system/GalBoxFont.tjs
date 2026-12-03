@@ -40,7 +40,7 @@ class Font
 		if(text !== void) n = text.length;
 		var h = height;
 		if(h < 0) h = -h;
-		if(h < 1) h = 16;
+		if(h < 1) h = 24;
 		return n * h;
 	}
 
@@ -48,7 +48,7 @@ class Font
 	{
 		var h = height;
 		if(h < 0) h = -h;
-		if(h < 1) h = 16;
+		if(h < 1) h = 24;
 		return h;
 	}
 

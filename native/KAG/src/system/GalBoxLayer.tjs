@@ -472,7 +472,21 @@ class Layer
 		if (_gid < 0) return;
 		// 只收 (x, y, 正文, 颜色)：阴影/镶边属于渲染细节，M1b 再补；
 		// 平台侧此刻要的是「哪一层、在哪儿、画什么字」。
-		GalBoxVisual.drawText(_gid, x, y, text, color);
+		// M4q：把字号一起交给平台。官方 MessageLayer 的每个 glyph 位置是用
+		// font.height 算出来的；平台侧若自己猜字号，就会出现「位置是精确的、
+		// 字是错的」——真实剧本 20+ 字一行时直接叠成一团。
+		// 官方 MessageLayer.tjs:933 写的是 `lineLayer.font.height = - _fontSize;`
+		// —— Kirikiri 的 Font.height **负数**表示「像素高」，正数表示点数/EM。
+		// 取绝对值才是平台要用的字号；第一版没取绝对值，-24 被下面
+		// 的兜底打成 16，真实游戏（字号 24~30）反而比骨架更糊。
+		var fs = 0;
+		try { if(font !== void && font.height !== void) fs = font.height; } catch(e) { fs = 0; }
+		if(fs < 0) fs = -fs;
+		// 26/24：官方 MessageLayer.tjs:263 `defaultFontSize = 24`。骨架这边
+		// 原先兜底 16 是「猜」的，跟官方默认不一致 —— 真实剧本一行 20+ 字
+		// 时，位置按 16 算、字按 16 画，看着小且挤。统一到官方默认值。
+		if(fs < 1) fs = 24;   // 与 Font.getTextWidth 的兜底保持一致
+		GalBoxVisual.drawText(_gid, x, y, text, color, fs);
 	}
 	// M2E48_END
 
