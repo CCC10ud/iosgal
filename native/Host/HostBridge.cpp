@@ -1898,7 +1898,16 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
-            galbox::ScnResult r = galbox::scnToKagScript(bytes, 2, nullptr);
+            // M5：.scn 里的资源名是**游戏图鉴名**（"画面_黒"、"朝武_自室m"），
+            // 不是 archive 文件名。XP3Archive::resolveResource 已经验证过
+            // bgimage 97/97、fgimage 1793/1793 的裸名→路径映射，直接接上。
+            galbox::XP3Archive *arc = galbox::host::InstalledArchive();
+            galbox::ScnResult r =
+                arc ? galbox::scnToKagScript(bytes, 2,
+                          [arc](const std::string &bare) {
+                              return arc->resolveResource(bare);
+                          })
+                    : galbox::scnToKagScript(bytes, 2, nullptr);
             if (!r.ok) {
                 gScnPlayError = "scn:" + r.error;
                 std::fprintf(stderr, "[host] loadScnScript %s -> %s (%zu bytes)\n",

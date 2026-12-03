@@ -462,6 +462,8 @@ namespace galbox {
 namespace host {
 
 // M4y：把 UTF-8 文本写成一份 storage（内部走 WriteAll，和官方 Storages 同一条路径）。
+XP3Archive* InstalledArchive() { return gArchive; }
+
 bool WriteTextStorage(const std::string& name, const std::string& utf8) {
     std::vector<uint8_t> bytes(utf8.begin(), utf8.end());
     return WriteAll(name, bytes);

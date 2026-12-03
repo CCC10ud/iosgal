@@ -1865,6 +1865,18 @@ if os.path.exists(_scnsrc):
     shutil.copyfile(_scnsrc, os.path.join(_scndir, 'scn005.scn'))
 else:
     print('[tjs2] M4y scn 夹具缺失: ' + _scnsrc)
+# M5：剧情背景。.scn 里的背景名是**游戏图鉴名**（"画面_黒"），要经
+# XP3Archive::resolveResource 才映射到 "bgimage\画面_黒.PNG"。夹具放一张
+# 真实背景（data.xp3 原样抠出，13 KB 纯黑——剧情第一句正是黑屏开场）。
+_bgdir = os.path.join(root, 'bgimage')
+os.makedirs(_bgdir, exist_ok=True)
+_bgsrc = os.path.join(_ro, 'native', 'Host', 'fixtures', 'bg',
+                      'bgimage_画面_黒.PNG')
+if os.path.exists(_bgsrc):
+    shutil.copyfile(_bgsrc, os.path.join(_bgdir, '画面_黒.PNG'))
+else:
+    print('[tjs2] M5 背景夹具缺失: ' + _bgsrc)
+
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[sceneplay storage="scn/scn005.scn"]\n[s]\n')

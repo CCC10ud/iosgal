@@ -64,6 +64,10 @@ std::string LastResolvedPath();
 bool IsExistentStorage(const std::string& name);
 std::string GetPlacedPath(const std::string& name);
 
+// M5：当前安装的归档（可能为 nullptr）。SCN 里的资源是**游戏图鉴名**
+// （"画面_黒"），要用 XP3Archive::resolveResource 才映射到真实文件路径。
+XP3Archive* InstalledArchive();
+
 // M4y：把一段 UTF-8 文本落成可写 storage（剧情 .scn 翻成 .ks 后交给 KAG 执行）。
 // 走的是和官方 Storages 同一套写入路径，因此 KAG 的 process() 能照常读到。
 bool WriteTextStorage(const std::string& name, const std::string& utf8);

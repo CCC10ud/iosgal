@@ -4148,6 +4148,14 @@ static int RunCaseRealScn(const char *dir) {
                     "script that KAG itself then opened", j);
     if (!snap) return Fail("REALSCN: the visual snapshot could not be taken", j);
     const int vt = IntField(snap, "textVisibleOps");
+    // M5：剧情背景。.scn 的图鉴名（"画面_黒"）要经 resolveResource 才能变成
+    // bgimage\画面_黒.PNG —— 判「至少一张背景真被解码」，而不是「名字被改写」。
+    const int dec = IntField(j, "imageDecoded");
+    std::printf("[m2h] REALSCN imageDecoded=%d imageError=%s\n", dec,
+                StrField(j, "imageError").c_str());
+    if (dec < 1)
+        return Fail("REALSCN: the story's background was never decoded — the "
+                    "picture would stay black even though the text runs", j);
     const int peak = IntField(snap, "maxFrameTextOps");
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
