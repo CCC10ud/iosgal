@@ -3516,10 +3516,18 @@ ok("am == 1 ? 20000 : 8" in read("native/Host/HostBridge.cpp") and
    "M7：剧情跑到底 —— 自动推进拍数 300 → 20000，判据从 8 帧提到 150 帧")
 ok("gScnSpriteMissing" in read("native/Host/HostBridge.cpp"),
    "M7：缺立绘的角色节点直接丢弃（否则 storage=\"玄十郎.stand\" 会被当 PNG 解）")
-ok("ムラサメa_0_1950.tlg" in read("tools/build_tjs2_test.sh") and
-   "ムラサメa_0_1273.tlg" in read("tools/build_tjs2_test.sh") and
+ok("for _f in sorted(os.listdir(_mufix))" in read("tools/build_tjs2_test.sh") and
+   os.path.exists("native/Host/fixtures/mu/ムラサメa_0_1950.tlg") and
+   os.path.exists("native/Host/fixtures/mu/ムラサメa_0_1273.tlg") and
+   os.path.exists("native/Host/fixtures/mu/ムラサメa_0_1292.tlg") and
    "the character sprite never composited" in read("native/Host/test_m2h.cpp"),
    "M6：真实 ムラサメ 立绘三层进夹具（刀服 797x1458 + 髪かぶせ 176x84 + 表情 170x131）")
+ok("lastDress" in read("native/Host/HostBridge.cpp") and
+   "sprite states with dress/face" in read("native/Host/test_m2h.cpp") and
+   os.path.exists("native/Host/fixtures/mu/ムラサメa_0_1596.tlg") and
+   os.path.exists("native/Host/fixtures/mu/ムラサメa_0_1801.tlg"),
+   "M8：表情随剧情 —— .scn 的 options{dress,face} 落到 [fg]，15 段表情差分；"
+   "缺失的 dress/face（[face] 路）按角色沿用上一次")
 
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------

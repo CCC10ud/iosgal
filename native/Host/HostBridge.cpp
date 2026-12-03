@@ -63,6 +63,7 @@
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <map>
 #include <vector>
 #include <zlib.h>
 
@@ -1924,6 +1925,7 @@ public:
             // 对不上就保留原名，让 KAG 侧报缺图，而不是静默丢人。
             if (arc) {
                 int imgN = 0, standN = 0;
+                std::map<std::string, std::string> lastDress, lastFace;
                 for (auto &n : r.script.nodes) {
                     if (n.type != galbox::KagType::Image) continue;
                     ++imgN;
@@ -1965,12 +1967,23 @@ public:
                         ++gScnSpriteMissing;
                         continue;
                     }
-                    if (gScnSprites < 3)
-                        std::fprintf(stderr, "[host] fg ok %s -> %s sp=[%s]\n",
-                                     stand.c_str(), base.c_str(), sp.c_str());
                     n.storage = base;
                     std::string dress = parts.size() > 1 ? parts[1] : "";
                     std::string face = parts.size() > 2 ? parts[2] : "";
+                    // M8：表情差分节点（.scn 里的 [face] 路）只带 .stand 名，
+                    // 没有 dress/face。这类节点如果按空值输出，会让 KAG 侧退回
+                    // 「默认服装 + 默认表情」，把上一个表情节点挂好的脸盖掉。
+                    // 所以按角色记住最近一次的 dress/face，空就沿用。
+                    if (dress.empty()) {
+                        auto it = lastDress.find(stand);
+                        if (it != lastDress.end()) dress = it->second;
+                    }
+                    if (face.empty()) {
+                        auto it = lastFace.find(stand);
+                        if (it != lastFace.end()) face = it->second;
+                    }
+                    if (!dress.empty()) lastDress[stand] = dress;
+                    if (!face.empty()) lastFace[stand] = face;
                     n.spriteParams = dress + "|" + face;
                     ++gScnSprites;
                 }

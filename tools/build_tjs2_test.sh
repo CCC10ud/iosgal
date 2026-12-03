@@ -1896,9 +1896,9 @@ if os.path.isdir(_mufix):
                     os.path.join(root, 'fgimage', 'ムラサメa_info.txt'))
     # 层像素：只放「私服」这一套（刀服 797x1458 + 髪かぶせ(刀服用) 176x84 +
     # 表情ベース 170x131）。于是 picks 兜底会自己跳过缺图的「裸」，落到这里。
-    for _f in ('ムラサメa_0_1950.tlg', 'ムラサメa_0_1273.tlg',
-               'ムラサメa_0_1959.tlg', 'ムラサメa_0_1292.tlg'):
-        shutil.copyfile(os.path.join(_mufix, _f), os.path.join(_mudir, _f))
+    for _f in sorted(os.listdir(_mufix)):
+        if _f.endswith('.tlg'):
+            shutil.copyfile(os.path.join(_mufix, _f), os.path.join(_mudir, _f))
 else:
     print('[tjs2] M6 立绘夹具缺失: ' + _mufix)
 

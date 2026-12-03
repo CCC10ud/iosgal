@@ -4173,6 +4173,26 @@ static int RunCaseRealScn(const char *dir) {
     if (peak < 1)
         return Fail("REALSCN: the translated dialogue never reached the message "
                     "layer — a real story would stay silent", j);
+    // M8：表情/服装随剧情。.scn 的 character 状态里本来就带
+    // redraw.imageFile.options{dress,face}，落到 [fg] 上就是 dozen 段表情差分。
+    // 判「生成的 KAG 文本里真有这么多带 dress/face 的 [fg]」，而不是只有一次。
+    {
+        // Storage 根是安装时给的 "first.ks"（相对进程工作目录），不是夹具目录。
+        std::ifstream f("first.ks/__scn_play.ks", std::ios::binary);
+        if (!f)
+            f.open((std::string(dir) + "/first.ks/__scn_play.ks").c_str(),
+                   std::ios::binary);
+        if (!f) return Fail("REALSCN: cannot read the translated scenario", j);
+        std::string all((std::istreambuf_iterator<char>(f)),
+                        std::istreambuf_iterator<char>());
+        int fgFaces = 0;
+        size_t pos = 0;
+        while ((pos = all.find("dress=", pos)) != std::string::npos) { ++fgFaces; ++pos; }
+        std::printf("[m2h] REALSCN sprite states with dress/face=%d\n", fgFaces);
+        if (fgFaces < 10)
+            return Fail("REALSCN: the story's face changes never reached KAG — "
+                        "the character would keep one expression for 181 lines", j);
+    }
     std::printf("[m2h] REALSCN verdict: [sceneplay] -> 真实 .scn -> 背景 + 立绘上屏，"
                 "KAG 自己对白，消息层点亮\n");
     return 0;
