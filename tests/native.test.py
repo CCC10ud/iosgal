@@ -3512,8 +3512,8 @@ ok("__fgLayerId" in _p3 and "webpExists" in _p3 and "no-picks" in _p3 and
    "webpExists" in read("native/Host/HostBridge.cpp"),
    "M6：剧情立绘选层 —— 按「像素文件真能解」挑一套齐的服装（裸/私服/制服/刀服）")
 ok("am == 1 ? 20000 : 8" in read("native/Host/HostBridge.cpp") and
-   "frames < 100" in read("native/Host/test_m2h.cpp"),
-   "M7：剧情跑到底 —— 自动推进拍数 300 → 20000；M14 分段后帧数门槛 150 → 100"
+   "frames < 120" in read("native/Host/test_m2h.cpp"),
+   "M7：剧情跑到底 —— 自动推进拍数 300 → 20000；M14 分段后帧数门槛 150 → 120"
    "（整本走完改由段数/光标守）")
 ok("gScnSpriteMissing" in read("native/Host/HostBridge.cpp"),
    "M7：缺立绘的角色节点直接丢弃（否则 storage=\"玄十郎.stand\" 会被当 PNG 解）")
@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("scnSegs" in _hb14 and "L.ops.clear(); ++L.imageRev;" in _hb14 and
+   "ops.size() >= 512" in _hb14,
+   "M16：段间清掉上一段的字（181 段叠在同一层会糊成一坨），单层 op 上限 64 → 512；"
+   "快照新增 scnSegs 观测面")
+
 ok("textVisibleOps" in _io14 and "measurable" not in _io14,
    "M15：落字即点亮消息层 —— 自动播放路径的对白也真能看见（textVisibleOps 0 → 16）")
 

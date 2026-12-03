@@ -283,6 +283,8 @@ std::vector<galbox::KagNode> gScnNodes;
 size_t gScnCursor = 0;
 long long gScnSegCount = 0;
 long long gScnSegEnds = 0;
+long long gScnSegSilent = 0;   // M16：取了一段却一个字的 op 都没产出
+long long gSegPrevOps = 0;
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
 // 和「非 PNG 占位」。
@@ -1761,7 +1763,7 @@ public:
             auto it = gVisual.layers.find(id);
             if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
             // 单层指令上限：KAG 的转场/逐帧重绘会大量调用，不设上限会吃满内存。
-            if (it->second.ops.size() >= 64) { ++gVisual.droppedOps; return TJS_S_OK; }
+            if (it->second.ops.size() >= 512) { ++gVisual.droppedOps; return TJS_S_OK; }
             VisualOp op;
             op.kind = 0;
             op.x = (double)param[1]->AsReal();
@@ -2177,6 +2179,21 @@ public:
                 if (isText) {
                     ++said;
                     if (said >= (want <= 0 ? 1 : want)) break;
+                }
+            }
+            // M16：一段一句，段与段之间必须**清掉上一段的字**。KAG 自己的
+            // 清屏是每行开头的全幅 fillRect，而每段都是一次新的 process，
+            // 那条 fillRect 不一定先到 —— 结果 69 句被追加到上一句后面，
+            // 屏幕上叠成一坨（textFrames 112 < 181 句正是这么来的）。
+            if (gScnSegCount > 0) {
+                // 清**所有**还在显示文字的层：KAG 的对白和旁白可能落在不同
+                // 的消息层上（只清 gLastTextGid 那一层，另一层的字会一直
+                // 叠着，54 句没换帧就是这么漏的）。
+                for (auto &kv : gVisual.layers) {
+                    VisualLayer &L = kv.second;
+                    bool hadText = false;
+                    for (const auto &o : L.ops) if (o.kind == 1) { hadText = true; break; }
+                    if (hadText) { L.ops.clear(); ++L.imageRev; }
                 }
             }
             galbox::KagScript sub;
@@ -2635,6 +2652,8 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        // 清屏（末尾 textVisibleOps=0 是正常的），所以「真写过字」要看峰值。
        << ",\"maxFrameTextOps\":" << gMaxFrameTextOps
        << ",\"textFrames\":" << gTextFrames
+       // M16：剧情分段观测面 —— 段数就是「已经喂给 KAG 的句子数」。
+       << ",\"scnSegs\":" << gScnSegCount
        << ",\"picturedLayers\":" << pictured
        << ",\"picturedInWindow\":" << inWin
        // M12：真游戏的声音从 SE.tjs / BGM.tjs 走 open+play 下来，这里记的是
@@ -3213,7 +3232,10 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " global.__galbox_tap = (global.__galbox_tap == \"\" ? \"ok\" : global.__galbox_tap)\n"
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
-            "  + \"|st=\" + st;\n"
+            "  + \"|st=\" + st"
+            "  + \"|seg=\" + kag.mainConductor._scnSegCalls"
+            "  + \"/\" + kag.mainConductor._scnSegEnd"
+            "  + \":\" + kag.mainConductor._scnSegErr;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

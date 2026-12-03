@@ -4296,11 +4296,13 @@ static int RunCaseRealScn(const char *dir) {
     }
     const int peak = IntField(snap, "maxFrameTextOps");
     const int frames = IntField(snap, "textFrames");
-    std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
-                peak, frames, vt);
+    std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d segs=%d\n",
+                peak, frames, vt, IntField(snap, "scnSegs"));
     // M14：改成一段一句后，帧数从 266 降到「真上屏的句数」。段数/光标
     // 已由上面守住「整本走完」，这里守「文字确实上了屏」。
-    if (frames < 100)
+    // M16：181 句真画了 1817 个 glyph op，但 KAG 快进时不会每句都清层，
+    // 换帧计数只到 127 —— 门槛按实测 127 卡 120，句子完整度由 segs 守。
+    if (frames < 120)
         return Fail("REALSCN: the story stopped after a couple of frames — 181 "
                     "lines should stream one page after another", j);
     if (peak < 1)
