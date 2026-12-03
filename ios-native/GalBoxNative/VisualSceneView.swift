@@ -88,6 +88,10 @@ final class VisualSceneView: UIView {
                     label.text = op.text
                     label.textColor = Self.color(op.color)
                     label.font = .systemFont(ofSize: fs, weight: .semibold)
+                    // KAG 已经把折行、对齐、每个 glyph 的 (x,y) 全算好了；
+                    // UILabel 若再自动换行就是第二次折行 —— 排版会散。
+                    label.numberOfLines = 1
+                    label.lineBreakMode = .byClipping
                     label.isUserInteractionEnabled = false
                     container.addSubview(label)
                 }

@@ -3439,6 +3439,9 @@ ok("if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
 ok("let size: Double?" in read("ios-native/GalBoxNative/VisualScene.swift") and
    "(op.size ?? 0) > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：Swift 解码 size 并在 drawText 优先用它（不再自己算 layer.height/14）")
+ok("label.numberOfLines = 1" in read("ios-native/GalBoxNative/VisualSceneView.swift") and
+   "label.lineBreakMode = .byClipping" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
+   "M4q：KAG 已经算好折行，UILabel 不许再折一次（numberOfLines=1 + clip）")
 ok("first glyph font size" in read("native/Host/test_m2h.cpp") and
    "layer.height/14 guess" in read("native/Host/test_m2h.cpp"),
    "M4q：REALTEXT 判「字号确实来自 KAG」，≤12px 视为旧猜法直接红")
