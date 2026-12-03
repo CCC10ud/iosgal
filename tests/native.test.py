@@ -3454,6 +3454,17 @@ ok("var _forceVis = 0;" in _ly4t and "function forceVisible(v)" in _ly4t and
 _fgb = _p3.split('nm == "fg"')[1].split('nm == "fg2"')[0]
 ok("layer.forceVisible(1)" in _fgb and "layer.visible = true;" not in _fgb,
    "M4t：[fg] 用 forceVisible 点亮（直赋 visible 会被只读 property 挡掉）")
+# --- M4u：三个人同时站着（三张不同的图、三套坐标、三个层） -----------------
+ok("var _fgLayer2 = void;" in _p3 and "var _fgLayer3 = void;" in _p3 and
+   _p3.count("new Layer(this.owner, null)") == 3,
+   "M4u：fg/fg2/fg3 各建各的层（getLayerFromElm 对 fg2/fg3 会落到同一个缺省层）")
+_fg2b = _p3.split('nm == "fg2"')[1].split('nm == "fg3"')[0]
+ok("var layer = _fgLayer2;" in _fg2b and
+   "getLayerFromElm(e2)" not in _fg2b,
+   "M4u：fg2 用自建层（旧版这里多一行 getLayerFromElm 把 layer 覆盖回去过）")
+ok("REALFG layers" in read("native/Host/test_m2h.cpp") and
+   "100 && lefts[1] == 500 && lefts[2] == 900" in read("native/Host/test_m2h.cpp"),
+   "M4u：REALFG 判三层 id 互不相同 + 三套 left 都进了场景图")
 ok('"\\"visible\\":true"' in read("native/Host/test_m2h.cpp"),
    "M4t：REALFG 硬判立绘层 visible=true（图挂上但层隐藏 = 平台一个像素都不画）")
 

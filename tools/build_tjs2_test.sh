@@ -1816,7 +1816,8 @@ else:
 if os.path.exists(_png):
     _fd = os.path.join(root, 'fg')
     os.makedirs(_fd, exist_ok=True)
-    shutil.copyfile(_png, os.path.join(_fd, 'char.png'))
+    for _n in ('char.png', 'char2.png', 'char3.png'):
+        shutil.copyfile(_png, os.path.join(_fd, _n))
 # M4s：20 次不同目标的 jump —— 旧版「第 9 次就收停」会把真实剧情切死，
 # 新版只防「同一目标连续 5 次」的死循环，正常分支跳转必须放行。
 _jm = ['*start\n']
@@ -1833,7 +1834,12 @@ with open(os.path.join(root, 'scenario', 'jumps.ks'), 'w',
 # 「[fg] 真的把图挂到 fg 层」这条链路，不依赖真实素材。
 with open(os.path.join(root, 'scenario', 'fgtest.ks'), 'w',
           encoding='cp932', newline='') as f:
-    f.write('[fg storage="fg/char.png" time=0]\n[s]\n')
+    # M4u：三个立绘层同时上屏，各自不同图、不同坐标 —— 真实剧本里
+    # 「左中右三个人站着」就是这么来的。
+    f.write('[fg storage="fg/char.png" left=100 top=400 time=0]\n'
+            '[fg2 storage="fg/char2.png" left=500 top=380 time=0]\n'
+            '[fg3 storage="fg/char3.png" left=900 top=420 time=0]\n'
+            '[s]\n')
 with open(os.path.join(root, 'fg_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write('global.__galboxAutoLoad = 1;\n'

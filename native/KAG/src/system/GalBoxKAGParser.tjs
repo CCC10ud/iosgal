@@ -177,7 +177,13 @@ class KAGParser
 	// handler 表里（和 bg 一样是游戏侧写法）。
 	var __fgCalls = 0;
 	var __fgStorage = "";
+	// M4u：三个立绘层自建后必须保活
+	var _fgLayer = void;
+	var _fgLayer2 = void;
+	var _fgLayer3 = void;
 	var __fgLoads = 0;
+	var __fgCalls2 = 0;
+	var __fgCalls3 = 0;
 	var __fgErrs = 0;
 	var __fgErrMsg = "";
 	// M3h：真实首屏标签面的消费计数（linemode/textwrite/skip/syshook/emb/call…）
@@ -1126,7 +1132,17 @@ class KAGParser
 							var e2 = %[];
 							e2.page = (elm.page === void) ? "fore" : elm.page;
 							e2.layer = (elm.layer === void) ? "fg" : elm.layer;
+							// M4u：**三个立绘层必须真的是三层**。实测 getLayerFromElm 对
+							// "fg2"/"fg3" 返回同一个层（MainWindow 层表里没这两个名字，落到缺省层）
+							// → 三张图互相覆盖，只剩最后一张。改自建层，并长期引用（Layer.finalize()
+							// 一 GC 就把层删了）。
+							if (_fgLayer === void) _fgLayer = new Layer(this.owner, null);
+							var layer = _fgLayer;
 							var layer = this.owner.getLayerFromElm(e2);
+							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；
+							// 必须赶在 loadImages 之前设好，否则第一次铺图按旧坐标。
+							if (elm.left !== void) layer.left = elm.left;
+							if (elm.top !== void) layer.top = elm.top;
 							layer.loadImages(elm);
 							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
 							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
@@ -1150,10 +1166,20 @@ class KAGParser
 						__fgStorage = st;
 						try
 						{
+							__fgCalls2++;
 							var e2 = %[];
 							e2.page = (elm.page === void) ? "fore" : elm.page;
 							e2.layer = (elm.layer === void) ? "fg2" : elm.layer;
-							var layer = this.owner.getLayerFromElm(e2);
+							// M4u：**三个立绘层必须真的是三层**。实测 getLayerFromElm 对
+							// "fg2"/"fg3" 返回同一个层（MainWindow 层表里没这两个名字，落到缺省层）
+							// → 三张图互相覆盖，只剩最后一张。改自建层，并长期引用（Layer.finalize()
+							// 一 GC 就把层删了）。
+							if (_fgLayer2 === void) _fgLayer2 = new Layer(this.owner, null);
+							var layer = _fgLayer2;
+							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；
+							// 必须赶在 loadImages 之前设好，否则第一次铺图按旧坐标。
+							if (elm.left !== void) layer.left = elm.left;
+							if (elm.top !== void) layer.top = elm.top;
 							layer.loadImages(elm);
 							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
 							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条
@@ -1177,10 +1203,20 @@ class KAGParser
 						__fgStorage = st;
 						try
 						{
+							__fgCalls3++;
 							var e2 = %[];
 							e2.page = (elm.page === void) ? "fore" : elm.page;
 							e2.layer = (elm.layer === void) ? "fg3" : elm.layer;
-							var layer = this.owner.getLayerFromElm(e2);
+							// M4u：**三个立绘层必须真的是三层**。实测 getLayerFromElm 对
+							// "fg2"/"fg3" 返回同一个层（MainWindow 层表里没这两个名字，落到缺省层）
+							// → 三张图互相覆盖，只剩最后一张。改自建层，并长期引用（Layer.finalize()
+							// 一 GC 就把层删了）。
+							if (_fgLayer3 === void) _fgLayer3 = new Layer(this.owner, null);
+							var layer = _fgLayer3;
+							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；
+							// 必须赶在 loadImages 之前设好，否则第一次铺图按旧坐标。
+							if (elm.left !== void) layer.left = elm.left;
+							if (elm.top !== void) layer.top = elm.top;
 							layer.loadImages(elm);
 							// M4t：**图挂上了还得露出来**。官方 GraphicLayer 在
 							// loadImages 之后由 KAG 的 show/visible 链路点亮，骨架这条

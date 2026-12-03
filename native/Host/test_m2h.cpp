@@ -4034,9 +4034,11 @@ static int RunCaseRealFg(const char *dir) {
         return Fail("cannot install the REALFG fixture", NULL);
     char *j = GalBoxTJS2ExecScript(
         "fg_probe.tjs",
-        "(kag.mainConductor.__fgCalls >= 1 ? 1000 : 0)"
-        " + (kag.mainConductor.__fgLoads >= 1 ? 100 : 0)"
-        " + (kag.mainConductor.__fgStorage == \"fg/char.png\" ? 10 : 0)");
+        "(kag.mainConductor.__fgCalls >= 3 ? 1000 : 0)"
+        " + (kag.mainConductor.__fgCalls2 >= 1 ? 100 : 0)"
+        " + (kag.mainConductor.__fgCalls3 >= 1 ? 100 : 0)"
+        " + (kag.mainConductor.__fgLoads >= 3 ? 10 : 0)"
+        " + (kag.mainConductor.__fgStorage == \"fg/char3.png\" ? 10 : 0)");
     char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();
     arc.close();
@@ -4046,7 +4048,7 @@ static int RunCaseRealFg(const char *dir) {
                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
     if (!fatal.empty())
         return Fail("REALFG threw while loading a character image", j);
-    if (IntField(j, "probeValue") != 1110)
+    if (IntField(j, "probeValue") != 1220)
         return Fail("REALFG: [fg] never reached the owner's layer (fgCalls/fgLoads/"
                     "storage bits), so a character sprite would stay invisible", j);
     if (IntField(j, "imageDecoded") < 1)
@@ -4055,24 +4057,49 @@ static int RunCaseRealFg(const char *dir) {
     if (!snap)
         return Fail("REALFG: the visual snapshot could not be taken", j);
     const std::string sj(snap);
-    const std::size_t at = sj.find("fg/char.png");
-    if (at == std::string::npos)
-        return Fail("REALFG: the character image never reached a layer in the "
-                    "snapshot (nothing for the platform to draw)", j);
-    // M4t：图挂上了还不够 —— 层是隐藏的，平台一个像素都不会画。
-    // 字段顺序里 visible 在 image 之前，从 storage 往回找最近的那个。
-    {
+    // M4u：三个人同时站着 —— 三个层各自不同图、不同 id、都可见、坐标各不相同。
+    std::vector<int> ids;
+    const char *kSprites[3] = {"fg/char.png", "fg/char2.png", "fg/char3.png"};
+    for (int i = 0; i < 3; ++i) {
+        const std::size_t at = sj.find(kSprites[i]);
+        if (at == std::string::npos) {
+            std::printf("[m2h] REALFG snap storages:");
+            std::size_t q = 0;
+            while ((q = sj.find("\"storage\":\"", q)) != std::string::npos) {
+                q += 11;
+                std::printf(" %.*s", (int)sj.find('"', q) - (int)q, sj.c_str() + q);
+                q = sj.find('"', q) + 1;
+            }
+            std::printf("\n");
+        }
+        if (at == std::string::npos)
+            return Fail("REALFG: the sprite never reached a layer in the snapshot "
+                        "(nothing for the platform to draw)", j);
         const std::size_t vis = sj.rfind("\"visible\":", at);
-        const bool shown = vis != std::string::npos &&
-                           sj.compare(vis, 14, "\"visible\":true") == 0;
-        std::printf("[m2h] REALFG layer visible=%d\n", shown ? 1 : 0);
-        if (!shown)
-            std::printf("[m2h] REALFG snap ctx: %s\n",
-                        sj.substr(at > 160 ? at - 160 : 0, 240).c_str());
-        if (!shown)
-            return Fail("REALFG: the sprite layer is hidden (visible=false), so "
-                        "the platform would draw nothing even with the image", j);
+        if (vis == std::string::npos || sj.compare(vis, 14, "\"visible\":true") != 0)
+            return Fail("REALFG: a sprite layer is hidden (visible=false), so the "
+                        "platform would draw nothing even with the image", j);
+        const std::size_t idq = sj.rfind("\"id\":", at);
+        ids.push_back(idq == std::string::npos ? -1 : std::atoi(sj.c_str() + idq + 5));
     }
+    std::printf("[m2h] REALFG layers: ids=%d/%d/%d %s\n", ids[0], ids[1], ids[2],
+                (ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]) ? "distinct" : "COLLIDED");
+    if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
+        return Fail("REALFG: the three sprites landed on the same layer (fg/fg2/fg3 "
+                    "would overwrite each other)", j);
+    // 坐标：三个层 left 各不相同，说明 left/top 真的进了场景图。
+    {
+        std::vector<double> lefts;
+        for (int i = 0; i < 3; ++i) {
+            const std::size_t at = sj.find(kSprites[i]);
+            const std::size_t lq = sj.rfind("\"left\":", at);
+            lefts.push_back(lq == std::string::npos ? -1 : std::atof(sj.c_str() + lq + 7));
+        }
+        std::printf("[m2h] REALFG left=%.0f/%.0f/%.0f\n", lefts[0], lefts[1], lefts[2]);
+        if (!(lefts[0] == 100 && lefts[1] == 500 && lefts[2] == 900))
+            return Fail("REALFG: [fg left=...] never reached the layer geometry", j);
+    }
+
     std::printf("[m2h] REALFG verdict: [fg] loaded a sprite onto a layer and the "
                 "snapshot carries it\n");
     return 0;
