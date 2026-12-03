@@ -4307,6 +4307,11 @@ static int RunCaseRealScn(const char *dir) {
     if (sp < 100)
         return Fail("REALSCN: the story ran silently — 181 lines should carry "
                     "their voices", j);
+    // M18：语音 storage 必须是平台能打开的路径（voice/<id>.ogg），
+    // 而且一句一条、上一条要停 —— 否则两句叠着放，fole 会糊。
+    if (IntField(snap, "soundStops") < 100)
+        return Fail("REALSCN: voices pile up — each line must stop the previous "
+                    "one before playing its own", j);
     // M14：改成一段一句后，帧数从 266 降到「真上屏的句数」。段数/光标
     // 已由上面守住「整本走完」，这里守「文字确实上了屏」。
     // M16：181 句真画了 1817 个 glyph op，但 KAG 快进时不会每句都清层，

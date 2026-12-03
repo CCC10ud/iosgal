@@ -1914,6 +1914,13 @@ class KAGParser
 						}
 						if(st != "")
 						{
+							// M18：一句一条语音，上一条必须停掉，否则两句叠着放。
+							if(_voicePlaying != "" && _voicePlaying != st)
+							{
+								try { GalBoxSound.stop(_voicePlaying); }
+								catch(eV0) {}
+								_voiceStops++;
+							}
 							_voicePlaying = st;
 							try
 							{

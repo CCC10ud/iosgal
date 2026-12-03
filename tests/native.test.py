@@ -3593,6 +3593,10 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("voice/\" + voice + \".ogg" in _se14 and "voices pile up" in _io14,
+   "M18：语音 storage 补成 voice/<id>.ogg（裸名平台打不开），"
+   "每句停上一条（stops 5 → 128）")
+
 ok("audioVerb" in _se14 and "playvoice" in _kp14 and "playbgm" in _kp14 and
    "the story ran silently" in _io14,
    "M17：剧情语音 —— ScnEngine 输出 playvoice/playbgm/playse（设备名归一），"

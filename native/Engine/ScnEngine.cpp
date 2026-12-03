@@ -887,6 +887,12 @@ ScnResult scnToKagScript(const std::vector<uint8_t>& data, int languageIndex,
                     if (resolver) {
                         std::string r = resolver(voice);
                         if (!r.empty()) path = r;
+                        // M18：resolver 只认 archive 里的真实路径，语音包按
+                        // 「voice/<id>.ogg」存放；解析不到时补全成这条约定路径，
+                        // 否则平台拿到的是裸名 "gen005_055"（没有扩展名、
+                        // 没有目录），真机上根本打不开文件 —— 听得见字，
+                        // 放不出声。
+                        else path = "voice/" + voice + ".ogg";
                     }
                     KagNode n; n.type = KagType::Meta;
                     n.audioVerb = "playvoice";
