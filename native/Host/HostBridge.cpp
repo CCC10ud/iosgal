@@ -274,7 +274,8 @@ int gScnPlayTexts = 0;
 int gScnPlayScenes = 0;
 std::string gScnPlayStorage;
 std::string gScnPlayError;
-int gScnSprites = 0;   // M6：剧情立绘成功对上层表基名的数量
+int gScnSprites = 0;
+int gScnSpriteMissing = 0;   // M6：剧情立绘成功对上层表基名的数量
 // M3l：首个失败原因（成功不清空）。首屏跑满后会出现 `LineBreak_a` 这类
 // **非 PNG** 的换行标记图（KAG 内置字形），判据必须能分清「bg 解码失败」
 // 和「非 PNG 占位」。
@@ -1953,8 +1954,15 @@ public:
                     ++standN;
                     std::string base, serr;
                     if (!galbox::standSpriteBase(*arc, stand, &base, &serr)) {
+                        // 夹具只放了 ムラサメ 一套，别的角色的 .stand 解不出来。
+                        // 这种节点不能原样往下传：storage 是 "玄十郎.stand"，
+                        // 会被 [bg] 当 PNG 去解，刷出一屏 not-png 噪声。丢掉它，
+                        // 让剧情继续往下走（真实 archive 里这些角色都在）。
                         std::fprintf(stderr, "[host] standSpriteBase %s -> %s\n",
                                      stand.c_str(), serr.c_str());
+                        n.storage.clear();
+                        n.spriteParams = "hide";
+                        ++gScnSpriteMissing;
                         continue;
                     }
                     if (gScnSprites < 3)
@@ -2689,7 +2697,9 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                     // 真机每帧只补 8 拍的「空闲分发」；headless 没有下一帧，
                     // 只有一次 ExecScript，所以自动推进模式下把单帧拍数放大，
                     // 否则播到第 8 个字符（ch）就停住 —— 实测 bg 之后就走不动。
-                    " var beatMax = am == 1 ? 300 : 8;"
+                    // M7：300 拍只够 13 句对白（一帧一步）。181 句要 3 000+ 拍，
+                    // 这里按「一部剧本跑到底」给足，仍由 while(round < 400) 兜底。
+                    " var beatMax = am == 1 ? 20000 : 8;"
                     " var round = 0;"
                     " while(round < 400) {"
                     " var b = 0;"

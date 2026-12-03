@@ -2297,7 +2297,7 @@ ok('extern "C" void GalBoxTJS2SetIdlePumpEnabled(int enabled) {' in hb_test,
 # typeof global.kag == "undefined";` 是先例：软访问 + "undefined"。
 ok('if((typeof global.kag) != \\"undefined\\") {' in hb_test and
    'while(b < beatMax && kag.conductor.status != 0) {' in hb_test and
-   'var beatMax = am == 1 ? 300 : 8;' in hb_test and   # M3l：真机仍是 8 拍
+   'var beatMax = am == 1 ? 20000 : 8;' in hb_test and   # M3l：真机仍是 8 拍
    'try { kag.conductor.timerCallback(); }' in hb_test and
    'catch(e) { throw new Exception(' in hb_test,
    "M2e-47/49/50：泵语句形态（typeof 软访问守卫 + 有界 8 拍事件循环 + per-beat "
@@ -3511,6 +3511,11 @@ ok("standSpriteBase" in read("native/Engine/SpriteLoader.cpp") and
 ok("__fgLayerId" in _p3 and "webpExists" in _p3 and "no-picks" in _p3 and
    "webpExists" in read("native/Host/HostBridge.cpp"),
    "M6：剧情立绘选层 —— 按「像素文件真能解」挑一套齐的服装（裸/私服/制服/刀服）")
+ok("am == 1 ? 20000 : 8" in read("native/Host/HostBridge.cpp") and
+   "frames < 150" in read("native/Host/test_m2h.cpp"),
+   "M7：剧情跑到底 —— 自动推进拍数 300 → 20000，判据从 8 帧提到 150 帧")
+ok("gScnSpriteMissing" in read("native/Host/HostBridge.cpp"),
+   "M7：缺立绘的角色节点直接丢弃（否则 storage=\"玄十郎.stand\" 会被当 PNG 解）")
 ok("ムラサメa_0_1950.tlg" in read("tools/build_tjs2_test.sh") and
    "ムラサメa_0_1273.tlg" in read("tools/build_tjs2_test.sh") and
    "the character sprite never composited" in read("native/Host/test_m2h.cpp"),
@@ -3823,7 +3828,7 @@ ok('__callStorageLast = st;' in _m3l_kp,
    "M3l：跨 storage call 记录真正读进来的子剧本")
 ok('global.__galboxAutoAdvance' in _m3l_bridge and 'kag.processGo()' in _m3l_bridge,
    "M3l：headless 自动推进走官方 processGo/onPrimaryClick")
-ok('var beatMax = am == 1 ? 300 : 8;' in _m3l_bridge,
+ok('var beatMax = am == 1 ? 20000 : 8;' in _m3l_bridge,
    "M3l：自动推进模式下放大单帧拍数（真机仍是 8）")
 ok("*reset" in _m3l_build and "[jump target=*first]" in _m3l_build,
    "M3l：夹具补真实尾部 *reset → [jump target=*first]")

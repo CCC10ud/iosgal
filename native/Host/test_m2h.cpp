@@ -4167,7 +4167,7 @@ static int RunCaseRealScn(const char *dir) {
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
                 peak, frames, vt);
-    if (frames < 8)
+    if (frames < 150)
         return Fail("REALSCN: the story stopped after a couple of frames — 181 "
                     "lines should stream one page after another", j);
     if (peak < 1)
