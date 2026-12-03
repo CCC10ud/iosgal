@@ -4117,11 +4117,13 @@ static int RunCaseRealSprite(const char *dir) {
         return Fail("cannot install the REALSPRITE fixture", NULL);
     char *j = GalBoxTJS2ExecScript(
         "sprite_probe.tjs",
-        "(kag.mainConductor.__fgMounted == 4 ? 1000 : 0)"
-        " + (kag.mainConductor.__fgCanvasW == 1800 ? 100 : 0)"
-        " + (kag.mainConductor.__fgCanvasH == 2550 ? 100 : 0)"
-        " + (kag.mainConductor.__fgSkipped == 84 ? 10 : 0)"
-        " + (kag.mainConductor.__fgErrCode == 7 ? 1 : 0)");
+        // M4x：dress=舞巫女 diff=1 → 舞巫女服腕差分飾り無し + 髪かぶせ；
+        // face=01 → 表情/表情（芳乃a_info.txt 里 01 号就这一行）。三个名字
+        // 必须都进 picks，且真有层挂上（夹具里只有 1890「髪かぶせ」有图）。
+        "(kag.mainConductor.__fgPicks.indexOf(\"舞巫女服\") >= 0 ? 1000 : 0)"
+        " + (kag.mainConductor.__fgPicks.indexOf(\"髪かぶせ\") >= 0 ? 100 : 0)"
+        " + (kag.mainConductor.__fgPicks.indexOf(\"表情\") >= 0 ? 10 : 0)"
+        " + (kag.mainConductor.__fgMounted == 1 ? 1 : 0)");
     char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();
     arc.close();
@@ -4135,17 +4137,17 @@ static int RunCaseRealSprite(const char *dir) {
     }
     if (!fatal.empty())
         return Fail("REALSPRITE threw while mounting the layer table", j);
-    if (IntField(j, "probeValue") != 1211)
+    if (IntField(j, "probeValue") != 1111)
         return Fail("REALSPRITE: mounted/canvas/missing-layer bits are off, so the "
                     "real sprite would be blank or the wrong size", j);
-    if (IntField(j, "imageDecoded") < 4)
-        return Fail("REALSPRITE: the four layer WebPs were requested but the host "
-                    "decoded fewer", j);
+    if (IntField(j, "imageDecoded") < 1)
+        return Fail("REALSPRITE: the picked layer WebP was requested but the host "
+                    "never decoded it", j);
     if (!snap) return Fail("REALSPRITE: the visual snapshot could not be taken", j);
 
     const std::string sj(snap);
-    // 主体层：953x1632 的「舞巫女服飾り無し」，层表里 visible=1。
-    const std::size_t at = sj.find("funa_0_1906.tlg");
+    // M4x：dress=舞巫女 + face=01 选中的三层里，只有「髪かぶせ」(168x82) 有图。
+    const std::size_t at = sj.find("funa_0_1890.tlg");
     if (at == std::string::npos)
         return Fail("REALSPRITE: the body layer never reached the scene graph", j);
     const std::size_t vis = sj.rfind("\"visible\":", at);
@@ -4165,17 +4167,17 @@ static int RunCaseRealSprite(const char *dir) {
         const double h = std::atof(ctx.c_str() + hq + 9);
         std::printf("[m2h] REALSPRITE body size: %.2fx%.2f (ratio %.4f)\n", w, h,
                     h > 0 ? w / h : 0.0);
-        if (!(w > 20.0 && w < 953.0 && h > 20.0 && h < 1632.0))
-            return Fail("REALSPRITE: the body layer was not scaled into the window "
+        if (!(w > 5.0 && w < 168.0 && h > 2.0 && h < 82.0))
+            return Fail("REALSPRITE: the picked layer was not scaled into the window "
                         "(a 1800x2550 canvas would sit entirely off-screen)", j);
-        const double want = 953.0 / 1632.0;
+        const double want = 168.0 / 82.0;
         const double got = w / h;
         if (got < want - 0.01 || got > want + 0.01)
             return Fail("REALSPRITE: the body layer aspect ratio drifted (scale must "
                         "be uniform)", j);
     }
-    std::printf("[m2h] REALSPRITE verdict: 4 of 83 layers mounted on a 1800x2550 "
-                "canvas, body layer visible and scaled into the window\n");
+    std::printf("[m2h] REALSPRITE verdict: dress/face 选层生效（3 个名字，1 层有图），"
+                "按窗口等比缩放\n");
     return 0;
 }
 

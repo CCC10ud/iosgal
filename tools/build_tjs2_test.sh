@@ -1827,6 +1827,8 @@ _spfix = os.path.join(_ro, 'native', 'Host', 'fixtures', 'sprite')
 if os.path.isdir(_spfix):
     shutil.copyfile(os.path.join(_spfix, 'fun_a_0.txt'),
                     os.path.join(_spdir, 'funa_0.txt'))
+    shutil.copyfile(os.path.join(_spfix, 'info_funa.txt'),
+                    os.path.join(root, 'fgimage', 'funa_info.txt'))
     for _lid in (1890, 1906, 1931, 1939):
         shutil.copyfile(os.path.join(_spfix, 'fun_a_0_%d.tlg' % _lid),
                         os.path.join(_spdir, 'funa_0_%d.tlg' % _lid))
@@ -1834,7 +1836,7 @@ else:
     print('[tjs2] M4v 立绘夹具缺失: ' + _spfix)
 with open(os.path.join(root, 'scenario', 'sprite.ks'), 'w',
           encoding='cp932', newline='') as f:
-    f.write('[fg storage="fgimage/funa/funa" time=0]\n[s]\n')
+    f.write('[fg storage="fgimage/funa/funa" dress=舞巫女 face=01 time=0]\n[s]\n')
 with open(os.path.join(root, 'sprite_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write('global.__galboxAutoLoad = 1;\n'

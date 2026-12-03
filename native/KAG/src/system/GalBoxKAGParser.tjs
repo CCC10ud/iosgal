@@ -223,6 +223,9 @@ class KAGParser
 	var __fgSpriteTried = 0;
 	var __fgErrCode = 0;
 	var __fgScale = 0;
+	// M4x：dress/face 选中的层名（"|" 拼接，判据直接读）
+	var __fgPicks = "";
+	var __fgPickCount = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
 	var _fgLayer2 = void;
@@ -1085,7 +1088,59 @@ class KAGParser
 	//   <storage>_0.txt   层表（UTF-16LE TSV：left/top/w/h/opacity/visible/id/group）
 	//   <dir>/<stem>_0_<id>.tlg  每层一张图（本作里就是 WebP）
 	// 这里只负责「读表 + 逐层建子层 + 交给宿主透传解码」，版面全按层表给的坐标。
-	function __fgMountSprite(st, parentLayer)
+	function __fgInPicks(arr, name)
+	{
+		for(var i = 0; i < arr.length; i++) if(arr[i] == name) return 1;
+		return 0;
+	}
+
+	// M4x：`_info.txt` 的选层规则（`dress <名> diff <n> <层名>` /
+	// `face <号> base <组>/<层名>`）。同一 dress 有多个 diff（手臂差分），
+	// 真实游戏按当前动作挑；这里取**第一个出现的 diff**（和
+	// tools/make_sprite_preview.py 的参考实现一致），保证可复现。
+	function __fgPickLayers(stem, dress, face)
+	{
+		var picks = [];
+		if(dress == "" && face == "") return picks;
+		var infoPath = "fgimage/" + stem + "_info.txt";
+		if(!Storages.isExistentStorage(infoPath)) return picks;
+		var info = Storages.readText(infoPath);
+		if(info == "") return picks;
+		var ilines = __fgSplitSep(info, "\n");
+		var dressDiff = -1;
+		for(var k = 0; k < ilines.length; k++)
+		{
+			var ln = ilines[k];
+			if(ln == "") continue;
+			// 层表/info 都是 CRLF：行尾的 \r 会黏在**最后一个字段**上，
+			// 于是 picks 里成了 "髪かぶせ\r"，和层表的 "髪かぶせ" 永远不相等。
+			var cr = ln.indexOf("\r");
+			if(cr >= 0) ln = ln.substring(0, cr);
+			var g = __fgSplitSep(ln, "\t");
+			if(g.length < 4) continue;
+			if(g[0] == "dress")
+			{
+				if(dress == "" || g[1] != dress) continue;
+				var dv = g[3] * 1;
+				if(dressDiff < 0) dressDiff = dv;
+				if(dv != dressDiff) continue;
+				if(g.length < 5) continue;
+				picks.push(g[4]);
+			}
+			else if(g[0] == "face")
+			{
+				if(face == "" || g[1] != face) continue;
+				if(g.length < 4) continue;
+				var fl = g[3];
+				var si = fl.indexOf("/");
+				if(si >= 0) fl = fl.substring(si + 1);
+				picks.push(fl);
+			}
+		}
+		return picks;
+	}
+
+	function __fgMountSprite(st, parentLayer, dress, face)
 	{
 		__fgSpriteTried++;
 		__fgErrCode = 1;
@@ -1099,6 +1154,10 @@ class KAGParser
 		var body = Storages.readText(tbl);
 		if(body == "") { __fgErrs++; __fgErrCode = 4; __fgErrMsg = "empty-table:" + tbl; return 0; }
 		__fgErrCode = 5;
+		var picks = __fgPickLayers(stem, dress, face);
+		var usePicks = picks.length > 0 ? 1 : 0;
+		__fgPickCount = picks.length;
+		for(var q = 0; q < picks.length; q++) __fgPicks += picks[q] + "|";
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
 		// M4w：1800×2550 的大画布得先塞进 1280×720 的窗口，否则立绘整个跑到屏幕外。
@@ -1128,6 +1187,7 @@ class KAGParser
 			}
 			var lid = f[9];
 			if(lid == "") continue;
+			if(usePicks == 1 && __fgInPicks(picks, f[1]) == 0) { skipped++; continue; }
 			var sub = new Layer(parentLayer.window, parentLayer);
 			// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
 			sub.left = f[2] * 1 * sc2 + (winW - canvasW * sc2) / 2;
@@ -1138,7 +1198,7 @@ class KAGParser
 			var gid = GalBoxVisual.loadWebp(sub._gid, dir + stem + "_0_" + lid + ".tlg");
 			if(gid != 1) { skipped++; if(__fgErrCode < 6) __fgErrCode = 6; __fgSubLayers.push(sub); continue; }
 			__fgErrCode = 7;
-			if(f[8] == "1") sub.forceVisible(1);
+			if(usePicks == 1 || f[8] == "1") sub.forceVisible(1);
 			__fgSubLayers.push(sub);
 			mounted++;
 		}
@@ -1262,7 +1322,9 @@ class KAGParser
 							if(st != "" && st.length >= 7 && st.substring(0, 7) == "fgimage")
 							{
 								// M4v：真实立绘走分层拼合，不再当单张图铺。
-								__fgMountSprite(st, layer);
+								__fgMountSprite(st, layer,
+									(elm.dress === void) ? "" : "" + elm.dress,
+									(elm.face === void) ? "" : "" + elm.face);
 							}
 							else
 							{
