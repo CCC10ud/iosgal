@@ -2651,7 +2651,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   + \",rx=\" + _ml.relinexpos\n"
             "   + \",fs=\" + _ml.fontSize\n"
             "   + \",fh=\" + _ml.lineLayer.font.height\n"
-            "   + \",ar=\" + _ml.autoReturn;\n"
+            "   + \",ar=\" + _ml.autoReturn\n"
+            "   + \",jc=\" + kag.mainConductor.__jumpCalls\n"
+            "   + \",lg=\" + kag.mainConductor.__loopGuarded;\n"
             " } catch(e4) { global.__galbox_tap += \"|diag:\" + e4.message; }\n"
             "}\n";
         const unsigned int textBefore = gTextOps;

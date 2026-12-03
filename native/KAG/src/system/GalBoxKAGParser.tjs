@@ -191,8 +191,16 @@ class KAGParser
 	// M3l：真实 first.ks 尾部是 *reset → [jump target=*first]，没有循环保护时
 	// 解析永远走不到 end（一次 [s] 就回头重跑）。这里按「跳转总次数」设上限：
 	// 超了就记账并把自己推到文本末尾，让 getNextTag() 正常收尾。
-	var __jumpLimit = 8;
+	// M4s：**上限只防死循环，不拦正常剧情**。原来按「跳转总次数 8 次」硬停 ——
+	// 真实剧本里 jump 是常规手段（分支、公共尾部、*wait 回环），播到第 9 次
+	// 就整段停掉，等于剧情走不过去。现在两条线：
+	//   ① 同一 (storage,target) 连续重复 >= 5 次 → 认为在绕圈；
+	//   ② 总次数 512（极端兜底，防止探针把引擎跑飞）。
+	var __jumpLimit = 512;
 	var __jumpTotal = 0;
+	var __repeatTg = "";
+	var __repeatStreak = 0;
+	var __repeatLimit = 5;
 	var __loopGuarded = 0;
 	// M3l：跨 storage call 实际读进来的那一份（真剧本是 version.ks）
 	var __callStorageLast = "";
@@ -636,11 +644,13 @@ class KAGParser
 			{
 				__jumpCalls++;
 				__jumpTotal++;
-				if(__jumpTotal > __jumpLimit)
+				var _rtg = (t.target === void) ? "" : ("" + t.target);
+				if(_rtg != "" && _rtg == __repeatTg) __repeatStreak++;
+				else { __repeatTg = _rtg; __repeatStreak = 1; }
+				if(__jumpTotal > __jumpLimit || __repeatStreak >= __repeatLimit)
 				{
-					// M3l：*reset 回 *first 的死循环。真实 KAG 靠 sysjump 切走，
-					// 我们不实现 sysjump 状态机，就在第 N 圈收停电，保证
-					// 「播到底」在每次 REPLAY 都是可终止、可判定的。
+					// M4s：真的在绕圈（同一目标连着跳 5 次）或极端兜底。
+					// 之前是「总第 9 次就停」—— 真实剧情必然被 8 次上限切死。
 					__loopGuarded = 1;
 					if(typeof __scText == "String") __scPos = __scText.length;
 					continue;

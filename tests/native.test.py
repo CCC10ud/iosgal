@@ -3439,6 +3439,21 @@ ok("if(fs < 0) fs = -fs;" in read("native/KAG/src/system/GalBoxLayer.tjs") and
 ok("let size: Double?" in read("ios-native/GalBoxNative/VisualScene.swift") and
    "(op.size ?? 0) > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：Swift 解码 size 并在 drawText 优先用它（不再自己算 layer.height/14）")
+# --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
+_p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")
+_m2h2 = read("native/Host/test_m2h.cpp")
+ok("var __jumpLimit = 512;" in _p2 and "var __repeatLimit = 5;" in _p2 and
+   "__repeatStreak >= __repeatLimit" in _p2,
+   "M4s：跳转上限 8 → 512，真正的停条件改成「同一目标连续 5 次」")
+ok("RunCaseRealJump" in _m2h2 and
+   "REALJUMP: the scenario stopped before 20 jumps" in _m2h2,
+   "M4s：REALJUMP 跑 21 次不同目标的 jump，不许被上限误停")
+ok("RunCaseRealLoopGuard" in _m2h2 and "endless [jump target=*start]" in _m2h2,
+   "M4s：REALLOOPGUARD 负向对照 —— 同一目标无限跳必须被守卫停住")
+ok("scenario', 'jumps.ks'" in read("tools/build_tjs2_test.sh") and
+   "scenario', 'looptrap.ks'" in read("tools/build_tjs2_test.sh"),
+   "M4s：两个夹具（20 次分支跳 / 同一目标死循环）都进构建脚本")
+
 # --- M4r：排版（折行/分页）交给 KAG，平台只按给的坐标摆 ------------------
 _hb_cpp2 = read("native/Host/HostBridge.cpp")
 ok("gMaxFrameTextOps" in _hb_cpp2 and "gMaxFrameTextRows" in _hb_cpp2 and
@@ -3720,10 +3735,12 @@ _m3l_kp = open("native/KAG/src/system/GalBoxKAGParser.tjs", encoding="utf-8").re
 _m3l_lay = open("native/KAG/src/system/GalBoxLayer.tjs", encoding="utf-8").read()
 _m3l_bridge = open("native/Host/HostBridge.cpp", encoding="utf-8").read()
 _m3l_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
-ok('var __jumpLimit = 8;' in _m3l_kp and 'var __loopGuarded = 0;' in _m3l_kp,
-   "M3l：解析器有跳转总次数上限与守卫标记")
-ok('if(__jumpTotal > __jumpLimit)' in _m3l_kp and '__scPos = __scText.length' in _m3l_kp,
-   "M3l：超限跳转把自己推到文本末尾，正常收尾")
+ok('var __jumpLimit = ' in _m3l_kp and 'var __loopGuarded = 0;' in _m3l_kp and
+   'var __repeatLimit = 5;' in _m3l_kp,
+   "M3l/M4s：解析器有跳转上限与守卫标记（M4s 把「总 8 次」换成「同目标连续 5 次」）")
+ok('if(__jumpTotal > __jumpLimit || __repeatStreak >= __repeatLimit)' in _m3l_kp and
+   '__scPos = __scText.length' in _m3l_kp,
+   "M3l：超限（或同目标绕圈）跳转把自己推到文本末尾，正常收尾")
 ok('__callStorageLast = st;' in _m3l_kp,
    "M3l：跨 storage call 记录真正读进来的子剧本")
 ok('global.__galboxAutoAdvance' in _m3l_bridge and 'kag.processGo()' in _m3l_bridge,
@@ -3922,7 +3939,7 @@ ok("RunCasePimg" in _i9_cpp and '"PIMG"' in _i9_cpp,
 _b11 = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
 ok("title_test.pimg" in _b11 and "pimg_probe.tjs" in _b11,
    "M4k：夹具手工构造 pimg（PSB 头 + 名字表 + 2 个 WEBP 块）")
-ok("REALTITLERUN" in _b11 and "REALTEXT PIMG MACRO" in _b11,
+ok("REALTITLERUN" in _b11 and "REALTEXT REALJUMP REALLOOPGUARD PIMG MACRO" in _b11,
    "M4k：PIMG 进场景循环")
 
 # ---- M4l：pimg 真的上屏（含 clear 语义修正）---------------------------------

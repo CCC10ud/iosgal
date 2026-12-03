@@ -3987,6 +3987,68 @@ static int RunCaseRealText(const char *dir) {
     return 0;
 }
 
+// ---- M4s：jump 保护只防死循环，不拦正常剧情 ------------------------------
+// 旧版按「跳转总次数 8 次」硬停 —— 真实剧本里 jump 是常规手段（分支、公共尾部、
+// *wait 回环），播到第 9 次就整段停掉，剧情根本走不过去。新规则：同一目标
+// 连续 5 次才算绕圈，总次数 512 兜底。夹具放 20 次**不同目标**的 jump。
+static int RunCaseRealJump(const char *dir) {
+    if (!Exists(std::string(dir) + "/jump_probe.tjs"))
+        return Fail("REALJUMP fixture missing jump_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALJUMP fixture", NULL);
+    // startup 固定 process("first.ks")，探针跑完首屏后再 process 到 jumps.ks
+    //（20 次不同目标的 jump），所以 Install 仍挂在 first.ks 上。
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALJUMP fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "jump_probe.tjs",
+        "(kag.mainConductor.__jumpCalls) * 10 + kag.mainConductor.__loopGuarded");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALJUMP probe", NULL);
+    const std::string fatal = StrField(j, "fatal");
+    std::printf("[m2h] REALJUMP -> probeValue=%d\n", IntField(j, "probeValue"));
+    if (!fatal.empty())
+        return Fail("REALJUMP threw while running 20 jumps", j);
+    const int v = IntField(j, "probeValue");
+    if (v < 200)
+        return Fail("REALJUMP: the scenario stopped before 20 jumps -- the old "
+                    "8-jump ceiling is still cutting normal plot flow", j);
+    if (v % 10 != 0)
+        return Fail("REALJUMP: the loop guard tripped on 20 distinct jump "
+                    "targets (that is normal branching, not a dead loop)", j);
+    std::printf("[m2h] REALJUMP verdict: %d jumps ran; only a repeated target "
+                "trips the guard\n", v / 10);
+    return 0;
+}
+
+// ---- M4s 负向对照：同一目标无限跳，守卫必须真的停住 ---------------------
+static int RunCaseRealLoopGuard(const char *dir) {
+    if (!Exists(std::string(dir) + "/loop_probe.tjs"))
+        return Fail("REALLOOPGUARD fixture missing loop_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALLOOPGUARD fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALLOOPGUARD fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "loop_probe.tjs",
+        "(kag.mainConductor.__jumpCalls) * 10 + kag.mainConductor.__loopGuarded");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALLOOPGUARD probe", NULL);
+    const std::string fatal = StrField(j, "fatal");
+    if (!fatal.empty())
+        return Fail("REALLOOPGUARD threw instead of being stopped by the guard", j);
+    const int v = IntField(j, "probeValue");
+    std::printf("[m2h] REALLOOPGUARD -> probeValue=%d\n", v);
+    if (v % 10 != 1)
+        return Fail("REALLOOPGUARD: an endless [jump target=*start] was never "
+                    "stopped -- the loop guard is gone, a probe could spin forever", j);
+    std::printf("[m2h] REALLOOPGUARD verdict: the guard stopped %d repeated "
+                "jumps at the same target\n", v / 10);
+    return 0;
+}
+
 // ---- M4h：真实 title.ks 进真状态机（clearlayers 真清屏） ------------------
 // 和 M4f 的区别：M4f 只解析（getNextTag），这里真的 open + 分发 + pump。
 // 判据落在「清屏真的发生了」（__clearOk）而不是「标签被看见了」。
@@ -4943,6 +5005,16 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "PIMG") == 0) {
         if (RunCasePimg(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALJUMP") == 0) {
+        if (RunCaseRealJump(wire) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "REALLOOPGUARD") == 0) {
+        if (RunCaseRealLoopGuard(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
