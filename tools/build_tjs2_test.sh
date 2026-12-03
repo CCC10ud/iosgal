@@ -1904,12 +1904,19 @@ else:
 
 _bgdir = os.path.join(root, 'bgimage')
 os.makedirs(_bgdir, exist_ok=True)
-_bgsrc = os.path.join(_ro, 'native', 'Host', 'fixtures', 'bg',
-                      'bgimage_画面_黒.PNG')
-if os.path.exists(_bgsrc):
-    shutil.copyfile(_bgsrc, os.path.join(_bgdir, '画面_黒.PNG'))
-else:
-    print('[tjs2] M5 背景夹具缺失: ' + _bgsrc)
+# M9：本作背景文件名写 `.png`、内容多为 RIFF/WEBP，宿主已改成嗅字节头。
+# 这里把 fixtures/bg 下全部背景都铺进去（文件名去掉 bgimage_ 前缀）。
+_bgfix = os.path.join(_ro, 'native', 'Host', 'fixtures', 'bg')
+_bgn = 0
+if os.path.isdir(_bgfix):
+    for _f in sorted(os.listdir(_bgfix)):
+        if not _f.startswith('bgimage_'):
+            continue
+        _nm = _f[len('bgimage_'):]
+        shutil.copyfile(os.path.join(_bgfix, _f), os.path.join(_bgdir, _nm))
+        _bgn += 1
+if _bgn == 0:
+    print('[tjs2] M5 背景夹具缺失: ' + _bgfix)
 
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:

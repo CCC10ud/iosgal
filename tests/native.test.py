@@ -3529,6 +3529,19 @@ ok("lastDress" in read("native/Host/HostBridge.cpp") and
    "M8：表情随剧情 —— .scn 的 options{dress,face} 落到 [fg]，15 段表情差分；"
    "缺失的 dress/face（[face] 路）按角色沿用上一次")
 
+ok("std::memcmp(bytes.data(), \"RIFF\", 4) == 0" in
+   read("native/Host/HostBridge.cpp"),
+   "M9：背景解码前先嗅字节头 —— 本作 .png 里装的是 RIFF/WEBP")
+ok("for _f in sorted(os.listdir(_bgfix))" in
+   read("tools/build_tjs2_test.sh") and
+   os.path.exists("native/Host/fixtures/bg/bgimage_学院_学院前A.png") and
+   os.path.exists("native/Host/fixtures/bg/bgimage_旅館_旅館前A.png") and
+   os.path.exists("native/Host/fixtures/bg/bgimage_朝武_自室M.png") and
+   os.path.exists("native/Host/fixtures/bg/bgimage_学院_教室授業A.png"),
+   "M9：四张真实场景背景进夹具（学院前 A / 教室授業 A / 旅館前 A / 自室 M）")
+ok("a picture failed to decode" in read("native/Host/test_m2h.cpp"),
+   "M9：判据收紧到 imageError 必须为空 —— 一张图解错就等于黑卡")
+
 
 # --- M4s：jump 保护只防死循环（旧「8 次上限」会切死真实剧情） -------------
 _p2 = read("native/KAG/src/system/GalBoxKAGParser.tjs")

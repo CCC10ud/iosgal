@@ -1755,6 +1755,31 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
+            // M9：本作的背景写着 `.png`、内容却是 **RIFF/WEBP**（17 张里 15 张都
+            // 这样，只有「画面_黒」是真的 PNG）。按扩展名挑解码器会一路报
+            // not-png，画面永远黑着。改成先嗅字节头。
+            if (bytes.size() >= 16 && std::memcmp(bytes.data(), "RIFF", 4) == 0) {
+                int ww = 0, hh = 0;
+                if (!WebpCanvasSize(bytes, &ww, &hh)) {
+                    ++gImageFailures;
+                    gLastImageError = "webp:bad-header:" + storage;
+                    if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
+                    if (result) *result = tTJSVariant((tjs_int)0);
+                    return TJS_S_OK;
+                }
+                VisualLayer &L = it->second;
+                L.imgW = ww;
+                L.imgH = hh;
+                L.imagePath = storage;
+                L.image.clear();
+                L.imageB64.clear();
+                L.webpB64 = Base64Encode(bytes.data(), bytes.size());
+                ++L.imageRev;
+                ++gImagesDecoded;
+                gLastImageError.clear();
+                if (result) *result = tTJSVariant((tjs_int)1);
+                return TJS_S_OK;
+            }
             img = DecodePNG(bytes);
             if (!img.ok) {
                 ++gImageFailures;

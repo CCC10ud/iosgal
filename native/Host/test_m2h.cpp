@@ -4163,6 +4163,16 @@ static int RunCaseRealScn(const char *dir) {
     if (dec < 5)
         return Fail("REALSCN: the character sprite never composited — the story "
                     "would play with talking heads and empty benches", j);
+    // M9：背景一个都不许解错。本作背景写着 `.png`、内容却是 RIFF/WEBP，
+    // 早先按扩展名挑解码器 → 每换一张刷一条 not-png，画面还是黑的。
+    const std::string imerr = StrField(j, "imageError");
+    if (!imerr.empty())
+    {
+        const std::string why =
+            std::string("REALSCN: a picture failed to decode (") + imerr +
+            ") — the story would show a black card where a scene belongs";
+        return Fail(why.c_str(), j);
+    }
     const int peak = IntField(snap, "maxFrameTextOps");
     const int frames = IntField(snap, "textFrames");
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d\n",
