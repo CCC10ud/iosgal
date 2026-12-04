@@ -159,7 +159,16 @@ def p6(s):
                      "*result = (tjs_int)(i - ni->Items.begin());")
 
 
+# P8 — tjsDebug.cpp：显式模板特化不允许带存储类（GCC 11 / 新 clang 的硬错误）
+#   `template <> static void TJSStoreLog<ttstr>(...)`
+# 这 4 个特化只在本文件内使用，去掉 static 不影响语义。
+def p8(s):
+    import re
+    return re.sub(r"template <>\nstatic ", "template <>\n", s)
+
+
 edit("tjsHashSearch.h", p1)
+edit("tjsDebug.cpp", p8)
 for f in ("tjsArray.cpp", "tjsDictionary.cpp", "tjsInterCodeExec.cpp", "tjsNative.cpp"):
     edit(f, p2)
 edit("tjsArray.cpp", p3)

@@ -47,6 +47,12 @@ void Install(XP3Archive* archive,
 void SetIgnoreGameSystem(bool v);
 bool IgnoreGameSystem();
 
+// M53：per-game 隔离。设置后存档 / 已读 / 设置落到 storageRoot/games/<key>/，
+// 游戏之间互不可见；骨架（system/）不隔离，所有游戏共用。空串 = 关闭。
+// key 只保留 [A-Za-z0-9_-]，其余字符丢弃（包名里什么字符都有）。
+void SetGameKey(const std::string& key);
+std::string GameKey();
+
 // 恢复官方默认实现（返回 NULL），用于卸载游戏包或单元测试收尾。
 void Uninstall();
 

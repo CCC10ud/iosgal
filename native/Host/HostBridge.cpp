@@ -3670,6 +3670,17 @@ extern "C" int GalBoxTJS2Install(void *archive, const char *storageRoot,
 }
 
 // M50：兼容模式（见 HostStreams.cpp 的 gIgnoreGameSystem）。
+// M53：per-game 隔离。key 用包名/目录名，清洗在 host 层做。
+extern "C" void GalBoxTJS2SetGameKey(const char *key) {
+    galbox::host::SetGameKey(key ? key : "");
+}
+
+extern "C" const char *GalBoxTJS2GameKey(void) {
+    static std::string s;
+    s = galbox::host::GameKey();
+    return s.c_str();
+}
+
 extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v) {
     galbox::host::SetIgnoreGameSystem(v != 0);
 }

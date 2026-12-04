@@ -51,6 +51,7 @@
 extern "C" char *GalBoxTJS2VisualSnapshot(void);
 extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v);
 #include "XP3Archive.hpp"
+#include "HostInterface.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -4693,6 +4694,80 @@ static int RunCaseDiag(void) {
     return 0;
 }
 
+// ---- M53 判据：per-game 隔离 -------------------------------------------
+// 启动器里玩家会装很多个 gal，存档原来全落在 Documents 根目录 —— 换一个游戏
+// 就读到上一个的档，等于只有一个游戏能存。判据要证明三件事：
+//   ① 两个 key 的存档互不可见
+//   ② 文件真的落在 games/<key>/ 下（不是只改了内存里的名字）
+//   ③ 切回空 key 时读不到（老存档仍走公共根目录，不被新目录盖住）
+static int RunCaseGameIso(const char *base) {
+    const std::string iso = std::string(base) + "/m2h_iso";
+    std::string cmd = "rm -rf '" + iso + "'";
+    if (std::system(cmd.c_str()) != 0) return Fail("GAMEISO: cannot clean", NULL);
+    if (std::system(("mkdir -p '" + iso + "'").c_str()) != 0)
+        return Fail("GAMEISO: cannot mkdir", NULL);
+
+    galbox::host::Install(nullptr, iso, "");
+    int rc = 0;
+    do {
+        // ① alpha 存一份
+        galbox::host::SetGameKey("alpha");
+        if (!galbox::host::WriteTextStorage("__scn_save.txt", "A-1")) {
+            rc = Fail("GAMEISO: alpha write failed", NULL); break;
+        }
+        if (!galbox::host::IsExistentStorage("__scn_save.txt")) {
+            rc = Fail("GAMEISO: alpha cannot see its own save", NULL); break;
+        }
+        // ② 落点必须是 games/alpha/
+        if (!Exists(iso + "/games/alpha/__scn_save.txt")) {
+            rc = Fail("GAMEISO: the save did not land in games/alpha/", NULL); break;
+        }
+
+        // ③ beta 看不到 alpha 的档
+        galbox::host::SetGameKey("beta");
+        if (galbox::host::IsExistentStorage("__scn_save.txt")) {
+            rc = Fail("GAMEISO: beta can see alpha's save (no isolation)", NULL); break;
+        }
+        if (!galbox::host::WriteTextStorage("__scn_save.txt", "B-2")) {
+            rc = Fail("GAMEISO: beta write failed", NULL); break;
+        }
+
+        // ④ 切回 alpha：还是自己那份，没被 beta 覆盖
+        galbox::host::SetGameKey("alpha");
+        {
+            std::ifstream f(iso + "/games/alpha/__scn_save.txt", std::ios::binary);
+            std::string got((std::istreambuf_iterator<char>(f)),
+                            std::istreambuf_iterator<char>());
+            if (got != "A-1") {
+                std::printf("[m2h] GAMEISO alpha content=<%s>\n", got.c_str());
+                rc = Fail("GAMEISO: alpha's save was overwritten by another game",
+                          NULL);
+                break;
+            }
+        }
+
+        // ⑤ key 清洗：包名里什么字符都有，脏字符必须丢掉而不是拼进路径
+        galbox::host::SetGameKey("../evil name!@#");
+        if (galbox::host::GameKey() != "evilname") {
+            std::printf("[m2h] GAMEISO sanitized=<%s>\n",
+                        galbox::host::GameKey().c_str());
+            rc = Fail("GAMEISO: key sanitizer let junk through", NULL);
+            break;
+        }
+
+        // ⑥ 空 key = 回公共根目录，那里没有这个文件
+        galbox::host::SetGameKey("");
+        if (galbox::host::IsExistentStorage("__scn_save.txt")) {
+            rc = Fail("GAMEISO: empty key still reads a scoped save", NULL); break;
+        }
+
+        std::printf("[m2h] GAMEISO verdict: alpha/beta isolated, junk key sanitized\n");
+    } while (0);
+    galbox::host::SetGameKey("");
+    galbox::host::Uninstall();
+    return rc;
+}
+
 // ---- 启动器：跑任意第三方 Kirikiri 工程 -------------------------------
 // 这一条不属于任何里程碑，它是「能不能跑别人家游戏」的直接探针：
 // 指一个游戏目录（或解包后的 xp3 目录），装上、跑 startup.tjs，
@@ -7502,6 +7577,11 @@ int main(int argc, char **argv) {
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
+    }
+    if (std::strcmp(which, "GAMEISO") == 0) {
+        const int rc = RunCaseGameIso(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
     }
     if (std::strcmp(which, "DIAG") == 0) {
         const int rc = RunCaseDiag();

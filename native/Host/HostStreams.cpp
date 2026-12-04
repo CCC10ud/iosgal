@@ -68,6 +68,23 @@ static bool IsSystemPath(const std::string& n) {
     return n.compare(0, 7, "system/") == 0 ||
            n.compare(0, 16, "system_polyfill/") == 0;
 }
+// M53：per-game 隔离。存档 / 已读 / 设置原来全落在 storageRoot 根目录，
+// 换个游戏就互相覆盖 —— 启动器里这是硬伤（玩家装十个 gal，只有一个的存档）。
+// 开隔离后这些文件落到 storageRoot/games/<key>/，游戏之间互不可见。
+// 骨架（system/）不隔离：那是播放器自己的，所有游戏共用一份。
+std::string gGameKey;
+
+static bool IsSafeKeyChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+static std::string ScopedName(const std::string& n) {
+    if (gGameKey.empty()) return n;
+    if (IsSystemPath(n)) return n;
+    return "games/" + gGameKey + "/" + n;
+}
+
 bool gInstalled = false;
 unsigned int gReadCount = 0;
 unsigned int gWriteCount = 0;
@@ -272,6 +289,12 @@ bool ExistsRaw(const std::string& n) {
     // M50：兼容模式下 system/ 只认内置 bundle —— 游戏目录（storageRoot）里
     // 那份也要挡住，否则「屏蔽」只挡住了 xp3，目录形态的游戏照样被读到。
     const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
+    // M53：本游戏的私有目录优先于公共根目录。
+    if (!gGameKey.empty() && !sysOnly && !gStorageRoot.empty()) {
+        struct stat st;
+        const std::string scoped = gStorageRoot + "/" + ScopedName(n);
+        if (stat(scoped.c_str(), &st) == 0 && S_ISREG(st.st_mode)) return true;
+    }
     const std::string* roots[2] = { &gStorageRoot, &gBundleRoot };
     for (const std::string* root : roots) {
         if (root->empty()) continue;
@@ -321,6 +344,21 @@ bool ReadAll(const std::string& logical, std::vector<uint8_t>& out) {
         if (gArchive->read(n, out, &err)) return true;
     }
     const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
+    // M53：先读本游戏私有目录（新存档），读不到再回落公共根目录（老存档）。
+    if (!gGameKey.empty() && !sysOnly && !gStorageRoot.empty()) {
+        std::ifstream f(gStorageRoot + "/" + ScopedName(n), std::ios::binary);
+        if (f) {
+            f.seekg(0, std::ios::end);
+            std::streamoff sz = f.tellg();
+            f.seekg(0, std::ios::beg);
+            if (sz >= 0) {
+                out.assign(static_cast<size_t>(sz), 0);
+                if (sz > 0 && !out.empty())
+                    f.read(reinterpret_cast<char*>(out.data()), sz);
+                return true;
+            }
+        }
+    }
     const std::string* roots[2] = { &gStorageRoot, &gBundleRoot };
     for (const std::string* root : roots) {
         if (root->empty()) continue;
@@ -351,7 +389,7 @@ bool WriteAll(const std::string& logical, const std::vector<uint8_t>& data) {
     ++gWriteCount;
     std::string n = Normalize(logical);
     if (n.empty() || gStorageRoot.empty()) return false;
-    std::string p = gStorageRoot + "/" + n;
+    std::string p = gStorageRoot + "/" + ScopedName(n);
     EnsureParentDirs(p);
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     if (!f) return false;
@@ -543,6 +581,7 @@ bool IgnoreGameSystem() { return gIgnoreGameSystem; }
 
 void Uninstall() {
     gIgnoreGameSystem = false;
+    gGameKey.clear();
     if (gOrigTextRead)   TJS::TJSCreateTextStreamForRead   = gOrigTextRead;
     if (gOrigTextWrite)  TJS::TJSCreateTextStreamForWrite  = gOrigTextWrite;
     if (gOrigBinaryRead) TJS::TJSCreateBinaryStreamForRead = gOrigBinaryRead;
@@ -595,6 +634,19 @@ const char* LastTextEncoding() { return gLastTextEncoding; }
 unsigned int ShiftJisReadCount() { return gShiftJisReads; }
 
 std::string StorageRootPath() { return gStorageRoot; }
+
+// M53：设置 per-game 隔离目录。key 只允许 [A-Za-z0-9_-]，其余字符丢掉；
+// 空串 = 关闭隔离（回到旧行为）。清洗比报错好：包名里什么字符都有。
+void SetGameKey(const std::string& key) {
+    std::string k;
+    for (char c : key) {
+        if (k.size() >= 64) break;
+        if (IsSafeKeyChar(c)) k.push_back(c);
+    }
+    gGameKey = k;
+}
+
+std::string GameKey() { return gGameKey; }
 
 }  // namespace host
 }  // namespace galbox
