@@ -4760,6 +4760,84 @@ static int RunCaseRealSet(const char *dir) {
     return 0;
 }
 
+// ---- M40：快速存/读档（菜单第 6/7 行，负坐标 130/131） ------------------
+static std::string QsField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|qs=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 4; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    if (!cur.empty()) f.push_back(cur);
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+static int RunCaseRealQuickSave(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALQSAVE fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALQSAVE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALQSAVE fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALQSAVE story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    tap(4);
+    if (pick(130) != 1) return Fail("REALQSAVE: the quick-save tap never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALQSAVE save: %s,%s,%s\n", QsField(t.c_str(), 0).c_str(),
+                    QsField(t.c_str(), 1).c_str(), QsField(t.c_str(), 2).c_str());
+        if (QsField(t.c_str(), 0) != "1")
+            return Fail("REALQSAVE: quick save recorded nothing", NULL);
+    }
+    const std::string savedAt = QsField(GalBoxTJS2LastTap(), 2);
+    if (savedAt.empty() || savedAt == "-1")
+        return Fail("REALQSAVE: quick save recorded no cursor", NULL);
+
+    tap(8);
+    if (pick(131) != 1) return Fail("REALQSAVE: the quick-load tap never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALQSAVE load: %s,%s,%s (saved at %s)\n",
+                    QsField(t.c_str(), 0).c_str(), QsField(t.c_str(), 1).c_str(),
+                    QsField(t.c_str(), 2).c_str(), savedAt.c_str());
+        if (QsField(t.c_str(), 1) != "1")
+            return Fail("REALQSAVE: quick load recorded nothing", NULL);
+        if (QsField(t.c_str(), 2) != savedAt)
+            return Fail("REALQSAVE: quick load did not return to what quick save stored — "
+                        "a player who taps 快存 then 快读 would land somewhere else", NULL);
+    }
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALQSAVE verdict: quick save/load round-trips in one tap (%s)\n",
+                savedAt.c_str());
+    return 0;
+}
+
 // ---- M30：对话历史（回想） ------------------------------------------------
 // 玩家读错行/想回看时，原版有「历史」面板。这里的数据源必须是**真读过的
 // 字**（宿主 drawText 逐字攒的），所以判据同时看「行数」和「首行内容」。
@@ -6541,6 +6619,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealFast(wire) != 0) return 3;
         if (RunCaseRealAuto(wire) != 0) return 3;
         if (RunCaseRealSet(wire) != 0) return 3;
+        if (RunCaseRealQuickSave(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;

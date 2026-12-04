@@ -401,7 +401,7 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 332;
+	var _menuPanelH = 420;
 	var _menuItemH = 44;
 	// M35：快进。打开时把宿主的 idle pump 拨到「自动推进」档
 	// （global.__galboxAutoAdvance = 1，宿主那侧一次 ExecScript 会跑到
@@ -424,7 +424,11 @@ class KAGParser
 	var _setH = 176;
 	var _setRowH = 44;
 	var _fontSize = 24;
-	var _setGapIdx = 1;              // 0=1.0s 1=1.5s 2=2.5s（默认 1.5 与 _autoGap 对齐）
+	var _setGapIdx = 1;
+	// M40：快速存读档（专用槽 9）。只记次数与光标，不弹面板。
+	var _quickSaves = 0;
+	var _quickLoads = 0;
+	var _quickCursor = -1;              // 0=1.0s 1=1.5s 2=2.5s（默认 1.5 与 _autoGap 对齐）
 	// M30：回想面板（所有已读过的句子，最近 12 行，往上翻）。
 	var _histOpen = 0;
 	var _histLayer = void;
@@ -1325,11 +1329,14 @@ class KAGParser
 			pl.opacity = 235;
 			pl.drawText(16, 12, "存档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
+			// M40：快速存/读档（专用槽 9，不进三槽面板）—— 原版 F5/F9 的位置。
+			pl.drawText(16, 12 + _menuItemH * 5, "快速存档", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 6, "快速读档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 5, "设置", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 6, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 7, "设置", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 8, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1375,7 +1382,32 @@ class KAGParser
 			}
 			return 1;
 		}
-		if(i == 5)
+		if(i == 5 || i == 6)
+		{
+			// M40：快速存/读档 —— 一键、专用槽 9、不弹面板。
+			// 玩家在长剧情里想「先存一下再说」时，三步（菜单→存档→选槽）太慢。
+			_menuClose();
+			if(i == 5)
+			{
+				var qc = -1;
+				try { qc = GalBoxVisual.saveScnProgress(9); } catch(eQ1) { _menuErr = "qsave:" + eQ1.message; }
+				if(qc > 0) { _menuSaves = _menuSaves + 1; _quickSaves = _quickSaves + 1; _quickCursor = GalBoxVisual.scnSegCursor(); }
+				return 1;
+			}
+			var qr = -1;
+			try { qr = GalBoxVisual.loadScnProgress(9); } catch(eQ2) { _menuErr = "qload:" + eQ2.message; }
+			if(qr >= 0)
+			{
+				_menuLoads = _menuLoads + 1;
+				_quickLoads = _quickLoads + 1;
+				_quickCursor = qr;
+				_scnSegEnd = 0;
+				_scnSegErr = "";
+				try { _scnSegPlay(); } catch(eQ3) { _scnSegErr = "qload:" + eQ3.message; }
+			}
+			return 1;
+		}
+		if(i == 7)
 		{
 			_menuClose();
 			return _setOpenPanel();
@@ -1775,7 +1807,13 @@ class KAGParser
 			// M39：126 = 打开设置（等价于点菜单第 6 行）
 			if(pick == 126)
 			{
-				_tapChoice = "mnu5";
+				_tapChoice = "mnu7";
+				return 1;
+			}
+			// M40：130 = 快速存档，131 = 快速读档（菜单第 6/7 行）
+			if(pick == 130 || pick == 131)
+			{
+				_tapChoice = (pick == 130) ? "mnu5" : "mnu6";
 				return 1;
 			}
 			// M38：125 = 自动开关（等价于点菜单第 5 行）

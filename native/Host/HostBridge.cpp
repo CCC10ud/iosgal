@@ -4053,7 +4053,11 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|set=\" + kag.mainConductor._setOpen"
             "  + \",\" + kag.mainConductor._setGapIdx"
             "  + \",\" + kag.mainConductor._fontSize"
-            "  + \",\" + kag.mainConductor._autoGap;\n"
+            "  + \",\" + kag.mainConductor._autoGap"
+            // M40：快速存读档（次数/次数/光标）
+            "  + \"|qs=\" + kag.mainConductor._quickSaves"
+            "  + \",\" + kag.mainConductor._quickLoads"
+            "  + \",\" + kag.mainConductor._quickCursor;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

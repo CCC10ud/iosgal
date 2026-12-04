@@ -4293,6 +4293,18 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M40：快速存/读档 ------------------------------------------------
+ok('"快速存档"' in kagparser_shim and '"快速读档"' in kagparser_shim,
+   "M40：菜单里有「快速存档 / 快速读档」两行")
+ok("saveScnProgress(9)" in kagparser_shim and "loadScnProgress(9)" in kagparser_shim,
+   "M40：快速存读档走专用槽 9，不占玩家三个槽")
+ok("pick == 130 || pick == 131" in kagparser_shim,
+   "M40：负坐标 130/131 一键快存/快读")
+ok("|qs=" in _h11,
+   "M40：|qs= 诊断带出快存/快读次数与光标")
+ok("RunCaseRealQuickSave" in _i9_cpp and "REALQSAVE" in _i9_cpp,
+   "M40：判据 REALQSAVE 证明快存后播几句再快读能回到原处")
+
 # ---- M39：设置面板（自动间隔 / 字号） --------------------------------
 ok("function _setOpenPanel" in kagparser_shim and "function _setAct" in kagparser_shim,
    "M39：设置面板有开/动作/重画（_setOpenPanel / _setAct / _setRender）")
