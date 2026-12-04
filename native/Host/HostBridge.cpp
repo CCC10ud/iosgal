@@ -3669,6 +3669,11 @@ extern "C" int GalBoxTJS2Install(void *archive, const char *storageRoot,
     return galbox::host::IsInstalled() ? 1 : 0;
 }
 
+// M50：兼容模式（见 HostStreams.cpp 的 gIgnoreGameSystem）。
+extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v) {
+    galbox::host::SetIgnoreGameSystem(v != 0);
+}
+
 extern "C" void GalBoxTJS2Uninstall(void) {
     ReleaseRetainedEngine();
     galbox::host::Uninstall();
@@ -3982,9 +3987,11 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
     std::string reason;
     tTJS *engine = nullptr;
 
+    const char *stage = "ctor";
     try {
         engine = new tTJS();
         gActiveEngine = engine;
+        stage = "register";
         RegisterScriptsClass(engine);
         RegisterStoragesClass(engine);
         RegisterSystemClass(engine);
@@ -3995,6 +4002,7 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         // 商业游戏通常自带官方原生 Layer 语义，这里只是过渡兜底。
         LoadEngineShim(engine);
 
+        stage = "entry";
         std::wstring entryW = Utf8ToWide(entryName);
         ttstr entry(entryW.c_str());
         iTJSTextReadStream *st = TJSCreateTextStreamForRead(entry, ttstr());
@@ -4130,7 +4138,7 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             }
         }
     } catch (...) {
-        reason = "tTJS construction threw";
+        reason = std::string("tTJS construction threw @") + stage;
     }
     // M2i 尸检探针：只在失败后跑，且引擎还活着。整段脚本自己吞掉每个子探针
     // 的异常，任何一条 throw 都记成 "THROW:<message>"，不会把尸检本身炸掉。

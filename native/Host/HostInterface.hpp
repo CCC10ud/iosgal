@@ -42,6 +42,11 @@ void Install(XP3Archive* archive,
              const std::string& storageRoot,
              const std::string& bundleRoot);
 
+// M50：兼容模式开关。开启后 `system/` 与 `system_polyfill/` 一律从 bundleRoot
+// 读，游戏自带的那份不参与 —— 启动器用统一运行时跑别人的剧本。
+void SetIgnoreGameSystem(bool v);
+bool IgnoreGameSystem();
+
 // 恢复官方默认实现（返回 NULL），用于卸载游戏包或单元测试收尾。
 void Uninstall();
 

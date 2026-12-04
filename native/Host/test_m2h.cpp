@@ -49,6 +49,7 @@
 #include "HostBridge.h"
 
 extern "C" char *GalBoxTJS2VisualSnapshot(void);
+extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v);
 #include "XP3Archive.hpp"
 
 #include <cstdio>
@@ -4550,6 +4551,133 @@ static ChapInfo ChapField(const char *t) {
     return r;
 }
 
+// ---- M50 判据：跑第三方 Kirikiri 工程（兼容模式） -----------------------
+// 夹具 m2h_ext 的形状和真实游戏一样：自带 startup.tjs + system/ +
+// system_polyfill/，而且那份 system 一跑就崩（new Window()）。
+// 判据要**两边都亮**：
+//   ① 不用兼容模式 → 必须失败（证明游戏的 system 真的会被拉起来、真的会崩）
+//   ② 用兼容模式   → 必须出字（证明统一运行时能把别人的剧本跑起来）
+// 只判 ② 的话，把「屏蔽」写成「什么都不读」也能过。
+static int RunCaseRealGame3(const char *base) {
+    // 构建目录里 m2h_ext（第三方工程）与 m2h_game（内置运行时）并排放。
+    const std::string dir = std::string(base) + "/m2h_ext";
+    const std::string bundle = std::string(base) + "/m2h_game";
+    if (!Exists(dir + "/scenario/first.ks"))
+        return Fail("REALGAME3 fixture missing scenario/first.ks", NULL);
+
+    // 夹具里的 polyfill 会种一个标记：__galboxExtSystemRan = 41。
+    // 它有没有被种上，就是「游戏自己的 system/ 到底跑没跑」的直接证据 ——
+    // 比「期望它崩」稳：崩不崩取决于我们 shim 覆盖了多少原生类，会随
+    // 里程碑漂移；标记在不在只取决于宿主有没有让开。
+    static const char *kProbe =
+        "(typeof global.__galboxExtSystemRan != \"undefined\""
+        " ? global.__galboxExtSystemRan : -1)";
+
+    // ① 不用兼容模式：游戏的 system/ 必须真的被拉起来（标记 = 41）
+    {
+        galbox::XP3Archive arc;
+        if (!OpenDir(dir.c_str(), arc)) return Fail("cannot open the REALGAME3 fixture", NULL);
+        if (!GalBoxTJS2Install(&arc, "startup.tjs", bundle.c_str())) {
+            arc.close();
+            return Fail("cannot install the REALGAME3 fixture", NULL);
+        }
+        GalBoxTJS2SetIgnoreGameSystem(0);
+        char *j = GalBoxTJS2ExecScript("startup.tjs", kProbe);
+        const std::string err = StrField(j, "error");
+        const long long mark = IntField(j, "probeValue");
+        std::printf("[m2h] REALGAME3 plain: error=%s mark=%lld\n", err.c_str(), mark);
+        if (j) GalBoxTJS2Free(j);
+        GalBoxTJS2SetRetainEngine(0);
+        GalBoxTJS2Uninstall();
+        arc.close();
+        if (mark != 41)
+            return Fail("REALGAME3: the game's own system/ was never run "
+                        "(no compat mode should reach it)",
+                        NULL);
+    }
+
+    // ② 兼容模式：同一份工程，游戏的 system/ 必须被让开，剧本必须出字
+    {
+        galbox::XP3Archive arc;
+        if (!OpenDir(dir.c_str(), arc)) return Fail("cannot reopen the REALGAME3 fixture", NULL);
+        if (!GalBoxTJS2Install(&arc, "startup.tjs", bundle.c_str())) {
+            arc.close();
+            return Fail("cannot reinstall the REALGAME3 fixture", NULL);
+        }
+        GalBoxTJS2SetIgnoreGameSystem(1);
+        char *j = GalBoxTJS2ExecScript("startup.tjs", kProbe);
+        const std::string err = StrField(j, "error");
+        const long long mark = IntField(j, "probeValue");
+        const long long textOps = IntField(j, "textOps");
+        const long long ap = IntField(j, "autoPathCount");
+        const std::string trace = StrField(j, "scriptTrace");
+        std::printf("[m2h] REALGAME3 compat: error=%s mark=%lld textOps=%lld autoPath=%lld\n",
+                    err.c_str(), mark, textOps, ap);
+        std::printf("[m2h] REALGAME3 trace: %s\n", trace.c_str());
+        if (j) GalBoxTJS2Free(j);
+
+        int rc = 0;
+        if (!err.empty()) rc = Fail("REALGAME3: compat mode still failed", NULL);
+        else if (mark == 41)
+            rc = Fail("REALGAME3: compat mode still ran the game's own system/", NULL);
+        else if (textOps < 1)
+            rc = Fail("REALGAME3: the third-party scenario produced no text", NULL);
+        else if (ap < 5)
+            rc = Fail("REALGAME3: the bundled Initialize.tjs never finished addAutoPath",
+                      NULL);
+        else if (trace.find("system/Initialize.tjs") == std::string::npos)
+            rc = Fail("REALGAME3: the bundled Initialize.tjs never ran", NULL);
+        else if (trace.find("system_polyfill") != std::string::npos)
+            rc = Fail("REALGAME3: the game's own polyfill leaked into the runtime", NULL);
+        GalBoxTJS2SetRetainEngine(0);
+        GalBoxTJS2Uninstall();
+        arc.close();
+        if (rc != 0) return rc;
+    }
+    std::printf("[m2h] REALGAME3 verdict: plain run reaches the game's own system/, "
+                "compat run ignores it and plays the scenario\n");
+    return 0;
+}
+
+// ---- 启动器：跑任意第三方 Kirikiri 工程 -------------------------------
+// 这一条不属于任何里程碑，它是「能不能跑别人家游戏」的直接探针：
+// 指一个游戏目录（或解包后的 xp3 目录），装上、跑 startup.tjs，
+// 把结果原样打出来 —— 成功就报文字数，失败就报异常原文。
+// 用法：tjs2test_m2h EXTGAME <game_dir> <ctrl_dir> <game_dir>
+static int RunCaseExtGame(const char *dir) {
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) {
+        std::printf("[extgame] cannot open %s\n", dir);
+        return 2;
+    }
+    // M50：compat 模式 —— system/ 与 system_polyfill/ 走内置骨架（bundleRoot），
+    // 游戏的 system 不参与；剧本/图/音/Config 仍是游戏的。
+    const char *bundle = std::getenv("GALBOX_BUNDLE");
+    const bool compat = std::getenv("GALBOX_COMPAT") != nullptr;
+    if (!GalBoxTJS2Install(&arc, "startup.tjs", bundle ? bundle : "")) {
+        std::printf("[extgame] install failed\n");
+        arc.close();
+        return 2;
+    }
+    GalBoxTJS2SetIgnoreGameSystem(compat ? 1 : 0);
+    std::printf("[extgame] bundle=%s compat=%d\n", bundle ? bundle : "(none)",
+                compat ? 1 : 0);
+    char *j = GalBoxTJS2ExecScript("startup.tjs", "(kag ? 1 : 0)");
+    std::printf("[extgame] startup: %s\n", j ? j : "(null)");
+    if (j) GalBoxTJS2Free(j);
+    // 推进几拍：真游戏的第一句通常是 [wait] + [cm] + 文字
+    for (int i = 0; i < 8; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    const std::string last = GalBoxTJS2LastTap() ? GalBoxTJS2LastTap() : "";
+    std::printf("[extgame] after 8 taps: %s\n", last.c_str());
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    return 0;
+}
+
 // ---- M49 判据：章节回览 ---------------------------------------------------
 static int RunCaseRealChapter(const char *dir) {
     if (!Exists(std::string(dir) + "/scn_d_probe.tjs"))
@@ -7320,6 +7448,17 @@ int main(int argc, char **argv) {
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
+    }
+    if (std::strcmp(which, "REALGAME3") == 0) {
+        const int rc = RunCaseRealGame3(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // 启动器探针：不属于任何里程碑，指哪跑哪。
+    if (std::strcmp(which, "EXTGAME") == 0) {
+        const int rc = RunCaseExtGame(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
     }
     if (std::strcmp(which, "REALSPRITE") == 0) {
         if (RunCaseRealSprite(wire) != 0) return 3;

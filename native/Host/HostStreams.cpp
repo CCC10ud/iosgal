@@ -45,6 +45,29 @@ using TJS::ttstr;
 galbox::XP3Archive* gArchive = nullptr;
 std::string gStorageRoot;
 std::string gBundleRoot;
+// M50：兼容模式。第三方游戏自带的 system/ 是它自己的 KAG 实现（或 polyfill），
+// 依赖一整套我们没有的原生类（Window/Bitmap/MenuItem…）。启动器的策略是
+// **统一运行时**：system/ 与 system_polyfill/ 一律走内置骨架，游戏的 system
+// 不参与。剧本、图片、音频、Config.tjs 仍然是游戏的。
+bool gIgnoreGameSystem = false;
+
+// 运行时自己拥有的文件：游戏的这三类一律不参与。
+// startup.tjs 也要接管 —— 它第一句通常就是 execStorage 游戏的 system_polyfill，
+// 留着它等于留着游戏的整条初始化链。
+static bool IsSystemPath(const std::string& n) {
+    if (n.size() == 11) {
+        static const char kStartup[] = "startup.tjs";
+        bool same = true;
+        for (size_t i = 0; i < 11; ++i) {
+            char c = n[i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            if (c != kStartup[i]) { same = false; break; }
+        }
+        if (same) return true;
+    }
+    return n.compare(0, 7, "system/") == 0 ||
+           n.compare(0, 16, "system_polyfill/") == 0;
+}
 bool gInstalled = false;
 unsigned int gReadCount = 0;
 unsigned int gWriteCount = 0;
@@ -241,14 +264,18 @@ std::string NormalizeAutoPath(const std::string& p) {
 bool ExistsRaw(const std::string& n) {
     if (n.empty()) return false;
     const std::string key = AsciiLower(n);
-    if (gArchive && gArchive->isOpen()) {
+    if (gArchive && gArchive->isOpen() && !(gIgnoreGameSystem && IsSystemPath(n))) {
         for (const auto& e : gArchive->entries()) {
             if (e.lowerName == key) return true;
         }
     }
+    // M50：兼容模式下 system/ 只认内置 bundle —— 游戏目录（storageRoot）里
+    // 那份也要挡住，否则「屏蔽」只挡住了 xp3，目录形态的游戏照样被读到。
+    const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
     const std::string* roots[2] = { &gStorageRoot, &gBundleRoot };
     for (const std::string* root : roots) {
         if (root->empty()) continue;
+        if (sysOnly && root != &gBundleRoot) continue;
         struct stat st;
         if (stat((*root + "/" + n).c_str(), &st) == 0 && S_ISREG(st.st_mode))
             return true;
@@ -289,13 +316,15 @@ bool ReadAll(const std::string& logical, std::vector<uint8_t>& out) {
         if (resolved.empty()) return false;
         n = resolved;
     }
-    if (gArchive && gArchive->isOpen()) {
+    if (gArchive && gArchive->isOpen() && !(gIgnoreGameSystem && IsSystemPath(n))) {
         std::string err;
         if (gArchive->read(n, out, &err)) return true;
     }
+    const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
     const std::string* roots[2] = { &gStorageRoot, &gBundleRoot };
     for (const std::string* root : roots) {
         if (root->empty()) continue;
+        if (sysOnly && root != &gBundleRoot) continue;
         std::ifstream f(*root + "/" + n, std::ios::binary);
         if (!f) continue;
         f.seekg(0, std::ios::end);
@@ -355,19 +384,25 @@ private:
 
 class GBTextWriteStream : public TJS::iTJSTextWriteStream {
 public:
-    explicit GBTextWriteStream(const std::string& name) : name_(name) {}
+    explicit GBTextWriteStream(const std::string& name, bool discard = false)
+        : name_(name), discard_(discard) {}
     void TJS_INTF_METHOD Write(const TJS::tTJSString& targ) {
         const tjs_char* p = targ.c_str();
         if (p) while (*p) buf_.push_back(static_cast<wchar_t>(*p++));
     }
     void TJS_INTF_METHOD Destruct() {
-        std::string u8 = WideToUtf8(buf_.c_str());
-        std::vector<uint8_t> data(u8.begin(), u8.end());
-        WriteAll(name_, data);
+        // M50：只读运行时里的 system/ 写入走黑洞 —— 不落地，但也不报错。
+        // 直接返回 null 会让 KAG 的 UpdateConfig 解引用空流炸掉（踩过）。
+        if (!discard_) {
+            std::string u8 = WideToUtf8(buf_.c_str());
+            std::vector<uint8_t> data(u8.begin(), u8.end());
+            WriteAll(name_, data);
+        }
         delete this;
     }
 private:
     std::string name_;
+    bool discard_;
     std::wstring buf_;
 };
 
@@ -447,12 +482,21 @@ TJS::iTJSTextReadStream* CreateTextRead(const ttstr& name, const ttstr&) {
     return new GBTextReadStream(WideToUtf8(name.c_str()));
 }
 TJS::iTJSTextWriteStream* CreateTextWrite(const ttstr& name, const ttstr&) {
+    const std::string n = Normalize(WideToUtf8(name.c_str()));
+    // M50：兼容模式下 `system/` 是只读的运行时。官方 UpdateConfig.tjs 会把
+    // 配置写回 system/Config.tjs —— 让它写进内置 bundle，第二次启动就读到
+    // 一份混了 Shift-JIS 的残档，tTJS 直接构造失败（实测过）。
+    // 返回 NULL 时 KAG 的 UpdateConfig 自己会 catch，不影响剧情。
+    if (gIgnoreGameSystem && IsSystemPath(n))
+        return new GBTextWriteStream(n, true);
     return new GBTextWriteStream(WideToUtf8(name.c_str()));
 }
 TJS::tTJSBinaryStream* CreateBinaryRead(const ttstr& name, const ttstr&) {
     return new GBBinaryReadStream(WideToUtf8(name.c_str()));
 }
 TJS::tTJSBinaryStream* CreateBinaryWrite(const ttstr& name, const ttstr&) {
+    const std::string n = Normalize(WideToUtf8(name.c_str()));
+    if (gIgnoreGameSystem && IsSystemPath(n)) return nullptr;
     return new GBBinaryWriteStream(WideToUtf8(name.c_str()));
 }
 
@@ -494,7 +538,11 @@ void Install(XP3Archive* archive,
     TJS::TJSCreateBinaryStreamForWrite = &CreateBinaryWrite;
 }
 
+void SetIgnoreGameSystem(bool v) { gIgnoreGameSystem = v; }
+bool IgnoreGameSystem() { return gIgnoreGameSystem; }
+
 void Uninstall() {
+    gIgnoreGameSystem = false;
     if (gOrigTextRead)   TJS::TJSCreateTextStreamForRead   = gOrigTextRead;
     if (gOrigTextWrite)  TJS::TJSCreateTextStreamForWrite  = gOrigTextWrite;
     if (gOrigBinaryRead) TJS::TJSCreateBinaryStreamForRead = gOrigBinaryRead;
