@@ -1468,6 +1468,19 @@ static size_t gScnPlayedLines() {
         if (gScnIsLine(gScnNodes[i])) ++n;
     return n;
 }
+// M45：第 want 行对白对应的**节点下标**。历史面板点一行就能跳回去 ——
+// 只给文本没有下标，那条路走不通。
+static long long gScnPlayedLineNode(int want) {
+    if (want < 0) return -1;
+    int n = 0;
+    for (size_t i = 0; i < gScnNodes.size() && i < gScnCursor; ++i) {
+        if (!gScnIsLine(gScnNodes[i])) continue;
+        if (n++ != want) continue;
+        return (long long)i;
+    }
+    return -1;
+}
+
 static std::string gScnPlayedLine(int want) {
     if (want < 0) return std::string();
     int n = 0;
@@ -2224,6 +2237,16 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(textLineCount)
+
+        // M45：历史面板要能「点回那一句」，所以行号得能换成节点下标。
+        TJS_BEGIN_NATIVE_METHOD_DECL(textLineNode)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            const int i = (int)(tjs_int)(*param[0]);
+            if (result) *result = tTJSVariant((tjs_int64)gScnPlayedLineNode(i));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(textLineNode)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(textLine)
         {
@@ -4253,6 +4276,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._restoreBgmStorage"
             "  + \",\" + kag.mainConductor._restoreFgAppl"
             "  + \",\" + kag.mainConductor._restoreFgStorage"
+            "  + \"|hj=\" + kag.mainConductor._histJumps"
+            "  + \",\" + kag.mainConductor._histJumpNode"
             "  + \"|qs=\" + kag.mainConductor._quickSaves"
             "  + \",\" + kag.mainConductor._quickLoads"
             "  + \",\" + kag.mainConductor._quickCursor;\n"

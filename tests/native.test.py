@@ -4293,6 +4293,14 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M45：历史面板点一行就回到那一句 --------------------------------
+ok("textLineNode" in _h11 and "gScnPlayedLineNode" in _h11,
+   "M45：行号能换成节点下标，历史才点得动")
+ok("_histAct" in kagparser_shim and "_histJumps" in kagparser_shim,
+   "M45：点行 → seekScnCursor → 关面板 → 重新喂一段")
+ok("RunCaseRealHistJump" in _i9_cpp and "REALHISTJUMP" in _i9_cpp,
+   "M45：判据 REALHISTJUMP 证明点第 2 行把游标从 115 拉回 95")
+
 # ---- M44：读档后把立绘摆回去 ----------------------------------------
 ok("noteFgShown" in _h11 and "restoreFgStorage" in _h11 and "ScnFgPart" in _h11,
    "M44：立绘「storage|dress|face」存进 meta 第 6 行，三个出口分开取")

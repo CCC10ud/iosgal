@@ -4843,6 +4843,104 @@ static int RunCaseRealQuickSave(const char *dir) {
     return 0;
 }
 
+// ---- M45：历史面板点一行就回到那一句 ------------------------------------
+// 全局版 hist 字段读取（REALHIST 用的是它自己的局部 lambda）
+static std::string HistField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|hist=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 6; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+static std::string HjField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|hj=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 4; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+static int RunCaseRealHistJump(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALHISTJUMP fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALHISTJUMP fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALHISTJUMP fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALHISTJUMP story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    // 攒够一页历史
+    tap(20);
+    // 游标只有一个出口（快存时的 |qs= 第 3 项），先存一次读它 —— 槽 9 无所谓。
+    if (pick(130) != 1) return Fail("REALHISTJUMP: probe save failed", NULL);
+    const long long cursorBefore = atoll(QsField(GalBoxTJS2LastTap(), 2).c_str());
+    if (pick(114) != 1) return Fail("REALHISTJUMP: could not open the history panel", NULL);
+    const std::string histTotal = HistField(GalBoxTJS2LastTap(), 2);
+    std::printf("[m2h] REALHISTJUMP history lines = %s (cursor %lld)\n", histTotal.c_str(),
+                cursorBefore);
+    if (atoll(histTotal.c_str()) < 3)
+        return Fail("REALHISTJUMP: not enough history to click on", NULL);
+
+    // 点第 2 行：它对应的是前面某一句，游标必须退回去
+    if (pick(142) != 1) return Fail("REALHISTJUMP: clicking a history row did nothing", NULL);
+    const std::string jumps = HjField(GalBoxTJS2LastTap(), 0);
+    const std::string jumpNode = HjField(GalBoxTJS2LastTap(), 1);
+    const std::string histOpen = HistField(GalBoxTJS2LastTap(), 0);
+    std::printf("[m2h] REALHISTJUMP after clicking row 2: jumps=%s node=%s panel=%s\n",
+                jumps.c_str(), jumpNode.c_str(), histOpen.c_str());
+    std::printf("[m2h] REALHISTJUMP tap = %s\n",
+                GalBoxTJS2LastTap() ? GalBoxTJS2LastTap() : "(null)");
+    if (atoll(jumps.c_str()) < 1)
+        return Fail("REALHISTJUMP: the history row was not clickable", NULL);
+    if (atoll(jumpNode.c_str()) <= 0 || atoll(jumpNode.c_str()) >= cursorBefore)
+        return Fail("REALHISTJUMP: clicking a history row did not move the cursor back to "
+                    "that line", NULL);
+    if (histOpen != "0")
+        return Fail("REALHISTJUMP: the panel stayed open after jumping", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALHISTJUMP verdict: a history row jumps back to its line "
+                "(cursor %lld -> %s)\n", cursorBefore, jumpNode.c_str());
+    return 0;
+}
+
 // ---- M42：读档后把背景重新支起来 ----------------------------------------
 static std::string BgsField(const char *t) {
     if (!t) return std::string();
@@ -6853,6 +6951,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealQuickSave(wire) != 0) return 3;
         if (RunCaseRealUnread(wire) != 0) return 3;
         if (RunCaseRealRestore(wire) != 0) return 3;
+        if (RunCaseRealHistJump(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;

@@ -427,6 +427,10 @@ class KAGParser
 	var _setGapIdx = 1;
 	// M41：快进被「未读剧情」拦下的次数
 	var _fastStopped = 0;
+	// M45：历史面板点行跳转
+	var _histStart = 0;
+	var _histJumps = 0;
+	var _histJumpNode = -1;
 	// M42：读档后把背景重新支起来（黑屏读档 = 玩家以为坏了）
 	var _lastBgShown = "";
 	var _lastBgmShown = "";
@@ -1594,6 +1598,7 @@ class KAGParser
 				r = r + 1;
 			}
 			_histShown = shown;
+			_histStart = start;
 			_histFirst = (shown > 0) ? ("" + GalBoxVisual.textLine(start)) : "";
 			l._syncVisual();
 			return 1;
@@ -1602,6 +1607,28 @@ class KAGParser
 	}
 
 	// dir=1 往更早翻（上），dir=-1 往更新翻（下）。到边界就停在边界。
+	// M45：点历史里的某一行 = 回到那一句。原来只能看不能点，玩家想重读
+	// 一段得自己从头再点几十下 —— 面板摆在那儿却没用。
+	function _histAct(row)
+	{
+		if(row < 0 || row >= _histShown) return 0;
+		var n = -1;
+		try { n = GalBoxVisual.textLineNode(_histStart + row); } catch(eHJ) { n = -1; }
+		if(n < 0) return 0;
+		var rc = -1;
+		try { rc = GalBoxVisual.seekScnCursor(n); } catch(eHJ2) { rc = -1; }
+		if(rc < 0) return 0;
+		_histJumps = _histJumps + 1;
+		_histJumpNode = n;
+		_histClose();
+		// 跳完要重新喂一段，否则画面停在**跳之前**那句上，
+		// 玩家会以为点击没生效。
+		_scnSegEnd = 0;
+		_scnSegErr = "";
+		try { _scnSegPlay(); } catch(eHJ3) { _scnSegErr = "histjump:" + eHJ3.message; }
+		return 1;
+	}
+
 	function _histScrollBy(dir)
 	{
 		if(_histOpen != 1) return 0;
@@ -1800,6 +1827,14 @@ class KAGParser
 		if(tag == "histclose") return _histClose();
 		if(tag == "histup") return _histScrollBy(1);
 		if(tag == "histdown") return _histScrollBy(-1);
+		// M45：hist0..hist11 = 点历史面板的某一行。
+		// ⚠️ 必须排在 exact 匹配（histopen/histclose/histup/histdown）**之后**，
+		// 否则 "histdown" 会被当成第 0 行点掉（substring 出来不是数字 → 0）。
+		if(tag.length > 4 && tag.substring(0, 4) == "hist")
+		{
+			var hn = +tag.substring(4, tag.length - 4);
+			if(hn >= 0 && hn < 12) return _histAct(hn);
+		}
 		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
 		// M41：测试用 —— 把整本标成已读（模拟二周目）。不弹面板、不动游标。
 		if(tag == "mnuall") { try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {} return 1; }
@@ -1887,6 +1922,12 @@ class KAGParser
 			if(pick == 126)
 			{
 				_tapChoice = "mnu7";
+				return 1;
+			}
+			// M45：140..151 = 点历史面板的第 0..11 行（跳回那一句）
+			if(pick >= 140 && pick <= 151)
+			{
+				_tapChoice = "hist" + (pick - 140);
 				return 1;
 			}
 			// M41：132 = 标记整本已读（测试/二周目模拟）
