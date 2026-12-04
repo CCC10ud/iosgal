@@ -4293,6 +4293,14 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M46：已读记录跨启动 --------------------------------------------
+ok("ScnVisitedFile" in _h11 and "ScnVisitedPack" in _h11 and "ScnVisitedUnpack" in _h11,
+   "M46：已读按剧本分文件、区间压缩成 a-b")
+ok("reloadScn" in _h11 and "clearVisited" in _h11,
+   "M46：重新加载剧本 / 清空已读两个出口")
+ok("RunCaseRealVisited" in _i9_cpp and "REALVISITED" in _i9_cpp,
+   "M46：判据 REALVISITED 证明 reload（= 关掉 App 再进来）后已读还在")
+
 # ---- M45：历史面板点一行就回到那一句 --------------------------------
 ok("textLineNode" in _h11 and "gScnPlayedLineNode" in _h11,
    "M45：行号能换成节点下标，历史才点得动")

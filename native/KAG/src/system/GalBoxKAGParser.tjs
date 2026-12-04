@@ -1838,6 +1838,8 @@ class KAGParser
 		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
 		// M41：测试用 —— 把整本标成已读（模拟二周目）。不弹面板、不动游标。
 		if(tag == "mnuall") { try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {} return 1; }
+		if(tag == "mnufile") { try { GalBoxVisual.visitedFileText(); } catch(eVF) {} return 1; }
+		if(tag == "mnuclear") { try { GalBoxVisual.clearVisited(); } catch(eCV) {} return 1; }
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -1928,6 +1930,18 @@ class KAGParser
 			if(pick >= 140 && pick <= 151)
 			{
 				_tapChoice = "hist" + (pick - 140);
+				return 1;
+			}
+			// M46：134 = 清空已读（判据隔离用）
+			if(pick == 134)
+			{
+				_tapChoice = "mnuclear";
+				return 1;
+			}
+			// M46：133 = 打印已读落盘文件内容（诊断）
+			if(pick == 133)
+			{
+				_tapChoice = "mnufile";
 				return 1;
 			}
 			// M41：132 = 标记整本已读（测试/二周目模拟）

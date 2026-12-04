@@ -3774,7 +3774,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void);
 // M26：带坐标点击（负坐标 = 按序号点）与最近一次点击的返回串。
 extern "C" int GalBoxTJS2TapAt(double x, double y);
 extern "C" int GalBoxTJS2AutoTick(void);
-extern "C" long long GalBoxTJS2NextUnreadNode(void);   // M38：自动模式的一拍
+extern "C" long long GalBoxTJS2NextUnreadNode(void);
+extern "C" long long GalBoxTJS2ReloadScn(void);
+extern "C" const char *GalBoxTJS2VisitedPack(void);   // M38：自动模式的一拍
 extern "C" const char *GalBoxTJS2LastTap(void);
 extern "C" void GalBoxTJS2SetRetainEngine(int on);
 
@@ -4530,6 +4532,7 @@ static int RunCaseRealFast(const char *dir) {
     // M41 起快进只跳「读过的」部分，所以先标成全部已读，模拟二周目玩家。
     // 不能走 GalBoxTJS2ExecScript —— 那会 ReleaseRetainedEngine()，把后面
     // 的 TapAt 全打回 0（实测 pick(122) -> 0）。走点击同一条上下文。
+    if (pick(134) != 1) return Fail("REALFAST: could not reset the read-history", NULL);
     if (pick(132) != 1) return Fail("REALFAST: negative tap 132 (mark all read) failed", NULL);
     const long long segBefore = SegOf(GalBoxTJS2LastTap());
     std::printf("[m2h] REALFAST seg before fast-forward = %lld\n", segBefore);
@@ -4843,6 +4846,63 @@ static int RunCaseRealQuickSave(const char *dir) {
     return 0;
 }
 
+// ---- M46：已读记录跨启动（重新加载剧本后还记得） ------------------------
+static int RunCaseRealVisited(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALVISITED fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALVISITED fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALVISITED fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALVISITED story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    // 直接把整本标成已读，再存一次 —— 这样「记住 / 忘光」是二值的，
+    // 不受「读到第几段」这种中间量的干扰。
+    tap(4);
+    if (pick(134) != 1) return Fail("REALVISITED: could not reset the read-history", NULL);
+    if (pick(132) != 1) return Fail("REALVISITED: could not mark the script read", NULL);
+    if (pick(130) != 1) return Fail("REALVISITED: quick save failed", NULL);
+    {
+        const std::string pk = GalBoxTJS2VisitedPack();
+        std::printf("[m2h] REALVISITED pack after save = %.100s\n", pk.c_str());
+    }
+    if (pick(133) != 1) return Fail("REALVISITED: file probe failed", NULL);
+    const long long unreadBefore = GalBoxTJS2NextUnreadNode();
+    std::printf("[m2h] REALVISITED before reload: first unread node = %lld\n", unreadBefore);
+    if (unreadBefore >= 0)
+        return Fail("REALVISITED: marking the script read did not take effect", NULL);
+
+    // 「关掉 App 再进来」：把剧本从头重新加载一次
+    const long long reloaded = GalBoxTJS2ReloadScn();
+    if (reloaded != 1) return Fail("REALVISITED: could not reload the scenario", NULL);
+    const long long unreadAfter = GalBoxTJS2NextUnreadNode();
+    std::printf("[m2h] REALVISITED after reload: first unread node = %lld\n", unreadAfter);
+    if (unreadAfter >= 0)
+        return Fail("REALVISITED: the read-history was forgotten across a reload — "
+                    "Ctrl would replay everything the player already finished", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALVISITED verdict: read-history survives a reload (first unread "
+                "stays at node %lld)\n", unreadAfter);
+    return 0;
+}
+
 // ---- M45：历史面板点一行就回到那一句 ------------------------------------
 // 全局版 hist 字段读取（REALHIST 用的是它自己的局部 lambda）
 static std::string HistField(const char *t, int idx) {
@@ -5119,6 +5179,8 @@ static int RunCaseRealUnread(const char *dir) {
 
     // 位置的唯一可靠坐标是宿主游标（节点下标），不是 seg= —— 那是「段调用
     // 累计次数」，快进跑一轮就能到 139，用它判位置必然误判。
+    // 已读表按剧本共享，先清干净（相当于「第一次玩」）
+    if (pick(134) != 1) return Fail("REALUNREAD: could not reset the read-history", NULL);
     tap(4);
     if (pick(130) != 1) return Fail("REALUNREAD: quick save failed", NULL);
     const long long atNode = atoll(QsField(GalBoxTJS2LastTap(), 2).c_str());
@@ -6952,6 +7014,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealUnread(wire) != 0) return 3;
         if (RunCaseRealRestore(wire) != 0) return 3;
         if (RunCaseRealHistJump(wire) != 0) return 3;
+        if (RunCaseRealVisited(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;

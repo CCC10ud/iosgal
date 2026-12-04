@@ -280,6 +280,7 @@ std::string gLastBgPimg;
 // M41：已读记录（按节点下标）。原版 Ctrl 只跳过读过的部分 —— 这条是
 // 「快进不再替玩家吞新剧情」的唯一依据。只在本次会话内有效（不落盘）。
 static std::vector<bool> gScnVisited;
+
 std::string gLastImageError;
 // M4y：剧情入口。`[sceneplay]` 把一份 .scn 交给 C++ 翻成 KAG 文本，
 // 落成 __scn_play.ks 再由 KAG 自己执行；这几个是它的观测面。
@@ -293,6 +294,51 @@ int gScnSpriteMissing = 0;   // M6：剧情立绘成功对上层表基名的数�
 // M14：剧情分段进料。`kag.process` 是同步跑到底的，所以「点一下走一句」只能
 // 靠宿主按句切片：解析一次 .scn 把节点缓存下来，每段只写一句到 __scn_seg.ks。
 std::vector<galbox::KagNode> gScnNodes;
+// M46：已读记录落盘。「下次打开还能快进跳过读过的」是 Ctrl 真正有用的
+// 前提 —— 只在内存里记，关掉 App 就等于从没读过。
+// 文件名按剧本 storage 的 djb2 低位分桶，区间压缩成 "a-b,c-d"。
+static unsigned int ScnVisitedHash(const std::string &s) {
+    unsigned int h = 5381u;
+    for (unsigned char c : s) h = h * 33u + c;
+    return h % 100000u;
+}
+static std::string ScnVisitedFile(const std::string &storage) {
+    return "__scn_visited_" + std::to_string(ScnVisitedHash(storage)) + ".txt";
+}
+static std::string ScnVisitedPack() {
+    std::string out;
+    int i = 0;
+    const int n = (int)gScnVisited.size();
+    while (i < n) {
+        if (!gScnVisited[i]) { ++i; continue; }
+        int j = i;
+        while (j + 1 < n && gScnVisited[j + 1]) ++j;
+        if (!out.empty()) out.push_back(',');
+        out += std::to_string(i) + "-" + std::to_string(j);
+        i = j + 1;
+    }
+    return out;
+}
+static void ScnVisitedUnpack(const std::string &text) {
+    if (gScnVisited.size() < gScnNodes.size())
+        gScnVisited.resize(gScnNodes.size(), false);
+    size_t p = 0;
+    while (p < text.size()) {
+        const size_t comma = text.find(',', p);
+        const std::string seg = (comma == std::string::npos)
+                                    ? text.substr(p) : text.substr(p, comma - p);
+        const size_t dash = seg.find('-');
+        if (dash != std::string::npos) {
+            const int a = std::atoi(seg.substr(0, dash).c_str());
+            const int b = std::atoi(seg.substr(dash + 1).c_str());
+            for (int k = a; k <= b && k >= 0 && (size_t)k < gScnVisited.size(); ++k)
+                gScnVisited[(size_t)k] = true;
+        }
+        if (comma == std::string::npos) break;
+        p = comma + 1;
+    }
+}
+
 size_t gScnCursor = 0;
 long long gScnSegCount = 0;
 long long gScnPlayTextLen = 0;
@@ -2006,6 +2052,14 @@ static bool LoadScnIntoCache(const std::string &storage) {
         // 同时把节点缓存下来供分段进料用。
         gScnNodes = r.script.nodes;
         gScnVisited.assign(gScnNodes.size(), false);
+        // M46：把上次读过的位置接回来（同一个剧本才接）。这里是「重新加载
+        // 剧本」真正走的那条路 —— 另一处 assign 在 loadScnScript 的 native 里。
+        {
+            std::vector<unsigned char> vraw;
+            std::string verr;
+            if (ReadStorageBytes(ScnVisitedFile(storage), vraw, verr) && !vraw.empty())
+                ScnVisitedUnpack(std::string(vraw.begin(), vraw.end()));
+        }
         gScnLabels.clear();
         for (auto &kv : r.script.labels) gScnLabels[kv.first] = (size_t)kv.second;
         gScnCursor = 0;
@@ -2574,6 +2628,13 @@ public:
             }
             gScnNodes = sc.nodes;
             gScnVisited.assign(gScnNodes.size(), false);
+            // M46：把上次读过的位置接回来（同一个剧本才接）。
+            {
+                std::vector<unsigned char> vraw;
+                std::string verr;
+                if (ReadStorageBytes(ScnVisitedFile(storage), vraw, verr) && !vraw.empty())
+                    ScnVisitedUnpack(std::string(vraw.begin(), vraw.end()));
+            }
             gScnLabels.clear();
             for (auto &kv : sc.labels) gScnLabels[kv.first] = (size_t)kv.second;
             gScnCursor = 0;
@@ -2686,6 +2747,9 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
+            // M46：顺手把已读记录落盘（和存档同一个时机，不额外加 IO）。
+            if (!gScnPlayStorage.empty())
+                galbox::host::WriteTextStorage(ScnVisitedFile(gScnPlayStorage), ScnVisitedPack());
             // M37：顺手写一份 meta。失败不影响存档本身 —— 槽位面板顶多显示「（已存档）」。
             {
                 const int lines = (int)gScnPlayedLines();
@@ -2768,6 +2832,58 @@ public:
         // M38：自动模式的节拍。宿主没有自己的时钟，用 steady_clock 的毫秒，
         // 单调递增、不受玩家改系统时间影响。
         // M41：游标之后第一句对白是不是没读过。快进用它决定「该不该停」。
+        // M46：把当前剧本从头重新加载一次 —— 等价于「关掉 App 再进来」。
+        // 已读表从这里验证：reload 之后 nextUnreadNode 还必须认得之前读过的。
+        // M46：判据用 —— 看一眼「现在要落盘的已读区间」长什么样。
+        TJS_BEGIN_NATIVE_METHOD_DECL(visitedPack)
+        {
+            const std::string out = ScnVisitedPack();
+            std::printf("[m2h] visited pack (%zu bytes): %.120s\n", out.size(), out.c_str());
+            if (result) *result = tTJSVariant(Utf8ToWide(out.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(visitedPack)
+
+        // M46：判据用 —— 文件里到底存了什么。
+        TJS_BEGIN_NATIVE_METHOD_DECL(visitedFileText)
+        {
+            std::vector<unsigned char> raw;
+            std::string err;
+            std::string out;
+            if (ReadStorageBytes(ScnVisitedFile(gScnPlayStorage), raw, err))
+                out.assign(raw.begin(), raw.end());
+            std::printf("[m2h] visited file (%s) %zu bytes: %.120s\n",
+                        ScnVisitedFile(gScnPlayStorage).c_str(), out.size(), out.c_str());
+            if (result) *result = tTJSVariant(Utf8ToWide(out.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(visitedFileText)
+
+        // M46：判据用的「忘光」开关 —— 已读表按剧本共享，同一进程里
+        // 前一个 case 写下的东西会污染后一个 case。
+        TJS_BEGIN_NATIVE_METHOD_DECL(clearVisited)
+        {
+            gScnVisited.assign(gScnNodes.size(), false);
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(clearVisited)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(reloadScn)
+        {
+            if (gScnPlayStorage.empty()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            const bool ok = LoadScnIntoCache(gScnPlayStorage);
+            gScnCursor = 0;
+            gScnSegCount = 0;
+            gScnSegEnds = 0;
+            if (result) *result = tTJSVariant((tjs_int)(ok ? 1 : 0));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(reloadScn)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(nextUnreadNode)
         {
             long long out = -1;
@@ -2792,6 +2908,9 @@ public:
             if (gScnVisited.size() < gScnNodes.size())
                 gScnVisited.resize(gScnNodes.size(), false);
             const size_t lim = (size_t)(upto < 0 ? 0 : upto);
+            if (getenv("GALBOX_DBG_VISIT"))
+                std::fprintf(stderr, "[visit] mark upto=%d size=%zu\n", upto,
+                             gScnVisited.size());
             for (size_t i = 0; i < lim && i < gScnVisited.size(); ++i)
                 gScnVisited[i] = true;
             if (result) *result = tTJSVariant((tjs_int)((long long)lim));
@@ -4061,6 +4180,26 @@ extern "C" long long GalBoxTJS2NextUnreadNode(void) {
     try {
         gRetainedEngine->EvalExpression(TJS_W("GalBoxVisual.nextUnreadNode()"), &r, NULL,
                                         TJS_W("m41-next-unread"), 0);
+    } catch (...) {
+        CaptureCurrentException();
+        return -1;
+    }
+    return (long long)(tjs_int64)r;
+}
+
+// M46：判据用它模拟「关掉 App 再进来」。
+extern "C" const char *GalBoxTJS2VisitedPack(void) {
+    static std::string s;
+    s = ScnVisitedPack();
+    return s.c_str();
+}
+
+extern "C" long long GalBoxTJS2ReloadScn(void) {
+    if (!gRetainedEngine) return -1;
+    tTJSVariant r;
+    try {
+        gRetainedEngine->EvalExpression(TJS_W("GalBoxVisual.reloadScn()"), &r, NULL,
+                                        TJS_W("m46-reload"), 0);
     } catch (...) {
         CaptureCurrentException();
         return -1;
