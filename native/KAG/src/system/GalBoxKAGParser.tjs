@@ -1518,6 +1518,15 @@ class KAGParser
 							e2.layer = (elm.layer === void) ? "base" : elm.layer;
 							var layer = this.owner.getLayerFromElm(e2);
 							layer.loadImages(elm);
+							// M22：把这次换场要用的过渡告诉平台（宿主只传，不做动画）。
+							if(elm.time !== void && +elm.time > 0)
+							{
+								try
+								{
+									GalBoxVisual.setLayerTransition(layer._gid, +elm.time,
+										(elm.trans === void) ? "" : "" + elm.trans);
+								} catch(eTR) {}
+							}
 							__bgW = layer.imageWidth;
 							__bgH = layer.imageHeight;
 							__bgLoads++;

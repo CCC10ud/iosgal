@@ -286,6 +286,7 @@ long long gScnPlayTextLen = 0;
 long long gScnSaves = 0;
 long long gScnLoads = 0;
 long long gScnSaveCursor = 0;
+long long gTransReports = 0;   // M22：下发给平台的转场次数
 long long gScnSegEnds = 0;
 long long gScnSegSilent = 0;   // M16：取了一段却一个字的 op 都没产出
 long long gSegPrevOps = 0;
@@ -1268,6 +1269,11 @@ struct VisualLayer {
     // M3e：背景/立绘图像。解码后是 RGBA8888，imgW/imgH 供官方
     // setImageSize / setSizeToImageSize 使用；imagePath 是原始 storage 名。
     int imgW = 0, imgH = 0;
+    // M22：本层上一次换图带过来的转场（crossfade / universal …）。宿主不自己
+    // 做动画 —— 它只有同步泵、没有时间轴 —— 但要把「该怎么过渡、多少毫秒」
+    // 告诉平台，iOS 那边才能真做出淡入，而不是硬切。
+    int transMs = 0;
+    std::string transMethod;
     std::string imagePath;
     std::vector<unsigned char> image;
     // M3g：每换一次图 rev+1，base64 只算一次（快照每帧都要，重算太贵）。
@@ -1854,6 +1860,24 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(setLayer)
+
+        // M22：把「换场要用什么过渡」交给平台。宿主只负责传，不做时间轴。
+        TJS_BEGIN_NATIVE_METHOD_DECL(setLayerTransition)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            const int id = (int)(*param[0]);
+            auto it = gVisual.layers.find(id);
+            if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
+            it->second.transMs = (int)(*param[1]);
+            if (numparams >= 3) {
+                ttstr m(*param[2]);
+                it->second.transMethod = WideToUtf8(m.c_str());
+            }
+            ++gTransReports;
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(setLayerTransition)
 
         // M4r：清空某个层已有的绘制指令（不清图、不清几何）。
         // KAG 的 MessageLayer 每行开头用「全幅 fillRect 透明」当清屏
@@ -2723,6 +2747,7 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        << ",\"textFrames\":" << gTextFrames
        // M16：剧情分段观测面 —— 段数就是「已经喂给 KAG 的句子数」。
        << ",\"scnSegs\":" << gScnSegCount
+       << ",\"transReports\":" << gTransReports
        << ",\"picturedLayers\":" << pictured
        << ",\"picturedInWindow\":" << inWin
        // M12：真游戏的声音从 SE.tjs / BGM.tjs 走 open+play 下来，这里记的是
@@ -2740,6 +2765,11 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
            << ",\"opacity\":" << L.opacity
            << ",\"visible\":" << (L.visible ? "true" : "false")
            << ",\"seq\":" << L.seq;
+        // M22：转场元数据。只在有过渡时下发（每帧重建整段 JSON，别给所有层都加）。
+        if (L.transMs > 0) {
+            js << ",\"transMs\":" << L.transMs
+               << ",\"transMethod\":\"" << JsonEscape(L.transMethod) << "\"";
+        }
         // M3f：把图层的 RGBA 交给平台。UI 侧拿到就能直接建纹理。
         if (L.hasImage()) {
             long long pixels = (long long)L.imgW * (long long)L.imgH;

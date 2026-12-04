@@ -4310,6 +4310,15 @@ static int RunCaseRealScn(const char *dir) {
     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d segs=%d\n",
                 peak, frames, vt, IntField(snap, "scnSegs"));
     const int sp = IntField(snap, "soundPlays");
+    // M22：转场元数据必须真到平台侧（快照里有 transMs 字段）。
+    if (IntField(snap, "transReports") < 1)
+        return Fail("REALSCN: the transition never reached the platform — every "
+                    "scene change would still be a hard cut", j);
+    if (std::string(snap).find("\"transMs\":") == std::string::npos)
+        return Fail("REALSCN: the layer snapshot carries no transMs — iOS has "
+                    "nothing to animate with", j);
+    std::printf("[m2h] REALSCN transReports=%d\n",
+                IntField(snap, "transReports"));
     std::printf("[m2h] REALSCN soundPlays=%d stops=%d lastSound=%s\n",
                 sp, IntField(snap, "soundStops"),
                 StrField(snap, "lastSound").c_str());

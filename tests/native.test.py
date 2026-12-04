@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("setLayerTransition" in _hb14 and "transMs" in _hb14 and
+   "REALSCN: the transition never reached the platform" in _io14,
+   "M22：转场元数据下发 —— bg handler 把 time/trans 交给宿主，层快照带 "
+   "transMs/transMethod（实测 transReports=13），iOS 侧才有得可动画")
+
 ok("saveScnProgress" in _hb14 and "loadScnProgress" in _hb14 and
    "LoadScnIntoCache" in _hb14 and "save/load does not resume" in _io14,
    "M21：剧情进度存档/读档 —— storage + 节点光标落成 __scn_save.txt，"
