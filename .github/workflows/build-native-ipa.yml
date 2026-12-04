@@ -55,6 +55,12 @@ jobs:
       - name: 原生工程静态校验
         run: python3 tests/native.test.py
 
+      # 夹具只有 4 本剧本，真实游戏有 86 本。这个工具用同一份源码现编
+      # engine_cli，把这 4 本真剧本逐本解析一遍：夹具挂了说明解析器退化；
+      # 而有游戏资源的机器可以拿它跑全量（--json 出明细）。
+      - name: 全量剧本冒烟工具（对 4 本真实剧本夹具）
+        run: python3 tools/smoke_scn_dir.py native/Host/fixtures/scn
+
   build:
     name: 在 macOS runner 上编译原生 arm64 App 并打 ipa
     runs-on: macos-14

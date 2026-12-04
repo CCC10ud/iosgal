@@ -2884,6 +2884,18 @@ ok('key_names = [' in _mkscn and
    'name_index = {k: i for i, k in enumerate(key_names)}' in _mkscn and
    'name_ids[name] = base_last   # terminal child id (char 0)' in _mkscn,
    "完整引擎：合成夹具用 key 序号映射字典、terminal 存 name_indexes（匹配语句形态）")
+_smoke = read("tools/smoke_scn_dir.py")
+ok('CATALOGUE = {"scenelist.scn", "charvoice.scn", "classlist.scn"}' in _smoke and
+   'stories = [r for r in rows if not r.get("catalogue")]' in _smoke,
+   "全量冒烟：目录表（scenelist/charvoice/classlist）从剧本成功率里剔除，"
+   "不把索引文件当剧本算失败")
+ok('import verify_native' in _smoke and
+   'cli = verify_native.build(cc, tempfile.mkdtemp(prefix="scnsmoke_"))' in _smoke,
+   "全量冒烟：engine_cli 走 verify_native 的同一份编译链现场编，不另抄一套编译参数")
+ok('for f in files:' in _smoke and
+   'if os.path.getsize(f) < MIN_BYTES:' in _smoke,
+   "全量冒烟：按字节数过掉空壳文件，只对真剧本逐个跑 --scn")
+
 
 # ---- 完整引擎执行第二步：ScnEngine 接进 iOS 桥接层 ----
 _bridge_h = read("ios-native/GalBoxNative/GBEngineBridge.h")
