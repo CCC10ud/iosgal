@@ -4462,6 +4462,8 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     if (!OpenDir(dir, arc)) return Fail("cannot open the REALTITLERUN fixture", NULL);
     if (!GalBoxTJS2Install(&arc, storage, ""))
         return Fail("cannot install the REALTITLERUN fixture", NULL);
+    // M20：保活引擎，标题页那一「点」才推得动（AdvanceTap 需要 retained engine）。
+    GalBoxTJS2SetRetainEngine(1);
     char *j = GalBoxTJS2ExecScript(
         "title_run_probe.tjs",
         // M4i：七位。高→低 —— curStorage=title_real / clearCalls / clearOk /
@@ -4472,10 +4474,25 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
         " + (kag.mainConductor.__titleTags.indexOf(\"clearlayers\") >= 0 ? 1000 : 0)"
         " + (kag.mainConductor.__tagCount > 10 ? 100 : 0)"
         " + (kag.mainConductor.__syshookFallbackHits >= 1 ? 10 : 0)"
-        " + (kag.mainConductor.__syshookFallbackLast != \"\" ? 1 : 0)");
+        " + (kag.mainConductor.__syshookFallbackLast != \"\" ? 1 : 0)"
+        // M20：标题「开始游戏」按钮壳（第八位）。
+        " + (kag.mainConductor._titleBtnReady == 1 ? 10000000 : 0)");
     const std::string fatal = j ? StrField(j, "fatal") : std::string();
     char *snap = (j && (fatal.empty() || fatal == "undefined"))
                  ? GalBoxTJS2VisualSnapshot() : NULL;
+    // M20：点一下标题的「开始游戏」—— 剧情必须真的被拉起来。
+    {
+        char *pr = GalBoxTJS2AdvanceTap();
+        if (pr) GalBoxTJS2Free(pr);
+        char *s2 = GalBoxTJS2VisualSnapshot();
+        const int tf = s2 ? IntField(s2, "textFrames") : -1;
+        if (s2) GalBoxTJS2Free(s2);
+        std::printf("[m2h] REALTITLERUN tap -> textFrames=%d\n", tf);
+        if (tf < 1)
+            return Fail("REALTITLERUN: tapping the title button did not start "
+                        "the story — the first screen has no working entry", j);
+    }
+    GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
     if (!j) return Fail("cannot run the REALTITLERUN probe", NULL);
@@ -4485,10 +4502,10 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     if (IntField(j, "imageDecoded") < 1)
         return Fail("REALTITLERUN: the title background was requested but the "
                     "host never decoded a single PNG", j);
-    if (IntField(j, "probeValue") != 1111111)
+    if (IntField(j, "probeValue") != 11111111)
         return Fail("REALTITLERUN: real title.ks ran but the title page is still "
                     "invisible (no hook fallback render / no decoded image)", j);
-    std::printf("[m2h] REALTITLERUN seven bits = %d (want 1111111)\n",
+    std::printf("[m2h] REALTITLERUN eight bits = %d (want 11111111)\n",
                 IntField(j, "probeValue"));
     // M4l：标题兜底渲染还要真的把 pimg 里的 WEBP 块挂到 base 层。
     // M4m：两块 —— base 拿最大块（背景），另一层拿次大块（logo）。
@@ -4498,6 +4515,10 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     if (!snap)
         return Fail("REALTITLERUN: the visual snapshot could not be taken", j);
     const std::string sj(snap);
+    // M20：按钮壳不仅要建出来，还得真看得见（层可见 + 有字）。
+    if (IntField(snap, "textVisibleOps") < 1)
+        return Fail("REALTITLERUN: the start button was created but its label "
+                    "is not visible — the first screen still has no entry", j);
     if (sj.find("uipsd/cn/title_cn.pimg#0") == std::string::npos)
         return Fail("REALTITLERUN: the base layer is still showing the old PNG "
                     "instead of the largest pimg block", j);

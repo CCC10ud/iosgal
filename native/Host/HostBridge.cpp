@@ -3207,6 +3207,12 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "if((typeof global.kag) != \"undefined\") {\n"
             // M14：剧情分段 —— 点一下就把下一句喂进去（fer 之前 conductor 已经
             // 停在上一句的结尾）。
+            // M20：标题页的「开始游戏」按钮 —— 真机第一屏唯一的入口。
+            " try {"
+            "  if(kag.mainConductor._titleBtnReady == 1"
+            "     && kag.mainConductor._titleBtnPressed == 0)"
+            "   kag.mainConductor._titleBegin();"
+            " } catch(etb) {}\n"
             " var segfed = 0;"
             " try {"
             "  if(kag.mainConductor._scnActive == 1 && kag.mainConductor._scnSegEnd == 0"

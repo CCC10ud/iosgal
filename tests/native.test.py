@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("__titleButton" in _kp14 and "_titleBegin" in _kp14 and
+   "_titleBtnReady == 1" in _hb14 and "the first screen has no working entry" in _io14,
+   "M20：标题按钮壳 —— 真 title.ks 里没有可见按钮（按钮是游戏侧 AGSEventButton "
+   "画的），自己补一个「开始游戏」层；点一下真的拉起 start.ks（textFrames=2）")
+
 ok("trans=" in _se14 and "_transCalls" in _kp14 and
    "kag.mainConductor._transCalls > 5" in _io14,
    "M19：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数，"

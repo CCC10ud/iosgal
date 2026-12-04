@@ -245,6 +245,18 @@ class KAGParser
 	var _voicePlaying = "";
 	var _bgmPlaying = "";
 	// M19：转场观测（换场次数 / 最后一次的时长与方法）。
+	// M20：标题按钮壳。真 title.ks 里没有任何可见按钮 —— 按钮是游戏侧的
+	// AGSEventButton 类画出来的，而那些脚本不在官方核心包里。于是真机第一屏
+	// 是「有背景、有 logo、没入口」。这里自己补一个「开始游戏」按钮块，
+	// 点击后拉起 start.ks（和 sysjump to=game 同样的效果）。
+	var _titleBtnReady = 0;
+	var _titleBtnPressed = 0;
+	var _titleBtnErr = "";
+	var _titleBtnLayer = void;
+	var _titleBtnX = 0;
+	var _titleBtnY = 0;
+	var _titleBtnW = 0;
+	var _titleBtnH = 0;
 	var _transCalls = 0;
 	var _transMs = 0;
 	var _transMethod = "";
@@ -1054,6 +1066,7 @@ class KAGParser
 			// 解 WebP；index=-1 表示「自动挑面积最大的块」，即标题背景板。
 			__tryPimg(e3);
 			__tryPimgLogo();
+			__titleButton();
 			return 1;
 		}
 		catch(e6) { __syshookFallbackErr = "" + e6.message; return 0; }
@@ -1077,6 +1090,48 @@ class KAGParser
 			return 1;
 		}
 		catch(e7) { __pimgErr = "" + e7.message; return 0; }
+	}
+
+	// M20：标题的「开始游戏」按钮。位置固定在窗口底部居中，尺寸固定，
+	// 命中区由宿主在点击时按同一条矩形算 —— 两边用同一组常量，避免
+	// 「画在这儿、点在那儿」。
+	function __titleButton()
+	{
+		if(_titleBtnReady == 1) return 1;
+		try
+		{
+			var bg = this.owner.fore.base;
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			var tw = 220, th = 48;
+			var bx = (bw - tw) / 2;
+			var by = bh - th - 60;
+			var bl = new Layer(this.owner, bg);
+			_titleBtnLayer = bl;
+			bl.setPos(bx, by, tw, th);
+			bl.visible = true;
+			bl.opacity = 255;
+			// 6 = 竖向留白，让 24px 的字不贴顶。
+			bl.drawText(0, 6, "开始游戏", 0xFFFFFF, 255, 0);
+			bl._syncVisual();
+			_titleBtnX = bx; _titleBtnY = by;
+			_titleBtnW = tw; _titleBtnH = th;
+			_titleBtnReady = 1;
+			return 1;
+		}
+		catch(eBtn) { _titleBtnErr = "" + eBtn.message; return 0; }
+	}
+
+	// 玩家在标题页点了一下：拉起剧本。真机 start.ks 第一行就是 [sceneplay]。
+	function _titleBegin()
+	{
+		if(_titleBtnPressed == 1) return 0;
+		_titleBtnPressed = 1;
+		try { kag.process("scenario/start.ks"); }
+		catch(eB2) { _titleBtnErr = "" + eB2.message; }
+		return 1;
 	}
 
 	// M4m：logo 单独一层。真实容器的第二大块就是 logo（442x188），
