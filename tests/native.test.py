@@ -4193,6 +4193,37 @@ ok("textVisibleOps" in _i9_cpp and "REALTEXT after %d taps" in _i9_cpp,
 ok("REALTEXT" in _i9_build,
    "M4p：REALTEXT 进场景循环")
 
+# ---- M27：游戏内菜单（剧情里存/读档）-------------------------------------
+ok("function __menuButton" in kagparser_shim and "function _menuOpenPanel" in kagparser_shim,
+   "M27：剧情界面有菜单按钮与面板（__menuButton / _menuOpenPanel）")
+ok("saveScnProgress(0)" in kagparser_shim and "loadScnProgress(0)" in kagparser_shim,
+   "M27：菜单里的存档/读档真的接了宿主（不是只改界面状态）")
+ok("_menuLoadCursor = rc" in kagparser_shim and "_scnSegEnd = 0" in kagparser_shim,
+   "M27：读档后清段尾并重新起播（否则会沿用上一段的结束标记秒退）")
+ok("menupicked" in _h11 and "mnu" in _h11 and "_menuTap" in _h11,
+   "M27：点击 snippet 认识菜单动作，且菜单动作不推进剧情")
+ok("_menuSaveCursor" in _h11 and "|menu=" in _h11,
+   "M27：诊断串带 |menu= 段（开/按钮/存档数/读档数/光标/错误）")
+ok("RunCaseRealMenu" in _i9_cpp and "REALMENU" in _i9_cpp,
+   "M27：判据 REALMENU 跑真剧情（开菜单→存档→读档回位）")
+
+# ---- M28：事件 CG 差分背景（pimg 命名块）---------------------------------
+ok("TJS_BEGIN_NATIVE_METHOD_DECL(bgPimgBlock)" in _h11,
+   "M28：宿主新增 bgPimgBlock（名字→pimg 命名块）")
+ok("kDirs[] = {" in _h11 and '"evimage/"' in _h11,
+   "M28：先按 evimage/ 等目录找 <base>.pimg，而不是只认同名图片")
+ok("names[k].back()" in _h11,
+   "M28：块号按 pimg 名字表的尾字母选（Aa/Ab…），不靠尺寸猜")
+ok("GalBoxVisual.bgPimgBlock(st)" in kagparser_shim and "loadPimg(layer._gid, ppath, pidx)" in kagparser_shim,
+   "M28：[bg] 在官方 loadImages 之前先问 pimg 命名块，命中就直接铺图")
+ok("if(sch > scv) scv = sch;" in kagparser_shim,
+   "M28：pimg 背景按「铺满窗口、居中裁切」摆放（不留黑边）")
+ok("ev302a.pimg" in _i9_build and 'b"Aa\\x00Ab' in _i9_build,
+   "M28：夹具造出 5 块 ev302a.pimg（名字表 Aa..Ae），与真实容器同构")
+ok("RunCaseRealBgImg" in _i9_cpp and "REALBGIMG" in _i9_cpp
+   and "ev302ab=" in _i9_cpp,
+   "M28：判据 REALBGIMG 走真 .ks 分发，校验 ev302ab 落在第 1 块")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

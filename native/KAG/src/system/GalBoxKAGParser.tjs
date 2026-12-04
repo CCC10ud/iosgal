@@ -1870,6 +1870,46 @@ class KAGParser
 							e2.page = (elm.page === void) ? "fore" : elm.page;
 							e2.layer = (elm.layer === void) ? "base" : elm.layer;
 							var layer = this.owner.getLayerFromElm(e2);
+							// M28：事件 CG 差分。`.scn` 的 "ev302aa" 在 archive 里
+							// 没有同名文件 —— 它是 evimage/ev302a.pimg 的命名块 "Aa"，
+							// 官方 loadImages 只会去找 ev302aa.png 然后静默失败，
+							// 屏幕上就是一段黑。这里先问宿主「这个名字是不是某个
+							// pimg 的命名块」，是就直接透传那一块。
+							var pm = "";
+							try { pm = "" + GalBoxVisual.bgPimgBlock(st); }
+							catch(ePM) { pm = ""; }
+							if(pm != "")
+							{
+								var pbar = pm.indexOf("|");
+								var ppath = pm.substring(0, pbar);
+								var pidx = pm.substring(pbar + 1, pm.length - pbar - 1) * 1;
+								if(GalBoxVisual.loadPimg(layer._gid, ppath, pidx) == 1)
+								{
+									var bw = this.owner.width;
+									var bh = this.owner.height;
+									if(bw <= 0) bw = 1280;
+									if(bh <= 0) bh = 720;
+									var iw = GalBoxVisual.imageWidth(layer._gid);
+									var ih = GalBoxVisual.imageHeight(layer._gid);
+									if(iw > 0 && ih > 0)
+									{
+										// 原版背景是「铺满窗口、居中裁切」，
+										// 缩小时也不许留黑边。
+										var scv = bw / iw;
+										var sch = bh / ih;
+										if(sch > scv) scv = sch;
+										var dw = iw * scv, dh = ih * scv;
+										layer.setPos((bw - dw) / 2, (bh - dh) / 2, dw, dh);
+									}
+									layer.visible = true;
+									layer.opacity = 255;
+									layer._syncVisual();
+									__bgLoads++;
+									__bgW = iw;
+									__bgH = ih;
+									return 0;
+								}
+							}
 							layer.loadImages(elm);
 							// M22：把这次换场要用的过渡告诉平台（宿主只传，不做动画）。
 							if(elm.time !== void && +elm.time > 0)

@@ -4219,6 +4219,66 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M28：事件 CG 差分背景（pimg 命名块） --------------------------------
+// 真实 .scn 里背景写成 "ev302aa"，archive 里只有 evimage/ev302a.pimg，
+// 名字表是 Aa/Ab/Ac/Ad/Ae/Af。官方 loadImages 只会去找 ev302aa.png，
+// 静默失败 → 玩家看到一段黑。这里用一份真 .ks 走真分发，判「块真的选对」。
+static int RunCaseRealBgImg(const char *dir) {
+    const std::string base(dir);
+    // ⚠️ 夹具必须写在我们的临时目录里（别动别的 case 的 first.ks）。
+    std::string ksPath = base + "/scenario/bgpimg.ks";
+    {
+        std::ofstream f(ksPath, std::ios::binary);
+        if (!f.is_open()) return Fail("REALBGIMG: cannot write the .ks fixture", NULL);
+        f << "[bg storage=\"ev302aa\" time=0]\n";
+        f << "[bg storage=\"ev302ab\" time=0]\n";
+        f << "[s]\n";
+    }
+    {
+        std::ofstream f(base + "/bgpimg_probe.tjs", std::ios::binary);
+        if (!f.is_open()) return Fail("REALBGIMG: cannot write the probe", NULL);
+        f << "global.__galboxAutoLoad = 1;\n";
+        f << "global.__galboxAutoAdvance = 1;\n";
+        f << "Scripts.execStorage(\"startup.tjs\");\n";
+        f << "global.__bgErr = \"\";\n";
+        f << "try { kag.process(\"scenario/bgpimg.ks\"); }\n";
+        f << "catch(eBG) { global.__bgErr = \"\" + eBG.message; }\n";
+    }
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALBGIMG fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALBGIMG fixture", NULL);
+    char *j = GalBoxTJS2ExecScript("bgpimg_probe.tjs", "1");
+    char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the REALBGIMG probe", NULL);
+    const std::string err = StrField(j, "scriptError");
+    const std::string fatal = StrField(j, "fatal");
+    if (!fatal.empty()) return Fail(("REALBGIMG threw: " + fatal).c_str(), j);
+    if (!snap) return Fail("REALBGIMG: the visual snapshot could not be taken", j);
+    // 计数器在 ExecScript 的返回串里（快照只带 layers 几何）。
+    const int tries = IntField(j, "bgPimgTries");
+    const int hits = IntField(j, "bgPimgHits");
+    const std::string last = StrField(j, "lastBgPimg");
+    std::printf("[m2h] REALBGIMG tries=%d hits=%d last=%s dec=%d err=%s\n", tries,
+                hits, last.c_str(), IntField(j, "imageDecoded"),
+                StrField(j, "imageError").c_str());
+    if (!err.empty()) std::printf("[m2h] REALBGIMG scriptError: %s\n", err.c_str());
+    if (hits < 2)
+        return Fail("REALBGIMG: an event-CG background (ev302aa) never resolved to a "
+                    "pimg block — the scene would stay black", j);
+    // 块号必须跟着名字后缀走：ab 是第二块（348x356），不是第一块。
+    if (last.find("ev302ab=") != 0 || last.find("|1") == std::string::npos)
+        return Fail(("REALBGIMG: the wrong pimg block was picked for ev302ab: " + last)
+                        .c_str(),
+                    j);
+    GalBoxTJS2SetRetainEngine(0);
+    std::printf("[m2h] REALBGIMG verdict: ev302aa/ab resolved to blocks 0/1 of "
+                "evimage/ev302a.pimg\n");
+    return 0;
+}
+
 // ---- M27：游戏内菜单（剧情里存/读档） ----------------------------------------
 // 复用 REALSCNTAP 的剧情夹具（真 scn005 走 sceneplay → 分段播放），再按玩家的
 // 顺序操作：点几下落字 → 按「菜单」→ 「存档」→ 再点几句 → 「读档」。
@@ -4511,6 +4571,11 @@ static int RunCaseRealScn(const char *dir) {
     const int dec = IntField(j, "imageDecoded");
     std::printf("[m2h] REALSCN imageDecoded=%d imageError=%s\n", dec,
                 StrField(j, "imageError").c_str());
+    // M28：事件 CG 差分背景。scn005 里 ev302aa/ab/ad/ae 在 archive 里没有
+    // 同名文件，它们是 evimage/ev302a.pimg 的命名块。以前这四处整段是黑。
+    std::printf("[m2h] REALSCN bgPimg tries=%d hits=%d last=%s\n",
+                IntField(snap, "bgPimgTries"), IntField(snap, "bgPimgHits"),
+                StrField(snap, "lastBgPimg").c_str());
     if (dec < 1)
         return Fail("REALSCN: the story's background was never decoded — the "
                     "picture would stay black even though the text runs", j);
@@ -5734,6 +5799,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealScnTap(wire) != 0) return 3;
         if (RunCaseRealSelect(wire) != 0) return 3;
         if (RunCaseRealMenu(wire) != 0) return 3;
+        if (RunCaseRealBgImg(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

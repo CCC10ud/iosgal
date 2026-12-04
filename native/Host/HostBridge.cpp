@@ -268,6 +268,11 @@ int gLastTextGid = -1;       // M4o：最近一次写字的层（tap 后据此�
 unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
 unsigned int gPimgBlocksUsed = 0;
+// M28：事件 CG 差分背景。`.scn` 里的 "ev302aa" 在 archive 里没有同名文件，
+// 它是 evimage/ev302a.pimg 里的**命名块** "Aa"。以前这类背景整段是黑的。
+unsigned int gBgPimgTries = 0;
+unsigned int gBgPimgHits = 0;
+std::string gLastBgPimg;
 std::string gLastImageError;
 // M4y：剧情入口。`[sceneplay]` 把一份 .scn 交给 C++ 翻成 KAG 文本，
 // 落成 __scn_play.ks 再由 KAG 自己执行；这几个是它的观测面。
@@ -495,6 +500,9 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"pimgNames\":" + std::to_string(gPimgNames) +
          ",\"pimgBlocks\":" + std::to_string(gPimgBlocksSeen) +
          ",\"pimgUsed\":" + std::to_string(gPimgBlocksUsed) +
+         ",\"bgPimgTries\":" + std::to_string(gBgPimgTries) +
+         ",\"bgPimgHits\":" + std::to_string(gBgPimgHits) +
+         ",\"lastBgPimg\":\"" + JsonEscape(gLastBgPimg.c_str()) + "\"" +
          ",\"imageDecoded\":" + std::to_string(gImagesDecoded) +
          ",\"imageFailures\":" + std::to_string(gImageFailures) +
          ",\"imageError\":\"" + JsonEscape(gLastImageError.c_str()) + "\"" +
@@ -2270,6 +2278,76 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadPimg)
+
+        // M28：事件 CG 差分背景的名字解析。
+        //   `.scn` 写 "ev302aa"，archive 里只有 "evimage/ev302a.pimg"，
+        //   而这份 pimg 的**名字表**是 Aa/Ab/Ac/Ad/Ae/Af，和块一一对应。
+        //   返回 "evimage/ev302a.pimg|3"（块号），查不到返回空串。
+        //   走这条路的前提是不存在同名图片：普通背景（"朝武_自室m"）在这里
+        //   什么也查不到，只多花一次查表。
+        TJS_BEGIN_NATIVE_METHOD_DECL(bgPimgBlock)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string name = WideToUtf8(ttstr(*param[0]).c_str());
+            std::string out;
+            ++gBgPimgTries;
+            galbox::XP3Archive *arc = galbox::host::InstalledArchive();
+            // 真实 .scn 里这两条路都会出现：未解析的图鉴名 "ev302aa"，
+            // 或已经换成 archive 路径的 "bgimage/ev302aa.png"。
+            {
+                size_t sl = name.find_last_of("/\\");
+                if (sl != std::string::npos) name = name.substr(sl + 1);
+                size_t dot = name.find_last_of('.');
+                if (dot != std::string::npos && dot + 1 < name.size())
+                    name = name.substr(0, dot);
+            }
+            if (arc && name.size() >= 2) {
+                const char last = name.back();
+                const bool alpha = (last >= 'a' && last <= 'z') ||
+                                   (last >= 'A' && last <= 'Z');
+                if (alpha) {
+                    const std::string base = name.substr(0, name.size() - 1);
+                    static const char *kDirs[] = {
+                        "evimage/", "bgimage/", "image/", "evimage2/", "bgimage2/"};
+                    for (const char *d : kDirs) {
+                        const std::string path = arc->resolveResource(
+                            std::string(d) + base + ".pimg");
+                        if (path.empty()) continue;
+                        std::vector<unsigned char> bytes;
+                        std::string err;
+                        if (!arc->read(path, bytes, &err)) continue;
+                        std::vector<std::string> names;
+                        std::vector<PimgBlock> blocks;
+                        if (!ParsePimg(bytes, &names, &blocks) || blocks.empty())
+                            continue;
+                        const char want = (char)toupper((unsigned char)last);
+                        int idx = -1;
+                        for (size_t k = 0; k < names.size(); ++k) {
+                            if (names[k].empty()) continue;
+                            if ((char)toupper((unsigned char)names[k].back()) == want) {
+                                idx = (int)k;
+                                break;
+                            }
+                        }
+                        // 名字表缺项时退回「后缀在字母表里的序号」，但只在
+                        // 块数够的情况下 —— 否则会挂出一张不相干的图。
+                        if (idx < 0 && (int)blocks.size() > (last - 'a') &&
+                            last >= 'a' && last <= 'z')
+                            idx = (int)(last - 'a');
+                        if (idx >= 0 && idx < (int)blocks.size() &&
+                            blocks[(size_t)idx].w > 0 && blocks[(size_t)idx].h > 0) {
+                            out = path + "|" + std::to_string(idx);
+                            ++gBgPimgHits;
+                            gLastBgPimg = name + "=" + out;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (result) *result = tTJSVariant(ttstr(out.c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(bgPimgBlock)
 
         // M4v：把任意一份 WebP storage 直接铺到某个层上（真实立绘的每一层
         // 就是一张 WebP —— 见上面的 WebpCanvasSize 注释）。

@@ -1667,6 +1667,33 @@ probe = (
 with open(os.path.join(root, 'parse_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write(probe)
+
+# M28：事件 CG 差分背景的夹具。真 scn005 里写着 bg=ev302aa/ab/ad/ae，
+# archive 里只有 evimage/ev302a.pimg，名字表是 Aa/Ab/Ac/Ad/Ae/Af。
+# 这里照真实尺寸造一份 5 块容器：块号能不能对上，看尺寸就知道。
+import struct as _st
+_names = b"Aa\x00Ab\x00Ac\x00Ad\x00Ae\x00"
+_hdr = bytearray(44)
+_hdr[0:4] = b"PSB\x00"
+_hdr[4:8] = _st.pack("<I", 5)
+_hdr[8:12] = _st.pack("<I", 44)
+_hdr[12:16] = _st.pack("<I", 44)
+_hdr[16:20] = _st.pack("<I", 44)
+_hdr[20:24] = _st.pack("<I", 44)
+_px = 44 + len(_names)
+_hdr[24:28] = _st.pack("<I", _px)
+_hdr[28:32] = _st.pack("<I", 0)
+_hdr[32:36] = _st.pack("<I", 0)
+_blocks = b""
+for _w, _h in ((348, 350), (348, 356), (1779, 1080), (1779, 1080), (1920, 1080)):
+    _chunk = (b"VP8X" + _st.pack("<I", 10) + b"\x02\x00\x00\x00"
+              + (_w - 1).to_bytes(3, "little") + (_h - 1).to_bytes(3, "little"))
+    _riff = b"WEBP" + _chunk
+    _blocks += b"RIFF" + _st.pack("<I", len(_riff)) + _riff
+_ev = os.path.join(root, "evimage")
+os.makedirs(_ev, exist_ok=True)
+with open(os.path.join(_ev, "ev302a.pimg"), "wb") as f:
+    f.write(bytes(_hdr) + _names + _blocks)
 PYSCN
 
   # M2e-59 负向对照：唯一变量是 M2E59 段（解析器本体 + getNextTag 的真解析分支）。
