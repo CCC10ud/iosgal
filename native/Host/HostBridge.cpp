@@ -3793,7 +3793,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " } catch(etb) {}\n"
             " var segfed = 0;"
             " try {"
-            "  if(kag.mainConductor._scnActive == 1 && kag.mainConductor._scnSegEnd == 0"
+            // M36：任何面板打开时剧情必须冻结。原来这一段「只要段没到底就续喂」，
+            // 结果玩家一翻历史，游标就被偷偷往前推一句（历史总行数跟着涨）。
+            "  var _frozen = 0;"
+            "  try { if(kag.mainConductor._histOpen == 1) _frozen = 1;"
+            "    if(kag.mainConductor._slotOpen == 1) _frozen = 1; } catch(efz) {}"
+            "  if(_frozen == 0 && kag.mainConductor._scnActive == 1"
+            "     && kag.mainConductor._scnSegEnd == 0"
             "     && kag.conductor.status != kag.conductor.mRun) {"
             "   var _sn = kag.mainConductor._scnSegPlay();"
             "   if(_sn !== void && _sn > 0) segfed = 1;"

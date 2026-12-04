@@ -4593,6 +4593,40 @@ static int RunCaseRealHist(const char *dir) {
             std::printf("[m2h] REALHIST first line: %s\n", f[3].c_str());
         }
     }
+    // M36：翻页。45 188 句的剧本只看最近 12 行等于没有历史。
+    // 故意不新建 case：这条链路和上面的打开/关闭完全一样，只是多了两次负坐标。
+    {
+        const std::string firstA = (f.size() > 3) ? f[3] : "";
+        const std::string totalA = (f.size() > 2) ? f[2] : "";
+        if (pick(123) != 1)
+            return Fail("REALHIST: the scroll-up tap never reached TJS", NULL);
+        std::string t = GalBoxTJS2LastTap();
+        std::vector<std::string> g;
+        if (!histFields(t, g))
+            return Fail("REALHIST: no |hist= after scrolling up", NULL);
+        if (g[0] != "1")
+            return Fail("REALHIST: scrolling up closed the panel", NULL);
+        if (!totalA.empty() && g[2] != totalA)
+            return Fail("REALHIST: the total line count changed while scrolling", NULL);
+        const std::string firstB = (g.size() > 3) ? g[3] : "";
+        if (firstB == firstA)
+            return Fail("REALHIST: scrolling up showed the same first line — "
+                        "the panel is not paging", NULL);
+        if (pick(124) != 1)
+            return Fail("REALHIST: the scroll-down tap never reached TJS", NULL);
+        t = GalBoxTJS2LastTap();
+        std::vector<std::string> h;
+        if (!histFields(t, h) || h.size() < 4)
+            return Fail("REALHIST: no |hist= after scrolling back", NULL);
+        std::printf("[m2h] REALHIST paging: newest=%s older=%s restored=%s total=%s\n",
+                    firstA.c_str(), firstB.c_str(),
+                    h.size() > 3 ? h[3].c_str() : "?", totalA.c_str());
+        if (h[3] != firstA)
+            return Fail("REALHIST: scrolling back did not restore the newest page", NULL);
+        std::printf("[m2h] REALHIST scroll: newest=%s older=%s back=%s\n",
+                    firstA.c_str(), firstB.c_str(), h[3].c_str());
+    }
+
     // 关掉历史，回到剧情。
     if (pick(115) != 1) return Fail("REALHIST: closing history failed", NULL);
     {

@@ -1362,7 +1362,8 @@ class KAGParser
 	// 不是剧本原文 —— 跳过、快进、选项分叉看到的都一致。
 	function _histOpenPanel()
 	{
-		if(_histOpen == 1) { _histScroll = 0; return 1; }
+		// M36：已经开着就当成「回到最新一页」并重画，不再建第二个层。
+		if(_histOpen == 1) { _histScroll = 0; return _histRender(); }
 		try
 		{
 			var bg = this.owner.fore.base;
@@ -1381,10 +1382,30 @@ class KAGParser
 			l.setPos(_histX, _histY, _histW, _histH);
 			l.visible = true;
 			l.opacity = 240;
-			l.drawText(16, 8, "历史", 0xFFFFFF, 255, 0);
+			_histOpen = 1;
+			return _histRender();
+		}
+		catch(eHp) { _menuErr = "hist:" + eHp.message; return 0; }
+	}
+
+	// M36：把「画哪 12 行」抽出来 —— 翻页时重画同一层，而不是再建一个。
+	// 45 188 句的剧本，只能看最近 12 行等于没有历史。
+	function _histRender()
+	{
+		try
+		{
+			var l = _histLayer;
+			if(l === void || l === null) return 0;
+			try { l.clearOps(); } catch(eC) {}
+			var total = 0;
+			try { total = GalBoxVisual.textLineCount(); } catch(eT) { total = 0; }
 			var rows = 12;
-			var start = total - rows;
+			var start = total - rows - _histScroll * rows;
 			if(start < 0) start = 0;
+			if(start > total) start = 0;
+			l.drawText(16, 8, "历史 " + (start + 1) + "-" + (start + rows) + " / " + total,
+				0xFFFFFF, 255, 0);
+			_histDump = "";
 			var shown = 0;
 			var r = 0;
 			while(r < rows)
@@ -1402,10 +1423,29 @@ class KAGParser
 			_histShown = shown;
 			_histFirst = (shown > 0) ? ("" + GalBoxVisual.textLine(start)) : "";
 			l._syncVisual();
-			_histOpen = 1;
 			return 1;
 		}
-		catch(eHp) { _menuErr = "hist:" + eHp.message; return 0; }
+		catch(eHR) { _menuErr = "histrender:" + eHR.message; return 0; }
+	}
+
+	// dir=1 往更早翻（上），dir=-1 往更新翻（下）。到边界就停在边界。
+	function _histScrollBy(dir)
+	{
+		if(_histOpen != 1) return 0;
+		try
+		{
+			var total = 0;
+			try { total = GalBoxVisual.textLineCount(); } catch(eT2) { total = 0; }
+			var rows = 12;
+			// ⚠️ TJS2 的 `/` 出浮点，`(x) | 0` 会在 double 上抛；整数除必须写 `\`。
+			var maxPage = 0;
+			if(total > rows) maxPage = (total - 1) \ rows;
+			_histScroll = _histScroll + dir;
+			if(_histScroll < 0) _histScroll = 0;
+			if(_histScroll > maxPage) _histScroll = maxPage;
+			return _histRender();
+		}
+		catch(eSB) { _menuErr = "hists:" + eSB.message; return 0; }
 	}
 
 	function _histClose()
@@ -1499,6 +1539,8 @@ class KAGParser
 		if(tag.length > 4 && tag.substring(0, 4) == "slot") return _slotAct(+tag.substring(4, tag.length - 4));
 		if(tag == "histopen") return _histOpenPanel();
 		if(tag == "histclose") return _histClose();
+		if(tag == "histup") return _histScrollBy(1);
+		if(tag == "histdown") return _histScrollBy(-1);
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -1573,6 +1615,12 @@ class KAGParser
 			// M27：110=存档 111=读档 112=返回 113=开/关菜单
 			// M30：114=打开历史 115=关闭历史
 			// M31：116..118 = 存到槽 0/1/2，119..121 = 从槽 0/1/2 读
+			// M36：123 = 历史往上翻（更早），124 = 往下翻（更新）
+			if(pick == 123 || pick == 124)
+			{
+				_tapChoice = (pick == 123) ? "histup" : "histdown";
+				return 1;
+			}
 			// M35：122 = 快进开关（等价于点菜单第 4 行）
 			if(pick == 122)
 			{

@@ -4293,6 +4293,18 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M36：历史面板翻页 ------------------------------------------------
+ok("function _histRender" in kagparser_shim and "function _histScrollBy" in kagparser_shim,
+   "M36：历史面板抽成可重绘的 _histRender + _histScrollBy")
+ok("_histScroll * rows" in kagparser_shim,
+   "M36：起始行由翻页量算，而不是写死「最后 12 行」")
+ok("pick == 123 || pick == 124" in kagparser_shim and "histup" in kagparser_shim,
+   "M36：负坐标 123/124 翻上一页 / 下一页")
+ok("_histOpen == 1) _frozen = 1" in _h11,
+   "M36：面板打开时冻结分段续喂（否则翻历史会把游标偷偷往前推一句）")
+ok("((total - 1) / rows) | 0" not in kagparser_shim,
+   "M36：记住这个坑（TJS2 的 | 在 double 上会抛，整数除写 \\）")
+
 # ---- M31：剧情菜单里的三个存档槽 ---------------------------------------
 ok("function _slotOpenPanel" in kagparser_shim and "function _slotAct" in kagparser_shim,
    "M31：剧情菜单有槽位面板与三槽动作（_slotOpenPanel / _slotAct）")
