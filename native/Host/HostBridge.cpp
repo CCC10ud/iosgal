@@ -1997,12 +1997,48 @@ static bool LoadScnIntoCache(const std::string &storage) {
         // 不是 archive 文件名。XP3Archive::resolveResource 已经验证过
         // bgimage 97/97、fgimage 1793/1793 的裸名→路径映射，直接接上。
         galbox::XP3Archive *arc = galbox::host::InstalledArchive();
-        galbox::ScnResult r =
-            arc ? galbox::scnToKagScript(bytes, 2,
+
+        // M56：原生 .ks 走 KagEngine 直接解析，产出和 .scn 同构的 KagScript。
+        // 之前 KAG 链路的 getNextTag() 其实从不读剧本（M2e-44/45/49 是往队列里
+        // 塞固定假标签的测试桩），所以「第三方 .ks 包能跑」是假象：屏幕上那
+        // 唯一一次 drawText 画的是桩里的 "A"。.ks 必须真的解析成节点，才能被
+        // 现有的播放器/存档/历史/章节复用。
+        bool fromKs = false;
+        if (storage.size() > 3) {
+            std::string tail = storage.substr(storage.size() - 3);
+            for (char &c : tail)
+                c = (char)std::tolower(static_cast<unsigned char>(c));
+            fromKs = (tail == ".ks");
+        }
+        galbox::ScnResult r;
+        if (fromKs) {
+            const std::wstring w = galbox::host::DecodeText(bytes);
+            std::string utf8 = WideToUtf8(w.c_str());
+            if (!utf8.empty() && (unsigned char)utf8[0] == 0xEF) {
+                // 去掉 BOM，parseKag 不认
+                if (utf8.size() > 3 && (unsigned char)utf8[1] == 0xBB &&
+                    (unsigned char)utf8[2] == 0xBF) utf8 = utf8.substr(3);
+            }
+            galbox::KagScript ks = galbox::parseKag(utf8);
+            r.script = ks;
+            r.ok = !ks.nodes.empty();
+            r.sceneCount = r.ok ? 1 : 0;
+            int texts = 0;
+            for (const auto &n2 : ks.nodes)
+                if (n2.type == galbox::KagType::Say ||
+                    n2.type == galbox::KagType::Narr) ++texts;
+            r.textCount = texts;
+            if (!r.ok) r.error = "no-tags";
+            std::fprintf(stderr,
+                         "[host] .ks parsed %s: nodes=%zu labels=%zu texts=%d\n",
+                         storage.c_str(), ks.nodes.size(), ks.labels.size(), texts);
+        } else {
+            r = arc ? galbox::scnToKagScript(bytes, 2,
                       [arc](const std::string &bare) {
                           return arc->resolveResource(bare);
                       })
-                : galbox::scnToKagScript(bytes, 2, nullptr);
+                    : galbox::scnToKagScript(bytes, 2, nullptr);
+        }
         if (!r.ok) {
             gScnPlayError = "scn:" + r.error;
             std::fprintf(stderr, "[host] loadScnScript %s -> %s (%zu bytes)\n",
@@ -2013,7 +2049,7 @@ static bool LoadScnIntoCache(const std::string &storage) {
         // 而 KAG 的 [fg] 要的是 storage 基名（"fgimage/３ムラサメ/ムラサメa"）。
         // 这一步用 SpriteLoader（和 iOS 侧同一条规则）把两者对上；
         // 对不上就保留原名，让 KAG 侧报缺图，而不是静默丢人。
-        if (arc) {
+        if (arc && !fromKs) {
             int imgN = 0, standN = 0;
             std::map<std::string, std::string> lastDress, lastFace;
             for (auto &n : r.script.nodes) {
@@ -2295,6 +2331,9 @@ public:
             gLastTextLayerSize = std::to_string(id) + ":" +
                                  std::to_string(it->second.imgW) + "x" +
                                  std::to_string(it->second.imgH);
+            if (std::getenv("GALBOX_TRACE_TEXT"))
+                std::fprintf(stderr, "[text] layer=%d <%s>\n", id,
+                             op.text.c_str());
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
             // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。
@@ -4299,6 +4338,20 @@ extern "C" char *GalBoxTJS2AdvanceTap(void);
 static std::string gLastTapText;
 
 extern "C" const char *GalBoxTJS2LastTap(void) { return gLastTapText.c_str(); }
+
+// M55：最近一次真正落到消息层上的**文字内容**。
+// textOps 只是「画了几次字」，证明不了画的是剧本里那句话 —— 打印一行
+// 空串也能让 textOps=1。判「能跑别人的包」必须看到原文。
+extern "C" const char *GalBoxTJS2LastText(void) {
+    static std::string s;
+    s.clear();
+    auto it = gVisual.layers.find(gLastTextGid);
+    if (it == gVisual.layers.end()) return s.c_str();
+    for (const auto &op : it->second.ops) {
+        if (op.kind == 1 && !op.text.empty()) s = op.text;
+    }
+    return s.c_str();
+}
 
 // M23：带坐标的一次点击。先让 TJS 判「落在哪个按钮上」，再走同一条推进路径
 // —— 触点语义只在 TJS 里定义一次（矩形常量与画按钮时用的同一组）。

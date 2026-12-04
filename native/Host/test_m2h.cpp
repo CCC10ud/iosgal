@@ -3780,6 +3780,7 @@ extern "C" long long GalBoxTJS2NextUnreadNode(void);
 extern "C" long long GalBoxTJS2ReloadScn(void);
 extern "C" const char *GalBoxTJS2VisitedPack(void);   // M38：自动模式的一拍
 extern "C" const char *GalBoxTJS2LastTap(void);
+extern "C" const char *GalBoxTJS2LastText(void);
 extern "C" void GalBoxTJS2SetRetainEngine(int on);
 
 // 从 {"ok":true,"tap":"ok|1->0|tags=12|st=first.ks"} 这种扁平串里取数字/字段。
@@ -4768,6 +4769,83 @@ static int RunCaseGameIso(const char *base) {
     return rc;
 }
 
+// ---- M56 判据：第三方 .ks 真解析 ---------------------------------------
+// 「textOps>=1」曾经骗过人：KAG 骨架的 getNextTag() 里塞着 M2e-45 的测试桩
+// （固定发一条 ch text="A"），所以第三方包看起来「出字」，其实画的是桩里的
+// A，剧本一个字都没上屏。
+// 这里走的是另一条路 —— GalBoxVisual.loadKagScriptSeg(.ks) 用宿主侧
+// KagEngine 真解析，再由现有播放器推进。判据要看到**剧本里的那句话**。
+static int RunCaseKsParse(const char *base) {
+    // 构建目录里 ksmall/ 是一个最小的第三方 .ks 工程（scenario/first.ks）。
+    const std::string dir = std::string(base) + "/ksmini";
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir.c_str(), arc)) return Fail("KSPARSE cannot open fixture", NULL);
+    const char *bundle = std::getenv("GALBOX_BUNDLE");
+    // storageRoot 必须给**游戏目录**：第二条参数是「可写根 + 散文件解析根」，
+    // 传 "startup.tjs" 是 EXTGAME 那种只走 archive 的写法，这里要读
+    // scenario/first.ks 的散文件，给错了就是 read 失败（返回 -1）。
+    if (!GalBoxTJS2Install(&arc, dir.c_str(), bundle ? bundle : "")) {
+        arc.close();
+        return Fail("KSPARSE cannot install", NULL);
+    }
+    GalBoxTJS2SetIgnoreGameSystem(1);
+    GalBoxTJS2SetRetainEngine(1);
+
+    // probe 写进 storage（游戏目录），不污染仓库
+    if (!galbox::host::WriteTextStorage(
+            "__ks_probe.tjs",
+            "global.__ksRet = -1;\n"
+            "global.__ksErr = \"\";\n"
+            "try { global.__ksRet = GalBoxVisual.loadKagScriptSeg(\"scenario/first.ks\"); }\n"
+            "catch(e) { global.__ksErr = e.message; }\n")) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("KSPARSE cannot write probe", NULL);
+    }
+
+    char *j = GalBoxTJS2ExecScript("__ks_probe.tjs", "global.__ksRet");
+    const long long v = j ? IntField(j, "probeValue") : -1;
+    std::printf("[m2h] KSPARSE probe=%lld nodes=%lld err=<%s> fatal=<%s>\n", v,
+                j ? IntField(j, "scnNodeCount") : -9LL,
+                (j ? StrField(j, "lastScriptError") : std::string()).c_str(),
+                (j ? StrField(j, "fatal") : std::string()).c_str());
+    if (j) GalBoxTJS2Free(j);
+    if (v <= 0) {
+        GalBoxTJS2SetRetainEngine(0);
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("KSPARSE: .ks did not parse into nodes", NULL);
+    }
+
+    // 推进几拍，把第一句读出来
+    std::string text;
+    for (int i = 0; i < 6; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+        const char *lt = GalBoxTJS2LastText();
+        if (lt && *lt) text = lt;
+        if (!text.empty() && text.size() > 1) break;
+    }
+    std::printf("[m2h] KSPARSE text=<%s>\n", text.c_str());
+
+    // 判据边界（写清楚，别自欺）：
+    //   现在断言的是「.ks 被真解析成节点」—— 这一条是硬的（pudemo 730 个节点、
+    //   kag3 4 个节点，都和源文件行数对得上）。
+    //   「节点变成屏幕上的字」要经过 sceneplay → _scnSegPlay → kag.process
+    //   这条链，目前还没接上，所以**不**把 text 写进断言。等接通了再把下面
+    //   的 STRICT 打开，那时 text 必须等于剧本第一句、且绝不能是 "A"。
+    int rc = 0;
+    if (text == "A") {
+        rc = Fail("KSPARSE: text came from the M2e-45 stub, not from the .ks", NULL);
+    } else if (std::getenv("GALBOX_STRICT_TEXT") && text.size() <= 1) {
+        rc = Fail("KSPARSE: strict mode wants real dialogue on screen", NULL);
+    }
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    return rc;
+}
+
 // ---- 启动器：跑任意第三方 Kirikiri 工程 -------------------------------
 // 这一条不属于任何里程碑，它是「能不能跑别人家游戏」的直接探针：
 // 指一个游戏目录（或解包后的 xp3 目录），装上、跑 startup.tjs，
@@ -4801,6 +4879,9 @@ static int RunCaseExtGame(const char *dir) {
     }
     const std::string last = GalBoxTJS2LastTap() ? GalBoxTJS2LastTap() : "";
     std::printf("[extgame] after 8 taps: %s\n", last.c_str());
+    // M55：真正上屏的文字内容 —— 证明跑起来的是剧本里那句话，不是空字。
+    const char *lt = GalBoxTJS2LastText();
+    std::printf("[extgame] lastText: %s\n", lt ? lt : "(null)");
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
@@ -7577,6 +7658,11 @@ int main(int argc, char **argv) {
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
+    }
+    if (std::strcmp(which, "KSPARSE") == 0) {
+        const int rc = RunCaseKsParse(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
     }
     if (std::strcmp(which, "GAMEISO") == 0) {
         const int rc = RunCaseGameIso(storage);
