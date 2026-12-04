@@ -4219,6 +4219,120 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M31：剧情菜单里的三个存档槽 ------------------------------------------
+// M25 的槽 1/2 只在标题页可达。这里按玩家顺序操作：
+//   存槽 1 → 往下播 → 存槽 2 → 再播 → 读槽 2 → 读槽 1
+// 关键判据是「两个槽的光标不同，各自读回各自的位置」——只判「读档成功」
+// 的话，槽位写错（永远写槽 0）也照样过。
+static int RunCaseRealSlot(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALSLOT fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSLOT fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSLOT fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALSLOT story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+    // 读 `|menu=` 的第 5 个字段（存档光标）。
+    auto savedCursor = [](const std::string &t) -> std::string {
+        const size_t p = t.find("|menu=");
+        if (p == std::string::npos) return std::string();
+        std::vector<std::string> f;
+        std::string cur;
+        for (size_t i = p + 6; i < t.size(); ++i) {
+            const char c = t[i];
+            if (c == ',' || c == '|') {
+                f.push_back(cur);
+                cur.clear();
+                if (c == '|') break;
+            } else {
+                cur.push_back(c);
+            }
+        }
+        return f.size() > 4 ? f[4] : std::string();
+    };
+    auto loadedCursor = [](const std::string &t) -> std::string {
+        const size_t p = t.find("|menu=");
+        if (p == std::string::npos) return std::string();
+        std::vector<std::string> f;
+        std::string cur;
+        for (size_t i = p + 6; i < t.size(); ++i) {
+            const char c = t[i];
+            if (c == ',' || c == '|') {
+                f.push_back(cur);
+                cur.clear();
+                if (c == '|') break;
+            } else {
+                cur.push_back(c);
+            }
+        }
+        return f.size() > 5 ? f[5] : std::string();
+    };
+    auto saveTo = [&](int slotPick) {
+        if (pick(113) != 1) return false;
+        if (pick(110) != 1) return false;
+        if (pick(slotPick) != 1) return false;
+        return true;
+    };
+    auto loadFrom = [&](int slotPick) {
+        if (pick(113) != 1) return false;
+        if (pick(111) != 1) return false;
+        if (pick(slotPick) != 1) return false;
+        return true;
+    };
+
+    tap(4);
+    if (!saveTo(117)) return Fail("REALSLOT: could not save to slot 1", NULL);
+    const std::string cur1 = savedCursor(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALSLOT slot1 cursor=%s\n", cur1.c_str());
+    if (cur1.empty() || cur1 == "-1")
+        return Fail("REALSLOT: saving to slot 1 recorded no cursor", NULL);
+
+    tap(6);
+    if (!saveTo(118)) return Fail("REALSLOT: could not save to slot 2", NULL);
+    const std::string cur2 = savedCursor(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALSLOT slot2 cursor=%s\n", cur2.c_str());
+    if (cur2.empty() || cur2 == cur1)
+        return Fail("REALSLOT: slot 2 recorded the same cursor as slot 1 — the slots "
+                    "are not independent", NULL);
+
+    tap(6);
+    if (!loadFrom(121)) return Fail("REALSLOT: could not load from slot 2", NULL);
+    const std::string back2 = loadedCursor(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALSLOT load slot2 -> %s\n", back2.c_str());
+    if (back2 != cur2)
+        return Fail("REALSLOT: loading slot 2 did not return to what slot 2 saved",
+                    NULL);
+
+    if (!loadFrom(120)) return Fail("REALSLOT: could not load from slot 1", NULL);
+    const std::string back1 = loadedCursor(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALSLOT load slot1 -> %s\n", back1.c_str());
+    if (back1 != cur1)
+        return Fail("REALSLOT: loading slot 1 did not return to what slot 1 saved",
+                    NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALSLOT verdict: three slots hold three different positions "
+                "and each reads back its own (slot1=%s slot2=%s)\n",
+                cur1.c_str(), cur2.c_str());
+    return 0;
+}
+
 // ---- M30：对话历史（回想） ------------------------------------------------
 // 玩家读错行/想回看时，原版有「历史」面板。这里的数据源必须是**真读过的
 // 字**（宿主 drawText 逐字攒的），所以判据同时看「行数」和「首行内容」。
@@ -4464,8 +4578,14 @@ static int RunCaseRealMenu(const char *dir) {
             return Fail("REALMENU: pressing the menu button did not open the panel",
                         NULL);
     }
-    // 存档。
+    // 存档：110 = 打开槽面板，116 = 存到槽 0（M31 起菜单里不再只写槽 0）。
     if (pick(110) != 1) return Fail("REALMENU: save tap never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        if (t.find("|slot=1,0,") == std::string::npos)
+            return Fail("REALMENU: [save] did not open the slot picker", NULL);
+    }
+    if (pick(116) != 1) return Fail("REALMENU: slot tap never reached TJS", NULL);
     std::string savedCur;
     {
         const std::string t = lastTap();
@@ -4497,6 +4617,12 @@ static int RunCaseRealMenu(const char *dir) {
     // 读档。
     if (pick(113) != 1) return Fail("REALMENU: second menu tap failed", NULL);
     if (pick(111) != 1) return Fail("REALMENU: load tap never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        if (t.find("|slot=1,1,") == std::string::npos)
+            return Fail("REALMENU: [load] did not open the slot picker", NULL);
+    }
+    if (pick(119) != 1) return Fail("REALMENU: load-slot tap never reached TJS", NULL);
     {
         const std::string t = lastTap();
         std::printf("[m2h] REALMENU load: %s\n", t.c_str());
@@ -5939,6 +6065,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealMenu(wire) != 0) return 3;
         if (RunCaseRealBgImg(wire) != 0) return 3;
         if (RunCaseRealHist(wire) != 0) return 3;
+        if (RunCaseRealSlot(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");

@@ -4196,7 +4196,8 @@ ok("REALTEXT" in _i9_build,
 # ---- M27：游戏内菜单（剧情里存/读档）-------------------------------------
 ok("function __menuButton" in kagparser_shim and "function _menuOpenPanel" in kagparser_shim,
    "M27：剧情界面有菜单按钮与面板（__menuButton / _menuOpenPanel）")
-ok("saveScnProgress(0)" in kagparser_shim and "loadScnProgress(0)" in kagparser_shim,
+ok("GalBoxVisual.saveScnProgress(" in kagparser_shim
+   and "GalBoxVisual.loadScnProgress(" in kagparser_shim,
    "M27：菜单里的存档/读档真的接了宿主（不是只改界面状态）")
 ok("_menuLoadCursor = rc" in kagparser_shim and "_scnSegEnd = 0" in kagparser_shim,
    "M27：读档后清段尾并重新起播（否则会沿用上一段的结束标记秒退）")
@@ -4251,6 +4252,17 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
    "M30：菜单多一项「历史」，负坐标 114/115 可达")
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
+
+# ---- M31：剧情菜单里的三个存档槽 ---------------------------------------
+ok("function _slotOpenPanel" in kagparser_shim and "function _slotAct" in kagparser_shim,
+   "M31：剧情菜单有槽位面板与三槽动作（_slotOpenPanel / _slotAct）")
+ok("pick >= 116 && pick <= 121" in kagparser_shim,
+   "M31：负坐标 116..118 存槽 0/1/2、119..121 读槽 0/1/2")
+ok("GalBoxVisual.hasScnSave(i)" in kagparser_shim,
+   "M31：槽面板会标出哪几个槽已经有存档（空槽也画出来）")
+ok("RunCaseRealSlot" in _i9_cpp and "REALSLOT" in _i9_cpp
+   and "recorded the same cursor" in _i9_cpp,
+   "M31：判据要求两个槽的光标不同、各读回各自的位置")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
