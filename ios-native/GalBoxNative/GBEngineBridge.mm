@@ -123,6 +123,11 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         // 类面，逐类补齐是无底洞），剧本/图片/音频/根目录 Config.tjs 仍是
         // 游戏自己的。见 native/Host/HostStreams.cpp 的 IsSystemPath。
         GalBoxTJS2SetIgnoreGameSystem(1);
+        // M53：一个游戏一个存档目录。key 用包名（去扩展名），清洗在 host 层
+        // 做 —— 包名里什么字符都有（空格、括号、日文），不能直接当路径。
+        NSString *key = [[path lastPathComponent] stringByDeletingPathExtension];
+        if (key.length == 0) key = @"default";
+        GalBoxTJS2SetGameKey([key UTF8String]);
     }
 #endif
     // Now that the archive answers read(), arm the mixer against it.
@@ -562,6 +567,15 @@ static std::string lowerAscii(std::string s) {
     return out;
 #else
     return @{@"ok": @NO, @"reason": @"本包未链接 iOS TJS2（GALBOX_HAS_TJS2 未定义）"};
+#endif
+}
+
++ (NSString *)tjs2GameKey {
+#if defined(GALBOX_HAS_TJS2)
+    const char *k = GalBoxTJS2GameKey();
+    return k ? ([NSString stringWithUTF8String:k] ?: @"") : @"";
+#else
+    return @"";
 #endif
 }
 

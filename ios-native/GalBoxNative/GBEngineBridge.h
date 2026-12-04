@@ -108,6 +108,8 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(diagnose(error:where:));
 + (void)tjs2SetIgnoreGameSystem:(BOOL)on NS_SWIFT_NAME(tjs2SetIgnoreGameSystem(_:));
 + (BOOL)tjs2IgnoreGameSystem NS_SWIFT_NAME(tjs2IgnoreGameSystem());
+// M53：per-game 隔离目录名（当前生效的 key，诊断用）。
++ (NSString *)tjs2GameKey NS_SWIFT_NAME(tjs2GameKey());
 + (void)tjs2SetRetainEngine:(BOOL)on NS_SWIFT_NAME(tjs2SetRetainEngine(_:));
 
 // M3m: one player tap on the KAG playback path. Advances the same retained
