@@ -329,6 +329,10 @@ static std::string ScnNowStamp() {
 long long gScnSlotSaves = 0;   // M25：非 0 槽的存档次数（诊断）
 long long gScnSaveCursor = 0;
 std::string gLastSlotMeta;            // M37：最近一次写 meta 的「时间|摘要」
+// M42：屏幕上现在这张背景的 storage。存档时写进 meta，读档时再画回去 ——
+// 否则读档后玩家盯着一块黑，直到剧本下一次 [bg]。
+std::string gBgShown;
+std::string gRestoreBgName;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
 std::string gLastTextLayerSize = "";  // M24 诊断：最近落字层的 id 与尺寸
@@ -1479,6 +1483,23 @@ static std::string gScnPlayedLine(int want) {
 static bool ReadStorageBytes(const std::string &storage,
                              std::vector<unsigned char> &out,
                              std::string &err);
+static std::string ScnSlotMetaBg(int slot) {
+    std::vector<unsigned char> raw;
+    std::string err;
+    if (!ReadStorageBytes(ScnSlotMetaFile(slot), raw, err) || raw.empty())
+        return std::string();
+    const std::string text(raw.begin(), raw.end());
+    size_t pos = 0;
+    for (int i = 0; i < 3; ++i) {
+        pos = text.find('\n', pos);
+        if (pos == std::string::npos) return std::string();
+        ++pos;
+    }
+    const size_t e = text.find('\n', pos);
+    if (e == std::string::npos) return text.substr(pos);
+    return text.substr(pos, e - pos);
+}
+
 static void ScnSlotMetaParts(int slot, std::string &stamp, std::string &line) {
     stamp.clear();
     line.clear();
@@ -2624,7 +2645,8 @@ public:
                 std::string tail;
                 if (lines > 0) tail = gScnPlayedLine(lines - 1);
                 const std::string meta = ScnNowStamp() + "\n" + tail + "\n" +
-                                         std::to_string((long long)gScnCursor) + "\n";
+                                         std::to_string((long long)gScnCursor) + "\n" +
+                                         gBgShown + "\n";
                 galbox::host::WriteTextStorage(ScnSlotMetaFile(slot), meta);
                 gLastSlotMeta = ScnNowStamp() + "|" + tail;
             }
@@ -2728,6 +2750,30 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(markVisitedTo)
+
+        // M42：TJS 的 bg handler 每画一张背景就报一次。
+        TJS_BEGIN_NATIVE_METHOD_DECL(noteBgShown)
+        {
+            if (numparams >= 1) {
+                ttstr v(*param[0]);
+                gBgShown = WideToUtf8(v.c_str());
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(noteBgShown)
+
+        // M42：读档前问「这个槽存档那一刻屏幕上是哪张背景」。
+        // 空串 = 存档时还没背景（开场/标题），读档就该保持黑的。
+        TJS_BEGIN_NATIVE_METHOD_DECL(restoreBgName)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            gRestoreBgName = ScnSlotMetaBg(slot);
+            if (result) *result = tTJSVariant(Utf8ToWide(gRestoreBgName.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(restoreBgName)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)
         {
@@ -4110,9 +4156,14 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._fontSize"
             "  + \",\" + kag.mainConductor._autoGap"
             // M40：快速存读档（次数/次数/光标）
+            "  + \"|rs=\" + kag.mainConductor._restoreBgAppl"
+            "  + \",\" + kag.mainConductor._restoreBgStorage"
             "  + \"|qs=\" + kag.mainConductor._quickSaves"
             "  + \",\" + kag.mainConductor._quickLoads"
             "  + \",\" + kag.mainConductor._quickCursor;\n"
+            // M42：当前真正画在屏幕上的背景（读档判据要拿它比对）
+            " try { global.__galbox_tap += \"|bgs=\" + kag.mainConductor._lastBgShown; }"
+            " catch(ebgs) { global.__galbox_tap += \"|bgs=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

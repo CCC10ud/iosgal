@@ -427,6 +427,11 @@ class KAGParser
 	var _setGapIdx = 1;
 	// M41：快进被「未读剧情」拦下的次数
 	var _fastStopped = 0;
+	// M42：读档后把背景重新支起来（黑屏读档 = 玩家以为坏了）
+	var _lastBgShown = "";
+	var _restoreBgAppl = 0;
+	var _restoreBgStorage = "";
+	var _restoreErr = "";
 	// M40：快速存读档（专用槽 9）。只记次数与光标，不弹面板。
 	var _quickSaves = 0;
 	var _quickLoads = 0;
@@ -1276,6 +1281,7 @@ class KAGParser
 		// 不清就永远不会再喂段（load 只重建了节点缓存与光标，不知道播放状态）。
 		_scnSegEnd = 0;
 		_scnSegErr = "";
+		try { _restoreVisual(0); } catch(eC3) {}
 		try { return _scnSegPlay(); }
 		catch(eC2) { _titleContinueErr = "" + eC2.message; return 0; }
 	}
@@ -1403,6 +1409,7 @@ class KAGParser
 				_menuLoads = _menuLoads + 1;
 				_quickLoads = _quickLoads + 1;
 				_quickCursor = qr;
+				try { _restoreVisual(9); } catch(eRs2) {}
 				_scnSegEnd = 0;
 				_scnSegErr = "";
 				try { _scnSegPlay(); } catch(eQ3) { _scnSegErr = "qload:" + eQ3.message; }
@@ -1686,6 +1693,29 @@ class KAGParser
 		return 1;
 	}
 
+	// M42：读档只恢复游标，画面得等下一句 [bg] 才回来 —— 中间是一块黑。
+	// 这里把「最近一次真正画上去的背景」重新走一遍官方 bg handler：
+	// 参数、层名、缩放全部一致，不是另写一套画法。
+	function _restoreVisual(slot)
+	{
+		// 恢复的是「存档那一刻」的背景，不是「现在屏幕上」的 —— 读档前屏幕
+		// 往往已经往前走了一段，用 _lastBgShown 会把错误的画面画回去。
+		var st = "";
+		try { st = "" + GalBoxVisual.restoreBgName(slot); } catch(eR0) { st = ""; }
+		if(st == "") { return 0; }
+		if(_restoreBgAppl >= 1 && _restoreBgStorage == st) { return 0; }
+		var e3 = %[];
+		e3.page = "fore";
+		e3.layer = "base";
+		e3.storage = st;
+		e3.time = 0;
+		try { this.handlers["bg"](e3); }
+		catch(eR1) { _restoreErr = "" + eR1.message; return 0; }
+		_restoreBgStorage = st;
+		_restoreBgAppl = _restoreBgAppl + 1;
+		return 1;
+	}
+
 	function _slotAct(i)
 	{
 		if(_slotMode == 0)
@@ -1709,6 +1739,7 @@ class KAGParser
 			_menuLoads = _menuLoads + 1;
 			_menuLoadCursor = rc2;
 			_menuSlot = i;
+			try { _restoreVisual(i); } catch(eRs1) {}
 			_scnSegEnd = 0;
 			_scnSegErr = "";
 			try { _scnSegPlay(); } catch(eSp2) { _scnSegErr = "slot:" + eSp2.message; }
@@ -2331,6 +2362,11 @@ class KAGParser
 						var st = (elm.storage === void) ? "" : elm.storage;
 						__bgCalls++;
 						__bgStorage = st;
+						// M42：真实换场也记一笔 —— 读档要靠它把画面重新支起来。
+						// 记在 conductor 字段上，不碰 global 表：那边缺键返 void，
+						// 对 void 取下标会抛（踩过三次）。
+						try { this._lastBgShown = st; } catch(eBgT) {}
+						try { GalBoxVisual.noteBgShown(st); } catch(eBgN) {}
 						// M19：换场转场。time>0 就走淡入的记一笔，trans= 名字
 						// 也记下来 —— 70 730 次换场以前连「有转场」这件事都没
 						// 传到这里（ScnEngine 转换时把它丢了）。

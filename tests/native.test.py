@@ -4293,6 +4293,14 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M42：读档后把背景重新支起来 ------------------------------------
+ok("noteBgShown" in _h11 and "restoreBgName" in _h11 and "ScnSlotMetaBg" in _h11,
+   "M42：存档写「那一刻的背景」，读档再问回来")
+ok("_restoreVisual" in kagparser_shim,
+   "M42：读档/快读/标题继续三条路都重新走一遍官方 bg handler")
+ok("RunCaseRealRestore" in _i9_cpp and "REALRESTORE" in _i9_cpp,
+   "M42：判据 REALRESTORE 证明读档恢复的是存档那张背景，不是读档前屏幕上那张")
+
 # ---- M41：快进只跳已读（原版 Ctrl 语义） ----------------------------
 ok("nextUnreadNode" in _h11 and "markVisitedTo" in _h11,
    "M41：宿主记录已读并按节点下标回答「游标之后第一句没读过的对白」")

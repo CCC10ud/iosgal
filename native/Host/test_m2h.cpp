@@ -4843,6 +4843,104 @@ static int RunCaseRealQuickSave(const char *dir) {
     return 0;
 }
 
+// ---- M42：读档后把背景重新支起来 ----------------------------------------
+static std::string BgsField(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|bgs=");
+    if (!p) return std::string();
+    std::string cur;
+    for (const char *q = p + 5; *q; ++q) {
+        if (*q == '|' || *q == '"') break;
+        cur.push_back(*q);
+    }
+    return cur;
+}
+
+static std::string RsField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|rs=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 4; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+static int RunCaseRealRestore(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALRESTORE fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALRESTORE fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALRESTORE fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALRESTORE story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    // 先读到「屏幕上有一张背景」为止
+    std::string bgA;
+    for (int i = 0; i < 30 && bgA.empty(); ++i) {
+        tap(1);
+        bgA = BgsField(GalBoxTJS2LastTap());
+    }
+    if (bgA.empty())
+        return Fail("REALRESTORE: the story never put a background on screen", NULL);
+    std::printf("[m2h] REALRESTORE background at save time = %s\n", bgA.c_str());
+
+    if (pick(130) != 1) return Fail("REALRESTORE: quick save failed", NULL);
+    // 往后读，等背景换掉 —— 这样「读档回来」才和「留在原地」有区别
+    std::string bgB = bgA;
+    for (int i = 0; i < 40 && bgB == bgA; ++i) {
+        tap(1);
+        bgB = BgsField(GalBoxTJS2LastTap());
+        if (bgB.empty()) bgB = bgA;
+    }
+    std::printf("[m2h] REALRESTORE background after reading on = %s\n", bgB.c_str());
+
+    if (pick(131) != 1) return Fail("REALRESTORE: quick load failed", NULL);
+    const std::string appl = RsField(GalBoxTJS2LastTap(), 0);
+    const std::string rsStorage = RsField(GalBoxTJS2LastTap(), 1);
+    const std::string bgAfter = BgsField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALRESTORE after load: applied=%s restored=%s onscreen=%s\n",
+                appl.c_str(), rsStorage.c_str(), bgAfter.c_str());
+    if (atoll(appl.c_str()) < 1)
+        return Fail("REALRESTORE: loading a save never re-applied the background — "
+                    "the player stares at a black screen until the next [bg]", NULL);
+    // 恢复的必须是「存档那一刻」那张（bgA），不是读档前屏幕上那张（bgB）。
+    if (rsStorage != bgA)
+        return Fail("REALRESTORE: loading repainted the wrong background — it used the "
+                    "one that happened to be on screen before the load, not the saved one",
+                    NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALRESTORE verdict: a save load repaints the background "
+                "(was %s, drifted to %s, came back to %s)\n",
+                bgA.c_str(), bgB.c_str(), bgAfter.c_str());
+    return 0;
+}
+
 // ---- M41：快进只跳已读（原版 Ctrl 语义） --------------------------------
 static int RunCaseRealUnread(const char *dir) {
     if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
@@ -6700,6 +6798,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealSet(wire) != 0) return 3;
         if (RunCaseRealQuickSave(wire) != 0) return 3;
         if (RunCaseRealUnread(wire) != 0) return 3;
+        if (RunCaseRealRestore(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
