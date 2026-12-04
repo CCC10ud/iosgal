@@ -257,6 +257,14 @@ class KAGParser
 	var _titleBtnY = 0;
 	var _titleBtnW = 0;
 	var _titleBtnH = 0;
+	// M23：第二个按钮「继续游戏」（只在有存档时存在）+ 点击落到哪个按钮。
+	// 触点语义只能在 TJS 里定义一次 —— 画按钮和判命中必须用同一组矩形。
+	var _titleBtn2Ready = 0;
+	var _titleBtn2Layer = void;
+	var _titleBtn2Y = 0;
+	var _tapChoice = "";
+	var _titleContinueCalls = 0;
+	var _titleContinueErr = "";
 	var _transCalls = 0;
 	var _transMs = 0;
 	var _transMethod = "";
@@ -1107,7 +1115,8 @@ class KAGParser
 			if(bh <= 0) bh = bg.height;
 			var tw = 220, th = 48;
 			var bx = (bw - tw) / 2;
-			var by = bh - th - 60;
+			// M23：两个按钮纵向排开（继续在下面），间距 12。
+			var by = bh - th - 100;
 			var bl = new Layer(this.owner, bg);
 			_titleBtnLayer = bl;
 			bl.setPos(bx, by, tw, th);
@@ -1119,9 +1128,88 @@ class KAGParser
 			_titleBtnX = bx; _titleBtnY = by;
 			_titleBtnW = tw; _titleBtnH = th;
 			_titleBtnReady = 1;
+			__titleButton2(bg, bw, bh, tw, th);
 			return 1;
 		}
 		catch(eBtn) { _titleBtnErr = "" + eBtn.message; return 0; }
+	}
+
+	// M23「继续游戏」：没有存档就不画（玩家点了也没东西可读，比画一个死按钮好）。
+	function __titleButton2(bg, bw, bh, tw, th)
+	{
+		if(_titleBtn2Ready == 1) return 1;
+		try
+		{
+			var has = 0;
+			try { has = GalBoxVisual.hasScnSave(); } catch(eH) { has = 0; }
+			if(has != 1) return 0;
+			var bx2 = (bw - tw) / 2;
+			var by2 = bh - th - 40;
+			var b2 = new Layer(this.owner, bg);
+			_titleBtn2Layer = b2;
+			b2.setPos(bx2, by2, tw, th);
+			b2.visible = true;
+			b2.opacity = 255;
+			b2.drawText(0, 6, "继续游戏", 0xFFFFFF, 255, 0);
+			b2._syncVisual();
+			_titleBtn2Y = by2;
+			_titleBtn2Ready = 1;
+			return 1;
+		}
+		catch(eBtn2) { _titleBtnErr = "" + eBtn2.message; return 0; }
+	}
+
+	// 点「继续游戏」：读档 → 重新解析剧本 → 光标拨回存档点 → 继续分段播放。
+	function _titleContinue()
+	{
+		if(_titleBtnPressed == 1) return 0;
+		var rc = -1;
+		try { rc = GalBoxVisual.loadScnProgress(); } catch(eC0) { rc = -1; }
+		try { _titleContinueCalls = _titleContinueCalls + 1; } catch(eC1) {}
+		// loadScnProgress 返回的是**光标位置**（不在 1/0 的语义里，<0 才是失败）。
+		if(rc < 0) { _titleContinueErr = "load:" + rc; return 0; }
+		_titleBtnPressed = 1;
+		_scnActive = 1;
+		// 读档后是一条**新的播放循环**：上一轮可能已经播到 _scnSegEnd=1，
+		// 不清就永远不会再喂段（load 只重建了节点缓存与光标，不知道播放状态）。
+		_scnSegEnd = 0;
+		_scnSegErr = "";
+		try { return _scnSegPlay(); }
+		catch(eC2) { _titleContinueErr = "" + eC2.message; return 0; }
+	}
+
+	// M23：一次带坐标的点击。x/y 为窗口坐标；负坐标表示「按序号点」
+	// （-1 = 继续、-2 = 开始），给测试和键盘走同一条语义。
+	function _tapAt(x, y)
+	{
+		_tapChoice = "";
+		if(x < 0 && y < 0)
+		{
+			var pick = -x - 1;
+			if(pick == 1 && _titleBtn2Ready == 1) _tapChoice = "continue";
+			else if(pick == 0) _tapChoice = "begin";
+			return 1;
+		}
+		if(_titleBtn2Ready == 1)
+		{
+			var w2 = _titleBtnW, h2 = _titleBtnH;
+			var x2 = (this.owner.width - w2) / 2;
+			if(x >= x2 && x <= x2 + w2 && y >= _titleBtn2Y && y <= _titleBtn2Y + h2)
+			{
+				_tapChoice = "continue";
+				return 1;
+			}
+		}
+		if(_titleBtnReady == 1)
+		{
+			if(x >= _titleBtnX && x <= _titleBtnX + _titleBtnW
+				&& y >= _titleBtnY && y <= _titleBtnY + _titleBtnH)
+			{
+				_tapChoice = "begin";
+				return 1;
+			}
+		}
+		return 0;
 	}
 
 	// 玩家在标题页点了一下：拉起剧本。真机 start.ks 第一行就是 [sceneplay]。

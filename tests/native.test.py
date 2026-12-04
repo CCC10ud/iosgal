@@ -3593,15 +3593,23 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("hasScnSave" in _hb14 and "seekScnCursor" in _hb14 and
+   "_titleContinue" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "_tapAt" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "REALSCNTAP: the resume chain is broken" in _io14,
+   "M23：标题页「继续游戏」—— 存档读得到、读档后能续播（seekScnCursor 造中途"
+   "存档，实测 1e6 位编码 73 全绿）")
+
 ok("setLayerTransition" in _hb14 and "transMs" in _hb14 and
    "REALSCN: the transition never reached the platform" in _io14,
    "M22：转场元数据下发 —— bg handler 把 time/trans 交给宿主，层快照带 "
    "transMs/transMethod（实测 transReports=13），iOS 侧才有得可动画")
 
 ok("saveScnProgress" in _hb14 and "loadScnProgress" in _hb14 and
-   "LoadScnIntoCache" in _hb14 and "save/load does not resume" in _io14,
+   "LoadScnIntoCache" in _hb14 and "__scn_save.txt" in _hb14 and
+   "seekScnCursor" in read("tools/build_tjs2_test.sh"),
    "M21：剧情进度存档/读档 —— storage + 节点光标落成 __scn_save.txt，"
-   "读档复用同一条解析路径；判据要求读回的光标与存档时一致（111 位）")
+   "读档复用同一条解析路径（M23 起判据并入标题页续播链，实测 73 位全绿）")
 
 ok("__titleButton" in _kp14 and "_titleBegin" in _kp14 and
    "_titleBtnReady == 1" in _hb14 and "the first screen has no working entry" in _io14,

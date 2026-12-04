@@ -4124,9 +4124,16 @@ static int RunCaseRealScnTap(const char *dir) {
                                    "(global.__scnExc == \"\" ? 1 : 0) * 10000"
                                    " + GalBoxVisual.scnSegCount()"
                                    // M21：存档/读档自检位。
-                                   " + (global.__svOk == 1 ? 100000000 : 0)"
+                                   // M23：把「继续游戏」三件前提压进 1e8 位
+                                   // （0~7 编码）：存档成功 / 存档读得到 /
+                                   // 读档后续播真的又喂了一段。
+                                   " + ((global.__svOk == 1 ? 1 : 0)"
+                                   "    + (global.__hasSv == 1 ? 2 : 0)"
+                                   "    + (global.__tcRet > 0 ? 4 : 0)"
+                                   "    + (global.__tcErr == \"\" ? 8 : 0)"
+                                   "    + (kag.mainConductor._scnSegErr == \"\" ? 16 : 0)) * 1000000"
                                    " + (global.__ldRet == global.__svC1 ? 10000000 : 0)"
-                                   " + (global.__svC3 == global.__svC1 ? 1000000 : 0)");
+                                   " + (global.__svC3 == global.__svC1 ? 32000000 : 0)");
     if (!j) {
         GalBoxTJS2Uninstall();
         arc.close();
@@ -4137,9 +4144,14 @@ static int RunCaseRealScnTap(const char *dir) {
                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
                 IntField(j, "probeValue") / 1000000);
     // M21：存档必须写成功、读回来的光标必须落在同一处。
-    if ((IntField(j, "probeValue") / 1000000) != 111)
-        return Fail("REALSCNTAP: save/load does not resume where it left off — "
-                    "a player who quits would start the story over", j);
+    // M23：再加上「继续游戏」链 —— 存档文件读得到，且读档后能续播。
+    // 1e6 位编码：存档成功(1) + 存档读得到(2) + 续播(4) + 无异常(8)
+    //            + 分段无错(16) + 读档后光标回到同处(32)，再到 1e7 位是
+    //            load 返回值等于存档光标(10) —— 全绿 = 73。
+    if ((IntField(j, "probeValue") / 1000000) != 73)
+        return Fail("REALSCNTAP: the resume chain is broken — a saved story "
+                    "cannot be picked up from the title screen", j);
+
     GalBoxTJS2Free(j);
     if (!fatal.empty()) {
         GalBoxTJS2Uninstall();

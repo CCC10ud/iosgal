@@ -2279,6 +2279,34 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(saveScnProgress)
 
+        // M23：标题页要不要画「继续游戏」取决于有没有存档。
+        TJS_BEGIN_NATIVE_METHOD_DECL(hasScnSave)
+        {
+            std::vector<unsigned char> raw;
+            std::string err;
+            const bool okRead = ReadStorageBytes("__scn_save.txt", raw, err);
+            if (result) *result = tTJSVariant((tjs_int)((okRead && !raw.empty()) ? 1 : 0));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(hasScnSave)
+
+        // M23：把光标拨到第 n 个节点（存档槽/进度条/快进都要它）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(seekScnCursor)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            const long long n = (long long)(tjs_int)(*param[0]);
+            if (gScnNodes.empty()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            if (n < 0) gScnCursor = 0;
+            else if (n > (long long)gScnNodes.size()) gScnCursor = (long long)gScnNodes.size();
+            else gScnCursor = n;
+            if (result) *result = tTJSVariant((tjs_int)gScnCursor);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(seekScnCursor)
+
         // 读档：重新解析剧本（节点缓存要重建），然后把光标拨回存档点 ——
         // 下一次 loadScnScriptSeg 就从那一句继续。
         TJS_BEGIN_NATIVE_METHOD_DECL(loadScnProgress)
@@ -3294,6 +3322,28 @@ extern "C" void GalBoxTJS2SetRetainEngine(int on) {
     if (!gRetainEngineAfterExec) ReleaseRetainedEngine();
 }
 
+extern "C" char *GalBoxTJS2AdvanceTap(void);
+
+// M23：带坐标的一次点击。先让 TJS 判「落在哪个按钮上」，再走同一条推进路径
+// —— 触点语义只在 TJS 里定义一次（矩形常量与画按钮时用的同一组）。
+extern "C" int GalBoxTJS2TapAt(double x, double y) {
+    if (!gRetainedEngine) return 0;
+    std::ostringstream os;
+    os << "try { kag.mainConductor._tapChoice = \"\";"
+       << " kag.mainConductor._tapAt(" << x << "," << y << "); }"
+       << " catch(eta) { kag.mainConductor._titleBtnErr = \"\" + eta.message; }";
+    std::string body = os.str();
+    std::wstring w = Utf8ToWide(body.c_str());
+    try {
+        gRetainedEngine->ExecScript(w.c_str(), NULL, NULL, TJS_W("m23-tapat"), 0);
+    } catch (...) {
+        CaptureCurrentException();
+        return 0;
+    }
+    GalBoxTJS2AdvanceTap();
+    return 1;
+}
+
 extern "C" char *GalBoxTJS2AdvanceTap(void) {
     if (!gRetainedEngine) {
         static const char *kNone = "{\"ok\":false,\"reason\":\"no retained engine\"}";
@@ -3309,8 +3359,14 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // M20：标题页的「开始游戏」按钮 —— 真机第一屏唯一的入口。
             " try {"
             "  if(kag.mainConductor._titleBtnReady == 1"
-            "     && kag.mainConductor._titleBtnPressed == 0)"
-            "   kag.mainConductor._titleBegin();"
+            "     && kag.mainConductor._titleBtnPressed == 0) {"
+            // M23：按哪个按钮由 _tapAt(x,y) 事先写进 _tapChoice；没坐标的
+            // 老接口（真机点屏任意处）默认「开始游戏」。
+            "   var _tc = kag.mainConductor._tapChoice;"
+            "   kag.mainConductor._tapChoice = \"\";"
+            "   if(_tc == \"continue\") kag.mainConductor._titleContinue();"
+            "   else kag.mainConductor._titleBegin();"
+            "  }"
             " } catch(etb) {}\n"
             " var segfed = 0;"
             " try {"

@@ -1934,11 +1934,22 @@ with open(os.path.join(root, 'scn_tap_probe.tjs'), 'w',
             'catch(e0) { global.__scnExc = "" + e0.message; }\n'
             # M21：存档 / 读档自检。播了开头几句之后存一次，读回来光标要
             # 落在同一处（否则读档等于从头开始）。
+            # M23：先拨到中途再存档 —— 否则「存档」发生在播完之后，
+            # 读档即末尾，根本无从续播（这条曾经把 continue 误判成坏的）。
+            'try { GalBoxVisual.seekScnCursor(100); } catch(eSk) {}\n'
             'global.__svC1 = GalBoxVisual.scnSegCursor();\n'
             'global.__svOk = GalBoxVisual.saveScnProgress();\n'
             'global.__svC2 = GalBoxVisual.scnSegCursor();\n'
             'global.__ldRet = GalBoxVisual.loadScnProgress();\n'
-            'global.__svC3 = GalBoxVisual.scnSegCursor();\n')
+            'global.__svC3 = GalBoxVisual.scnSegCursor();\n'
+            # M23：标题页「继续游戏」的两件前提 —— 存档文件读得到，
+            # 读档之后能直接续播（_titleContinue 走 loadScnProgress ->
+            # 光标拨回 -> _scnSegPlay 再喂一段）。
+            'global.__hasSv = GalBoxVisual.hasScnSave();\n'
+            'global.__tcRet = 0;\n'
+            'global.__tcErr = "";\n'
+            'try { global.__tcRet = kag.mainConductor._titleContinue(); }\n'
+            'catch(eTC) { global.__tcErr = "" + eTC.message; }\n')
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[sceneplay storage="scn/scn005.scn"]\n[s]\n')
