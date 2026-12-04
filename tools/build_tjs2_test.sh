@@ -1917,7 +1917,7 @@ with open(os.path.join(root, 'sprite_probe.tjs'), 'w',
 # （181 句对白，中文版），让 [sceneplay] 把控制权真的交出去。
 _scndir = os.path.join(root, 'scn')
 os.makedirs(_scndir, exist_ok=True)
-for _nm in ('scn005.scn', 'scn011.scn', 'scn512.scn'):
+for _nm in ('scn005.scn', 'scn011.scn', 'scn512.scn', 'scn001.scn'):
     _scnsrc = os.path.join(_ro, 'native', 'Host', 'fixtures', 'scn', _nm)
     if os.path.exists(_scnsrc):
         shutil.copyfile(_scnsrc, os.path.join(_scndir, _nm))
@@ -2024,6 +2024,18 @@ if True:
     with open(os.path.join(root, 'scenario', 'start_c.ks'), 'w',
               encoding='cp932', newline='') as f:
         f.write('[sceneplay storage="scn/scn512.scn"]\n[s]\n')
+    # M32：带选项的剧本（001 有 2 个 Choice 节点），验「真剧本里的选项能点」。
+    with open(os.path.join(root, 'scenario', 'start_d.ks'), 'w',
+              encoding='cp932', newline='') as f:
+        f.write('[sceneplay storage="scn/scn001.scn"]\n[s]\n')
+    with open(os.path.join(root, 'scn_d_probe.tjs'), 'w',
+              encoding='utf-8', newline='') as f:
+        f.write('global.__galboxAutoLoad = 1;\n'
+                'global.__galboxAutoAdvance = 1;\n'
+                'Scripts.execStorage("startup.tjs");\n'
+                'global.__scnDExc = "";\n'
+                'try { kag.process("scenario/start_d.ks"); }\n'
+                'catch(eDD) { global.__scnDExc = "" + eDD.message; }\n')
 with open(os.path.join(root, 'scn_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write('global.__galboxAutoLoad = 1;\n'

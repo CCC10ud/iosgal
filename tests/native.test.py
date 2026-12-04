@@ -4264,6 +4264,18 @@ ok("RunCaseRealSlot" in _i9_cpp and "REALSLOT" in _i9_cpp
    and "recorded the same cursor" in _i9_cpp,
    "M31：判据要求两个槽的光标不同、各读回各自的位置")
 
+# ---- M32：真剧本里的选项能点 -------------------------------------------
+ok(os.path.exists(os.path.join(ROOT, "native/Host/fixtures/scn", "scn001.scn"))
+   and os.path.getsize(os.path.join(ROOT, "native/Host/fixtures/scn", "scn001.scn"))
+   > 2000000,
+   "M32：夹具里有一本**带选项**的真剧本（scn001，2 个 Choice）")
+ok("start_d.ks" in _i9_build and "scn_d_probe.tjs" in _i9_build,
+   "M32：另起 start_d.ks 让 [sceneplay] 播这本剧本")
+ok("RunCaseRealScnSel" in _i9_cpp and "REALSCNSEL" in _i9_cpp,
+   "M32：判据 REALSCNSEL 一路点到选项菜单出现")
+ok("scnChoose did not find the option's target label" in _i9_cpp,
+   "M32：选完必须真的查到目标标签（不是只把菜单关掉）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

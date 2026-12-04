@@ -4219,6 +4219,97 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M32：真剧本里的选项能点（scn001 有两个 Choice 节点） ------------------
+// M26 只在手工 seltest.ks 上验过。真实剧本的选项长在几百个对白节点之间，
+// 要一路点到它出现，选完还得能接着播。
+static int RunCaseRealScnSel(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_d_probe.tjs"))
+        return Fail("REALSCNSEL fixture missing scn_d_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSCNSEL fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSCNSEL fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_d_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALSCNSEL scenario probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+
+    auto parseSel = [](const std::string &t, std::vector<std::string> &f) {
+        f.clear();
+        const size_t p = t.find("|sel=");
+        if (p == std::string::npos) return false;
+        std::string cur;
+        for (size_t i = p + 5; i < t.size(); ++i) {
+            const char c = t[i];
+            if (c == ',' || c == '|') {
+                f.push_back(cur);
+                cur.clear();
+                if (c == '|') break;
+            } else {
+                cur.push_back(c);
+            }
+        }
+        return f.size() >= 3;
+    };
+
+    // 一路点到选项菜单出现（真实剧本里选项来得比较晚）。
+    std::vector<std::string> f;
+    bool menuUp = false;
+    int taps = 0;
+    for (; taps < 600; ++taps) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+        if (parseSel(GalBoxTJS2LastTap(), f) && f.size() > 1 && !f[1].empty() &&
+            std::atoi(f[1].c_str()) >= 2) {
+            menuUp = true;
+            break;
+        }
+    }
+    std::printf("[m2h] REALSCNSEL menu after %d taps: sel=%s\n", taps,
+                GalBoxTJS2LastTap());
+    if (!menuUp)
+        return Fail("REALSCNSEL: the real scenario's choice menu never appeared",
+                    NULL);
+    const int opts = std::atoi(f[1].c_str());
+    const int groups = std::atoi(f[0].c_str());
+    if (groups < 1)
+        return Fail("REALSCNSEL: the menu appeared but no argument group was loaded",
+                    NULL);
+
+    // 选第一项：跳标签 + 续播。
+    const std::string before = GalBoxTJS2LastTap();
+    const size_t segp = before.find("|seg=");
+    const std::string segBefore =
+        segp == std::string::npos ? "" : before.substr(segp + 5, 12);
+    if (GalBoxTJS2TapAt(-101.0, -1.0) != 1)
+        return Fail("REALSCNSEL: the option tap never reached TJS", NULL);
+    const std::string after = GalBoxTJS2LastTap();
+    std::printf("[m2h] REALSCNSEL after pick: %s\n", after.c_str());
+    std::vector<std::string> f2;
+    if (!parseSel(after, f2)) return Fail("REALSCNSEL: no |sel= after picking", NULL);
+    if (f2.size() < 5 || f2[2] != "1")
+        return Fail("REALSCNSEL: the option was never recorded as picked", NULL);
+    const int jump = std::atoi(f2[4].c_str());
+    if (jump < 0)
+        return Fail("REALSCNSEL: scnChoose did not find the option's target label",
+                    NULL);
+    if (f2.size() > 7 && !f2[7].empty())
+        return Fail(("REALSCNSEL: select handler reported an error: " + f2[7]).c_str(),
+                    NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALSCNSEL verdict: a real scenario's %d options appeared "
+                "after %d taps, picking one jumped to node %d\n",
+                opts, taps, jump);
+    return 0;
+}
+
 // ---- M31：剧情菜单里的三个存档槽 ------------------------------------------
 // M25 的槽 1/2 只在标题页可达。这里按玩家顺序操作：
 //   存槽 1 → 往下播 → 存槽 2 → 再播 → 读槽 2 → 读槽 1
@@ -6066,6 +6157,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealBgImg(wire) != 0) return 3;
         if (RunCaseRealHist(wire) != 0) return 3;
         if (RunCaseRealSlot(wire) != 0) return 3;
+        if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
