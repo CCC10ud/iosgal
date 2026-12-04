@@ -112,6 +112,10 @@ class Window
 	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
 	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
 	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
+	//
+	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
+	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
+	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
 	function setInnerSize(w, h) { width = w; height = h; }
 	function add(child) { children.add(child); return child; }
 
@@ -125,3 +129,41 @@ class Window
 	// ---- 图层（占位） ----
 	function createLayer(w, h, type) {}
 }
+
+// ---- [GalBox M34] 用官方 override 扩展点还原「原版画面尺寸」 ----
+// 官方 KAG3 的 Config.~new 是给 640x480 的模板（;mw = 640-32 /
+// ;mh = 480-32），而本作真机是 1280x720。游戏自己的 main/Config.tjs 里
+// 写得很清楚：
+//     ;scWidth = 1280;   ;scHeight = 720;
+//     ;mw = 800-32;      ;mh = 200-32;
+//     ;ml = (window.scWidth - mw) \2;
+//     ;mt = window.scHeight - mh - 16;
+// 但那份 Config 是 KAGEX 语法（满篇 `@set (...)` 指令），官方 KAG3 的
+// Initialize 解析不了，直接塞进去会在 `@set` 那行编译失败。
+//
+// 官方在 MainWindow.tjs:274 和 MessageLayer.tjs:499 都留了
+// `*_config_override` 扩展点（`incontextof this`，在 _config 之后调用），
+// 这里就用它把上面三组数值原样落进去 —— original/ 里一行官方脚本不改，
+// 排版却和原版一致：文字在 768 宽里折行（不是 608），消息框居中贴底
+// （left=256, top=536），而不是贴在左上角。
+global.KAGWindow_config_override = function () {
+	try {
+		scWidth = System.screenWidth;
+		scHeight = System.screenHeight;
+	} catch (e) {
+	}
+};
+
+global.MessageLayer_config_override = function () {
+	try {
+		mw = 800 - 32;   // 768
+		mh = 200 - 32;   // 168
+		ml = (window.scWidth - mw) \ 2;
+		mt = window.scHeight - mh - 16;
+	} catch (e) {
+		mw = 800 - 32;
+		mh = 200 - 32;
+		ml = 16;
+		mt = 16;
+	}
+};

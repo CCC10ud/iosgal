@@ -2895,6 +2895,20 @@ ok('import verify_native' in _smoke and
 ok('for f in files:' in _smoke and
    'if os.path.getsize(f) < MIN_BYTES:' in _smoke,
    "全量冒烟：按字节数过掉空壳文件，只对真剧本逐个跑 --scn")
+# ---- M34：画面尺寸对齐游戏真值（768x168，不是官方模板的 608x448） ----
+_gwin = read("native/KAG/src/system/GalBoxWindow.tjs")
+_m2hsrc = read("native/Host/test_m2h.cpp")
+ok('global.MessageLayer_config_override = function ()' in _gwin and
+   'global.KAGWindow_config_override = function ()' in _gwin,
+   "M34：用官方 *_config_override 扩展点落版面（MainWindow.tjs:274 / "
+   "MessageLayer.tjs:499），original/ 里一行官方脚本不改")
+ok('mw = 800 - 32;' in _gwin and 'ml = (window.scWidth - mw) \\ 2;' in _gwin and
+   'mt = window.scHeight - mh - 16;' in _gwin,
+   "M34：消息层 768x168、水平居中贴底 —— 照抄游戏 main/Config.tjs 的 "
+   ";mw = 800-32 / ;ml = (window.scWidth-mw)\\2 / ;mt = window.scHeight-mh-16")
+ok('tapNow.find("mw=768,mh=168")' in _m2hsrc and
+   'the message layer is not the game\'s 768x168' in _m2hsrc,
+   "M34：REALSCNTAP 守门 —— 版面必须是 768x168，退回 608x448 就红")
 
 
 # ---- 完整引擎执行第二步：ScnEngine 接进 iOS 桥接层 ----
@@ -3524,9 +3538,9 @@ ok("__fgLayerId" in _p3 and "webpExists" in _p3 and "no-picks" in _p3 and
    "webpExists" in read("native/Host/HostBridge.cpp"),
    "M6：剧情立绘选层 —— 按「像素文件真能解」挑一套齐的服装（裸/私服/制服/刀服）")
 ok("am == 1 ? 20000 : 8" in read("native/Host/HostBridge.cpp") and
-   "frames < 120" in read("native/Host/test_m2h.cpp"),
+   "frames < 80" in read("native/Host/test_m2h.cpp"),
    "M7：剧情跑到底 —— 自动推进拍数 300 → 20000；M14 分段后帧数门槛 150 → 120"
-   "（整本走完改由段数/光标守）")
+   "（M34 版面变宽后 120 → 80；整本走完由段数/光标守）")
 ok("gScnSpriteMissing" in read("native/Host/HostBridge.cpp"),
    "M7：缺立绘的角色节点直接丢弃（否则 storage=\"玄十郎.stand\" 会被当 PNG 解）")
 ok("for _f in sorted(os.listdir(_mufix))" in read("tools/build_tjs2_test.sh") and
@@ -3688,8 +3702,8 @@ ok("ks = ks.replace('ゆず「おはよう」'" in read("tools/build_tjs2_test.s
    "'あ' * 60" in read("tools/build_tjs2_test.sh"),
    "M4r：夹具换成 60 字长句（24px × 60 远超 608 宽的框，排版必被切页）")
 ok("layout peaks" in read("native/Host/test_m2h.cpp") and
-   "bestFrameOps > 26" in read("native/Host/test_m2h.cpp"),
-   "M4r：REALTEXT 判「单帧不超过框宽能放的 23 字」且整句 60 字全部画出")
+   "bestFrameOps > 34" in read("native/Host/test_m2h.cpp"),
+   "M4r：REALTEXT 判「单帧不超过框宽能放的 30 字（M34 后 768 宽）」且整句 60 字全部画出")
 ok("label.numberOfLines = 1" in read("ios-native/GalBoxNative/VisualSceneView.swift") and
    "label.lineBreakMode = .byClipping" in read("ios-native/GalBoxNative/VisualSceneView.swift"),
    "M4q：KAG 已经算好折行，UILabel 不许再折一次（numberOfLines=1 + clip）")

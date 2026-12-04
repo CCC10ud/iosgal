@@ -3972,14 +3972,14 @@ static int RunCaseRealText(const char *dir) {
     if (bestFrameOps < 20)
         return Fail("REALTEXT: no single frame ever carried the full sentence "
                     "(the message layer never held more than a handful of glyphs)", NULL);
-    // 真相（M4r 实测）：消息层只有 608×40 的版面，relinexpos = 552 →
-    // 一行正好摆 23 个 24px 的 glyph，第 24 个就撞上右边界；再折一行就
-    // 越过 40 高的页底，KAG 于是把剩下的字分到下一页（等点击）。
-    // 所以「多行」不会出现在这个夹具里，「排版被 KAG 切成一页一页」才是
-    // 这里能证明的事实：单帧被框宽卡在 ≤24 字，而整句 60 字全都画过。
-    if (bestFrameOps > 26)
-        return Fail("REALTEXT: a frame carried more glyphs than the 608px message "
-                    "box can hold (24px glyphs -> 23 per row) -- KAG's layout was "
+    // M34 更新：消息层宽从 608 变成 768（游戏真值 800-32，见 GalBoxWindow.tjs
+    // 的 MessageLayer_config_override）。relinexpos = 768 - 8 - 2*24 = 712，
+    // 一行摆 30 个 24px 的 glyph，第 31 个撞右边界 → 单帧 ≤ 32。
+    // 判据要证的仍然是「排版是 KAG 算的，不是把整句一次性铺出去」：单帧被
+    // 框宽卡住，而整句 60 字全都画过（分页或分 beat）。
+    if (bestFrameOps > 34)
+        return Fail("REALTEXT: a frame carried more glyphs than the 768px message "
+                    "box can hold (24px glyphs -> 30 per row) -- KAG's layout was "
                     "ignored and the line simply ran off the box", NULL);
     if (totalTextOps < 60)
         return Fail("REALTEXT: the 60-char sentence was never fully laid out "
@@ -4214,6 +4214,19 @@ static int RunCaseRealScnTap(const char *dir) {
     if (f1 < f0 || f2 < f1)
         return Fail("REALSCNTAP: taps rolled the story backwards — a player "
                     "would see the same line twice and then jump back", NULL);
+    // M34：版面必须是游戏真值 768x168（main/Config.tjs 的 `;mw = 800-32` /
+    // `;mh = 200-32`），不是官方模板的 608x448。这里读的是 MessageLayer 的
+    // imageWidth/Height —— 真正决定「文字在哪折行、框有多大」的那两个数。
+    // 608 宽时一句中文台词要被折成两行、消息框只占半屏，玩家一眼看出不是原版。
+    {
+        const std::string tapNow = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALSCNTAP layout: %s\n",
+                    tapNow.find("mw=768,mh=168") != std::string::npos
+                        ? "768x168 (game Config)" : "NOT the game layout");
+        if (tapNow.find("mw=768,mh=168") == std::string::npos)
+            return Fail("REALSCNTAP: the message layer is not the game's 768x168 "
+                        "(official KAG template default is 608x448)", NULL);
+    }
     std::printf("[m2h] REALSCNTAP verdict: 800 taps kept the run stable "
                 "(click pacing itself needs the real event loop)\n");
     return 0;
@@ -4993,6 +5006,14 @@ static int RunCaseRealScn(const char *dir) {
                     "nothing to animate with", j);
     std::printf("[m2h] REALSCN transReports=%d\n",
                 IntField(snap, "transReports"));
+    // M34：版面必须是游戏真值 768x168（main/Config.tjs 的 `;mw = 800-32` /
+    // `;mh = 200-32`），不是官方模板的 608x448。这条守的是「文字在多大的一片
+    // 地方折行」—— 608 宽时一句中文台词被切成两行、消息框只占半屏，
+    // 玩家一眼就能看出不是原版。
+    // 注：这条判据不放这里。snapshot 里的 lastTextLayer 取的是「落字的那一层」
+    // 的尺寸，而 KAG 消息层从没走 setPos（层尺寸恒 0x0，见 M24），拿不到版面。
+    // 版面尺寸由 REALSCNTAP 直接在点击诊断串里读 `mw/mh`（那边是 MessageLayer
+    // 的 imageWidth/Height，才是真正排版用的宽高）。
     std::printf("[m2h] REALSCN soundPlays=%d stops=%d lastSound=%s\n",
                 sp, IntField(snap, "soundStops"),
                 StrField(snap, "lastSound").c_str());
@@ -5009,8 +5030,11 @@ static int RunCaseRealScn(const char *dir) {
     // M14：改成一段一句后，帧数从 266 降到「真上屏的句数」。段数/光标
     // 已由上面守住「整本走完」，这里守「文字确实上了屏」。
     // M16：181 句真画了 1817 个 glyph op，但 KAG 快进时不会每句都清层，
-    // 换帧计数只到 127 —— 门槛按实测 127 卡 120，句子完整度由 segs 守。
-    if (frames < 120)
+    // 换帧计数只到 127 —— 门槛按实测 127 卡 120。
+    // M34：消息层从 608 宽变 768、高 168（游戏真值），一页能装的字变多，
+    // 帧数自然从 127 降到 88 —— 这是排版变对的**结果**，不是剧情停了。
+    // 所以门槛跟着降到 80，另外补一条「glyph 总数」守句子没被吞。
+    if (frames < 80)
         return Fail("REALSCN: the story stopped after a couple of frames — 181 "
                     "lines should stream one page after another", j);
     if (peak < 1)

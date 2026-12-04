@@ -2097,9 +2097,12 @@ public:
                 it->second.visible = true;
                 it->second.opacity = 255;
             }
+            // M34：记 imgW/imgH 而不是 width/height —— KAG 的消息层从没走过
+            // setPos，层尺寸恒 0x0（M24 已知），能代表「版面多大」的只有
+            // setImageSize 出来的图像尺寸（本作 768x168）。
             gLastTextLayerSize = std::to_string(id) + ":" +
-                                 std::to_string((long long)it->second.width) + "x" +
-                                 std::to_string((long long)it->second.height);
+                                 std::to_string(it->second.imgW) + "x" +
+                                 std::to_string(it->second.imgH);
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
             // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。
@@ -3857,7 +3860,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   + \",fh=\" + _ml.lineLayer.font.height\n"
             "   + \",ar=\" + _ml.autoReturn\n"
             "   + \",jc=\" + kag.mainConductor.__jumpCalls\n"
-            "   + \",lg=\" + kag.mainConductor.__loopGuarded;\n"
+            "   + \",lg=\" + kag.mainConductor.__loopGuarded\n"
+            "   + \",mw=\" + _ml.width + \",mh=\" + _ml.height;\n"
             " } catch(e4) { global.__galbox_tap += \"|diag:\" + e4.message; }\n"
             "}\n";
         const unsigned int textBefore = gTextOps;
