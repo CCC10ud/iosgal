@@ -274,6 +274,15 @@ class KAGParser
 	var _fgLayer2 = void;
 	// M47：每层现在站着谁（角色键）。`.scn` 的 [fg] 不带 layer 属性，
 	// 全靠这个表把「换表情」和「换人」区分开。
+	// M49：章节回览
+	var _chapOpen = 0;
+	var _chapLayer = void;
+	var _chapX = 0; var _chapY = 0;
+	var _chapW = 520; var _chapH = 408; var _chapRowH = 32;
+	var _chapCount = 0;
+	var _chapActs = 0;
+	var _chapLast = -1;
+	var _chapNode = -1;
 	var _fgKeys = void;
 	var _fgTwoHits = 0;
 	var _fgSlotUsed = 0;
@@ -406,7 +415,8 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 420;
+	// M49：菜单 9 → 10 行（多一行「章节回览」）
+	var _menuPanelH = 472;
 	var _menuItemH = 44;
 	// M35：快进。打开时把宿主的 idle pump 拨到「自动推进」档
 	// （global.__galboxAutoAdvance = 1，宿主那侧一次 ExecScript 会跑到
@@ -1361,7 +1371,8 @@ class KAGParser
 			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 7, "设置", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 8, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 8, "章节回览", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 9, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1437,6 +1448,13 @@ class KAGParser
 		{
 			_menuClose();
 			return _setOpenPanel();
+		}
+		// M49：章节回览。只列**读过**的章节 —— 和原版一样，没读到的
+		// 不能跳，否则等于给玩家一个剧透用的传送门。
+		if(i == 8)
+		{
+			_menuClose();
+			return _chapOpenPanel();
 		}
 		if(i == 4)
 		{
@@ -1780,6 +1798,80 @@ class KAGParser
 
 	// M48：读档前把三层立绘全部撤掉。不清的话「存档时只有一个人」的档
 	// 读回来，屏幕上还留着后来进来的那个 —— 场景切了，人没走。
+	// M49：章节回览面板。一列，每行「●/○ 章节名」。
+	function _chapOpenPanel()
+	{
+		if(_chapOpen == 1) return 1;
+		try
+		{
+			var n = 0;
+			try { n = GalBoxVisual.scnLabelCount(); } catch(eCP0) { n = 0; }
+			_chapCount = n;
+			if(n <= 0) { _menuErr = "chap:no labels"; return 0; }
+			var bg = this.owner.fore.base;
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			var px = (bw - _chapW) / 2;
+			var py = (bh - _chapH) / 2;
+			var pl = new Layer(this.owner, bg);
+			_chapLayer = pl;
+			pl.setPos(px, py, _chapW, _chapH);
+			pl.visible = true;
+			pl.opacity = 235;
+			pl.drawText(16, 12, "章节回览（点一行跳过去）", 0xFFFFFF, 255, 0);
+			var rows = 9;
+			var i = 0;
+			while(i < n && i < rows)
+			{
+				var nm = "";
+				var seen = 0;
+				try { nm = "" + GalBoxVisual.scnLabelName(i); } catch(eCP1) { nm = "?"; }
+				try { seen = GalBoxVisual.scnLabelSeen(i); } catch(eCP2) { seen = 0; }
+				if(nm.length > 26) nm = nm.substring(0, 26);
+				pl.drawText(24, 12 + _chapRowH * (i + 1),
+					(seen == 1 ? "● " : "○ ") + nm, 0xFFFFFF, 255, 0);
+				i = i + 1;
+			}
+			pl.drawText(24, 12 + _chapRowH * (rows + 1), "× 关闭", 0xFFFFFF, 255, 0);
+			pl._syncVisual();
+			_chapX = px; _chapY = py;
+			_chapOpen = 1;
+			return 1;
+		}
+		catch(eCP) { _menuErr = "chap:" + eCP.message; return 0; }
+	}
+
+	function _chapClose()
+	{
+		_chapOpen = 0;
+		try { if(_chapLayer !== null && _chapLayer !== void) _chapLayer.visible = false; }
+		catch(eCC) {}
+		return 1;
+	}
+
+	// 点第 i 章：游标拨到该 label 的节点，关面板，接着分段播。
+	function _chapAct(i)
+	{
+		if(i < 0) return _chapClose();
+		var node = -1;
+		var seen = 0;
+		try { node = GalBoxVisual.scnLabelNode(i); } catch(eCA0) { node = -1; }
+		try { seen = GalBoxVisual.scnLabelSeen(i); } catch(eCA1) { seen = 0; }
+		if(node < 0) return _chapClose();
+		if(seen != 1) { _menuErr = "chap:unread"; return _chapClose(); }
+		_chapLast = i;
+		_chapNode = node;
+		_chapActs = _chapActs + 1;
+		_chapClose();
+		try { GalBoxVisual.seekScnCursor(node); } catch(eCA2) { return 0; }
+		_scnSegEnd = 0;
+		_scnSegErr = "";
+		try { _scnSegPlay(); } catch(eCA3) { _scnSegErr = "chap:" + eCA3.message; }
+		return 1;
+	}
+
 	function _fgClear()
 	{
 		try { if(_fgLayer !== void) _fgLayer.forceVisible(0); } catch(eC0) {}
@@ -1909,6 +2001,12 @@ class KAGParser
 			var hn = +tag.substring(4, tag.length - 4);
 			if(hn >= 0 && hn < 12) return _histAct(hn);
 		}
+		// M49：chap0..chap8 = 点章节回览面板的第 i 行。
+		if(tag.length > 4 && tag.substring(0, 4) == "chap")
+		{
+			var cn = +tag.substring(4, tag.length - 4);
+			return _chapAct(cn);
+		}
 		// M47：fgsyn0/1/2 = 合成「第二人 / 第二人换表情 / 第三人」。
 		if(tag.length >= 5 && tag.substring(0, 5) == "fgsyn")
 			return _fgSynth(+tag.substring(5, tag.length - 5));
@@ -2007,6 +2105,18 @@ class KAGParser
 			if(pick >= 140 && pick <= 151)
 			{
 				_tapChoice = "hist" + (pick - 140);
+				return 1;
+			}
+			// M49：162 = 打开章节回览（等价点菜单第 8 行）
+			if(pick == 162)
+			{
+				_tapChoice = "mnu8";
+				return 1;
+			}
+			// M49：152..160 = 点章节回览的第 0..8 行，161 = 关闭
+			if(pick >= 152 && pick <= 161)
+			{
+				_tapChoice = (pick == 161) ? "chap-1" : ("chap" + (pick - 152));
 				return 1;
 			}
 			// M47：135..137 = 多人同屏的合成判据。真实剧本一时找不到两人

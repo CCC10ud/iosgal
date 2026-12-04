@@ -1923,6 +1923,19 @@ void RegisterGalBoxSoundClass(tTJS *engine) {
 static std::map<std::string, std::vector<std::vector<std::string>>> gKselGroups;
 // M26：标签名 → 节点下标。Choice 的目标是 "*标签"，要落到游标上只能查这张表。
 static std::map<std::string, size_t> gScnLabels;
+// M49：章节回览要按**剧本顺序**列章节，map 是字典序 —— 单独存一份排序好的。
+static std::vector<std::pair<size_t, std::string>> gScnLabelList;
+
+static void ScnRebuildLabelList() {
+    gScnLabelList.clear();
+    for (auto &kv : gScnLabels) gScnLabelList.push_back(std::make_pair(kv.second, kv.first));
+    std::sort(gScnLabelList.begin(), gScnLabelList.end(),
+              [](const std::pair<size_t, std::string> &a,
+                 const std::pair<size_t, std::string> &b) {
+                  if (a.first != b.first) return a.first < b.first;
+                  return a.second < b.second;
+              });
+}
 static long long gScnChooses = 0;
 
 static std::vector<std::string> SplitQuotedArgs(const std::wstring &s) {
@@ -2081,6 +2094,7 @@ static bool LoadScnIntoCache(const std::string &storage) {
         }
         gScnLabels.clear();
         for (auto &kv : r.script.labels) gScnLabels[kv.first] = (size_t)kv.second;
+        ScnRebuildLabelList();
         gScnCursor = 0;
         gScnSegCount = 0;
         gScnSegEnds = 0;
@@ -2656,6 +2670,7 @@ public:
             }
             gScnLabels.clear();
             for (auto &kv : sc.labels) gScnLabels[kv.first] = (size_t)kv.second;
+            ScnRebuildLabelList();
             gScnCursor = 0;
             gScnSegCount = 0;
             gScnSegEnds = 0;
@@ -3001,6 +3016,55 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(fgCharKey)
+
+        // M49：章节回览。按剧本顺序第 i 个 label 的名字 / 节点下标 / 是否读过。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelCount)
+        {
+            if (result) *result = tTJSVariant((tjs_int)gScnLabelList.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnLabelCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelName)
+        {
+            int i = 0;
+            if (numparams >= 1) i = (int)(tjs_int)(*param[0]);
+            std::string v;
+            if (i >= 0 && i < (int)gScnLabelList.size()) v = gScnLabelList[i].second;
+            if (result) *result = tTJSVariant(Utf8ToWide(v.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnLabelName)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelNode)
+        {
+            int i = 0;
+            if (numparams >= 1) i = (int)(tjs_int)(*param[0]);
+            long long v = -1;
+            if (i >= 0 && i < (int)gScnLabelList.size())
+                v = (long long)gScnLabelList[i].first;
+            if (result) *result = tTJSVariant((tjs_int64)v);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnLabelNode)
+
+        // 「这一章读过没有」= 该 label 节点之后的第一句对白被读过。
+        // 直接用 label 节点本身当判据会太早：label 常出现在换场之后、对白之前。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelSeen)
+        {
+            int i = 0;
+            if (numparams >= 1) i = (int)(tjs_int)(*param[0]);
+            long long v = 0;
+            if (i >= 0 && i < (int)gScnLabelList.size()) {
+                const size_t at = gScnLabelList[i].first;
+                for (size_t k = at; k < gScnVisited.size() && k < at + 400; ++k) {
+                    if (gScnVisited[k]) { v = 1; break; }
+                }
+            }
+            if (result) *result = tTJSVariant((tjs_int)v);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnLabelSeen)
 
         // M48：屏幕上第 idx 层现在站着谁（诊断/判据）。
         TJS_BEGIN_NATIVE_METHOD_DECL(slotFgShown)
@@ -4321,7 +4385,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  if(typeof _tm == \"String\" && _tm != \"\" && _tm.length > 3"
             "     && (_tm.substring(0, 3) == \"mnu\" || _tm.substring(0, 4) == \"hist\""
             "         || _tm.substring(0, 4) == \"slot\" || _tm.substring(0, 3) == \"set\""
-            "         || _tm.substring(0, 5) == \"fgsyn\")) {"
+            "         || _tm.substring(0, 5) == \"fgsyn\""
+            "         || _tm.substring(0, 4) == \"chap\")) {"
             "   kag.mainConductor._tapChoice = \"\";"
             "   kag.mainConductor._menuTap(_tm);"
             "   menupicked = 1;"
@@ -4510,6 +4575,14 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  global.__galbox_tap += \"|fgsv=\" + GalBoxVisual.slotFgShown(0)\n"
             "   + \";\" + GalBoxVisual.slotFgShown(1) + \";\" + GalBoxVisual.slotFgShown(2);\n"
             " } catch(efsv) { global.__galbox_tap += \"|fgsv=?\"; }\n"
+            // M49：章节回览（开,章节数,跳转次数,最后跳的章节）
+            " try {\n"
+            "  global.__galbox_tap += \"|chap=\" + kag.mainConductor._chapOpen\n"
+            "   + \",\" + kag.mainConductor._chapCount\n"
+            "   + \",\" + kag.mainConductor._chapActs\n"
+            "   + \",\" + kag.mainConductor._chapLast\n"
+            "   + \",\" + kag.mainConductor._chapNode;\n"
+            " } catch(echp) { global.__galbox_tap += \"|chap=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

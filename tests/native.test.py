@@ -3530,6 +3530,20 @@ ok("var _bgSame = 0;" in _p3 and "if(st == \"\") { return 0; }" not in _p3,
 ok("loading restored the " in read("native/Host/test_m2h.cpp") and
    "the character who arrived after the save is " in read("native/Host/test_m2h.cpp"),
    "M48：REALFGMULTI 末尾断言「读档整屏回来」")
+# --- M49：章节回览（只跳读过的章节） ---------------------------------------
+_hb49 = read("native/Host/HostBridge.cpp")
+ok("gScnLabelList" in _hb49 and "static void ScnRebuildLabelList()" in _hb49 and
+   _hb49.count("ScnRebuildLabelList();") >= 2,
+   "M49：label 表按剧本顺序重排（map 是字典序，不能直接列）")
+ok("scnLabelCount" in _hb49 and "scnLabelName" in _hb49 and
+   "scnLabelNode" in _hb49 and "scnLabelSeen" in _hb49,
+   "M49：宿主给出章节数/名字/节点/是否读过")
+ok("function _chapOpenPanel()" in _p3 and "function _chapAct(i)" in _p3 and
+   'if(seen != 1) { _menuErr = "chap:unread"; return _chapClose(); }' in _p3,
+   "M49：未读章节点不动（原版既读跳转的语义）")
+ok("|chap=" in _hb49 and "RunCaseRealChapter" in read("native/Host/test_m2h.cpp") and
+   "read chapter 2 seeked to node" in read("native/Host/test_m2h.cpp"),
+   "M49：REALCHAPTER 判据（未读点不动 → 读过真跳）")
 _fg2b = _p3.split('nm == "fg2"')[1].split('nm == "fg3"')[0]
 ok("var layer = _fgLayer2;" in _fg2b and
    "getLayerFromElm(e2)" not in _fg2b,

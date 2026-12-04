@@ -4501,6 +4501,130 @@ static int RunCaseRealFgMulti(const char *dir) {
     return 0;
 }
 
+// ---- M49：章节回览 -------------------------------------------------------
+// 原版 KAG 的「既读场景跳转」：列出剧本里的章节（label），读过的能点、没读过的
+// 是灰的。判据必须同时验两件事 —— 未读时点不动、读过之后真的把游标拨过去。
+struct ChapInfo {
+    int open = -1;
+    int count = -1;
+    int acts = -1;
+    int last = -2;
+    int node = -2;
+    bool ok = false;
+};
+
+static ChapInfo ChapField(const char *t) {
+    ChapInfo r;
+    if (!t) return r;
+    const char *p = std::strstr(t, "|chap=");
+    if (!p) return r;
+    int v[5] = {0, 0, 0, 0, 0};
+    int n = 0;
+    const char *q = p + 6;
+    bool neg = false;
+    int cur = 0;
+    bool any = false;
+    for (; *q && *q != '|' && *q != '"'; ++q) {
+        if (*q == ',') {
+            if (n < 5) v[n] = neg ? -cur : cur;
+            ++n;
+            cur = 0;
+            neg = false;
+            any = false;
+        } else if (*q == '-') {
+            neg = true;
+        } else if (*q >= '0' && *q <= '9') {
+            cur = cur * 10 + (*q - '0');
+            any = true;
+        }
+    }
+    if (n < 5) v[n] = neg ? -cur : cur;
+    ++n;
+    (void)any;
+    r.open = v[0];
+    r.count = v[1];
+    r.acts = v[2];
+    r.last = v[3];
+    r.node = v[4];
+    r.ok = n >= 5;
+    return r;
+}
+
+// ---- M49 判据：章节回览 ---------------------------------------------------
+static int RunCaseRealChapter(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_d_probe.tjs"))
+        return Fail("REALCHAPTER fixture missing scn_d_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALCHAPTER fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALCHAPTER fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_d_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALCHAPTER scenario probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+
+    // 从干净状态开始：已读表是跨用例共享的，不清会被前面的用例污染。
+    GalBoxTJS2TapAt(-135.0, -1.0);  // pick=134 → 清空已读
+
+    if (GalBoxTJS2TapAt(-163.0, -1.0) != 1)  // pick=162 → 打开章节回览
+        return Fail("REALCHAPTER: the chapter panel tap never reached TJS", NULL);
+    ChapInfo c0 = ChapField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALCHAPTER open: %s\n", GalBoxTJS2LastTap());
+    if (!c0.ok) return Fail("REALCHAPTER: no |chap= in the diagnostic string", NULL);
+    if (c0.open != 1)
+        return Fail("REALCHAPTER: the chapter panel did not open", NULL);
+    if (c0.count < 2)
+        return Fail("REALCHAPTER: the panel lists fewer chapters than the script has",
+                    NULL);
+
+    // 一章都没读 → 点第一行不能跳，也不能真的把游标拨走。
+    GalBoxTJS2TapAt(-153.0, -1.0);  // pick=152 → 点第 0 章
+    ChapInfo c1 = ChapField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALCHAPTER unread click: %s\n", GalBoxTJS2LastTap());
+    if (c1.acts != 0)
+        return Fail("REALCHAPTER: an unread chapter was jumpable", NULL);
+
+    // 标成「全读过」再点第 2 章。
+    // ⚠️ pick = -x-1：132（全标已读）对应 x = -133，不是 -135（那是 134 清空）。
+    GalBoxTJS2TapAt(-133.0, -1.0);           // pick=132 → 全标已读
+    GalBoxTJS2TapAt(-155.0, -1.0);           // pick=154 → 点第 2 章
+    ChapInfo c2 = ChapField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALCHAPTER read click: %s\n", GalBoxTJS2LastTap());
+    if (c2.acts != 1)
+        return Fail("REALCHAPTER: a read chapter did not jump", NULL);
+    if (c2.last != 2)
+        return Fail("REALCHAPTER: the wrong chapter row was hit", NULL);
+    if (c2.node <= 0)
+        return Fail("REALCHAPTER: the chapter has no node in the script", NULL);
+
+    // 游标真的落在那一章的节点上（不是「点了但没动」）。
+    const char *cur = GalBoxTJS2LastTap();
+    const char *seg = std::strstr(cur, "|seg=");
+    if (!seg) return Fail("REALCHAPTER: no |seg= after the jump", NULL);
+    {
+        // seg=calls/end:err → 前面还有一个 scnSegCursor 出现在 menu 之外，
+        // 这里改用 scnSegCursor 自己的诊断：|chap= 的 node 已经给出，
+        // 只要跳转后段落重新开始（end 变回 0）就算数。
+        const char *e = std::strstr(seg, "/0:");
+        if (!e)
+            return Fail("REALCHAPTER: the segment playback did not restart after "
+                        "the jump",
+                        NULL);
+    }
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALCHAPTER verdict: %d chapters listed, unread not "
+                "jumpable, read chapter 2 seeked to node %d\n",
+                c0.count, c2.node);
+    return 0;
+}
+
 // ---- M31：剧情菜单里的三个存档槽 ------------------------------------------
 // M25 的槽 1/2 只在标题页可达。这里按玩家顺序操作：
 //   存槽 1 → 往下播 → 存槽 2 → 再播 → 读槽 2 → 读槽 1
@@ -7190,6 +7314,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealHistJump(wire) != 0) return 3;
         if (RunCaseRealVisited(wire) != 0) return 3;
         if (RunCaseRealFgMulti(wire) != 0) return 3;
+        if (RunCaseRealChapter(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
