@@ -3511,6 +3511,25 @@ ok("M47：多人同屏" in read("native/Host/test_m2h.cpp") and
    "RunCaseRealFgMulti" in read("native/Host/test_m2h.cpp") and
    '\\"|fgl=\\"' in read("native/Host/HostBridge.cpp"),
    "M47：REALFGMULTI 判据 + |fgl= 诊断（三层各站着谁）")
+# --- M48：读档恢复整屏立绘（不是只恢复最后一个人） -------------------------
+_hb48 = read("native/Host/HostBridge.cpp")
+ok("std::string gFgSlotShown[3];" in _hb48 and
+   _hb48.count("ScnFgPartAt") >= 5,
+   "M48：宿主按三层记账，meta 里三组各自可读")
+ok('gFgSlotShown[0] + "#" + gFgSlotShown[1]' in _hb48 and
+   'gFgSlotShown[2] + "\\n"' in _hb48,
+   "M48：存档 meta 第 6 行写成 s0#s1#s2")
+ok("function _fgClear()" in _p3 and "try { this._fgClear(); } catch(eRC) {}" in _p3 and
+   "_fgKeys = [\"\", \"\", \"\"];" in _p3,
+   "M48：读档前先撤掉三层（否则后来的人留在场景里）")
+ok("var fi = 0;" in _p3 and "restoreFgStorage(slot, fi)" in _p3 and
+   "_restoreFgAppl = _restoreFgAppl + 1;" in _p3,
+   "M48：立绘按三层循环恢复")
+ok("var _bgSame = 0;" in _p3 and "if(st == \"\") { return 0; }" not in _p3,
+   "M48：背景相同时不再整段早退（BGM/立绘还等着恢复）")
+ok("loading restored the " in read("native/Host/test_m2h.cpp") and
+   "the character who arrived after the save is " in read("native/Host/test_m2h.cpp"),
+   "M48：REALFGMULTI 末尾断言「读档整屏回来」")
 _fg2b = _p3.split('nm == "fg2"')[1].split('nm == "fg3"')[0]
 ok("var layer = _fgLayer2;" in _fg2b and
    "getLayerFromElm(e2)" not in _fg2b,

@@ -1755,7 +1755,7 @@ class KAGParser
 		try { oSt = this._lastFgShown; oD = this._lastFgDress; oF = this._lastFgFace; } catch(eSn0) {}
 		try { this.handlers["fg"](elm); } catch(eSyn) { return 0; }
 		try { this._lastFgShown = oSt; this._lastFgDress = oD; this._lastFgFace = oF; } catch(eSn1) {}
-		try { GalBoxVisual.noteFgShown(oSt, oD, oF); } catch(eSn2) {}
+		try { GalBoxVisual.noteFgShown(oSt, oD, oF, -1); } catch(eSn2) {}
 		return 1;
 	}
 
@@ -1778,23 +1778,43 @@ class KAGParser
 		return 0;
 	}
 
+	// M48：读档前把三层立绘全部撤掉。不清的话「存档时只有一个人」的档
+	// 读回来，屏幕上还留着后来进来的那个 —— 场景切了，人没走。
+	function _fgClear()
+	{
+		try { if(_fgLayer !== void) _fgLayer.forceVisible(0); } catch(eC0) {}
+		try { if(_fgLayer2 !== void) _fgLayer2.forceVisible(0); } catch(eC1) {}
+		try { if(_fgLayer3 !== void) _fgLayer3.forceVisible(0); } catch(eC2) {}
+		_fgKeys = ["", "", ""];
+		try { GalBoxVisual.noteFgShown("", "", "", -1); } catch(eC3) {}
+		try { GalBoxVisual.noteFgShown("", "", "", 0); } catch(eC4) {}
+		try { GalBoxVisual.noteFgShown("", "", "", 1); } catch(eC5) {}
+		try { GalBoxVisual.noteFgShown("", "", "", 2); } catch(eC6) {}
+	}
+
 	function _restoreVisual(slot)
 	{
+		try { this._fgClear(); } catch(eRC) {}
 		// 恢复的是「存档那一刻」的背景，不是「现在屏幕上」的 —— 读档前屏幕
 		// 往往已经往前走了一段，用 _lastBgShown 会把错误的画面画回去。
 		var st = "";
 		try { st = "" + GalBoxVisual.restoreBgName(slot); } catch(eR0) { st = ""; }
-		if(st == "") { return 0; }
-		if(_restoreBgAppl >= 1 && _restoreBgStorage == st) { return 0; }
-		var e3 = %[];
-		e3.page = "fore";
-		e3.layer = "base";
-		e3.storage = st;
-		e3.time = 0;
-		try { this.handlers["bg"](e3); }
-		catch(eR1) { _restoreErr = "" + eR1.message; return 0; }
-		_restoreBgStorage = st;
-		_restoreBgAppl = _restoreBgAppl + 1;
+		// M48：早退只能跳过「背景这一件事」。以前 bg 相同就直接 return 0，
+		// 结果同一张背景下存的档读回来，BGM 和立绘全都不恢复。
+		var _bgSame = 0;
+		if(st != "" && _restoreBgAppl >= 1 && _restoreBgStorage == st) _bgSame = 1;
+		if(st != "" && _bgSame == 0)
+		{
+			var e3 = %[];
+			e3.page = "fore";
+			e3.layer = "base";
+			e3.storage = st;
+			e3.time = 0;
+			try { this.handlers["bg"](e3); }
+			catch(eR1) { _restoreErr = "" + eR1.message; }
+			_restoreBgStorage = st;
+			_restoreBgAppl = _restoreBgAppl + 1;
+		}
 		// M43：BGM 一起接回来。存档时录的是「那一刻在放的那首」，
 		// 空串 = 存档时本来就没在放，那就保持安静。
 		var bg = "";
@@ -1811,25 +1831,32 @@ class KAGParser
 		}
 		// M44：立绘。meta 里存的是 "storage|dress|face"，宿主原样给回来，
 		// TJS2 没有 split，这里用宿主的三个出口分开取。
-		var fg = "";
-		try { fg = "" + GalBoxVisual.restoreFgStorage(slot); } catch(eR4) { fg = ""; }
-		if(fg != "")
+		// M48：**整屏**恢复 —— meta 存了三层各站着谁，逐个摆回去。
+		// 顺序很重要：先摆 slot 0 的人，_pickFgSlot 会按原顺序重新分到 0/1/2。
+		var fi = 0;
+		while(fi < 3)
 		{
-			var fe = %[];
-			fe.page = "fore";
-			fe.layer = "fg";
-			fe.storage = fg;
-			fe.dress = "";
-			fe.face = "";
-			try { fe.dress = "" + GalBoxVisual.restoreFgDress(slot); } catch(eR5) {}
-			try { fe.face = "" + GalBoxVisual.restoreFgFace(slot); } catch(eR6) {}
-			try
+			var fg = "";
+			try { fg = "" + GalBoxVisual.restoreFgStorage(slot, fi); } catch(eR4) { fg = ""; }
+			if(fg != "")
 			{
-				this.handlers["fg"](fe);
-				_restoreFgAppl = _restoreFgAppl + 1;
-				_restoreFgStorage = fg;
+				var fe = %[];
+				fe.page = "fore";
+				fe.layer = "fg";
+				fe.storage = fg;
+				fe.dress = "";
+				fe.face = "";
+				try { fe.dress = "" + GalBoxVisual.restoreFgDress(slot, fi); } catch(eR5) {}
+				try { fe.face = "" + GalBoxVisual.restoreFgFace(slot, fi); } catch(eR6) {}
+				try
+				{
+					this.handlers["fg"](fe);
+					_restoreFgAppl = _restoreFgAppl + 1;
+					_restoreFgStorage = fg;
+				}
+				catch(eR7) { _restoreErr = "fg:" + eR7.message; }
 			}
-			catch(eR7) { _restoreErr = "fg:" + eR7.message; }
+			fi = fi + 1;
 		}
 		return 1;
 	}
@@ -2615,10 +2642,15 @@ class KAGParser
 						// 同屏最多两人，先恢复「最后一个说话的人」，多人留到下一节）。
 						var _fd = (elm.dress === void) ? "" : "" + elm.dress;
 						var _ff = (elm.face === void) ? "" : "" + elm.face;
+						// M47：先算槽再记账 —— M48 要把「这是第几层」一起写进 meta。
+						var _fk = st;
+						try { _fk = "" + GalBoxVisual.fgCharKey(st); } catch(eFK) {}
+						var _slot = this._pickFgSlot(_fk);
+						_fgSlotUsed = _slot;
 						try { this._lastFgShown = st; } catch(eFgA) {}
 						try { this._lastFgDress = _fd; } catch(eFgB) {}
 						try { this._lastFgFace = _ff; } catch(eFgC) {}
-						try { GalBoxVisual.noteFgShown(st, _fd, _ff); } catch(eFgD) {}
+						try { GalBoxVisual.noteFgShown(st, _fd, _ff, _slot); } catch(eFgD) {}
 						try
 						{
 							var e2 = %[];
@@ -2630,16 +2662,13 @@ class KAGParser
 							// 一 GC 就把层删了）。
 							// M47：按角色挑层 —— 同一个人换表情留在原层，
 							// 另一个人进来占下一层，两人同屏才画得出来。
-							var _fk = st;
-							try { _fk = "" + GalBoxVisual.fgCharKey(st); } catch(eFK) {}
-							var _slot = this._pickFgSlot(_fk);
+							// （槽在函数开头就算好了，这里只管选层。）
 							if (_fgLayer === void) _fgLayer = new Layer(this.owner, null);
 							if (_fgLayer2 === void) _fgLayer2 = new Layer(this.owner, null);
 							if (_fgLayer3 === void) _fgLayer3 = new Layer(this.owner, null);
 							var layer = _fgLayer;
 							if(_slot == 1) layer = _fgLayer2;
 							else if(_slot == 2) layer = _fgLayer3;
-							_fgSlotUsed = _slot;
 							// ⚠️ 这里**不能再**写 var layer = this.owner.getLayerFromElm(e2);
 							// —— 那会把自建层覆盖回缺省层（M4u 踩过一次）。
 							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；

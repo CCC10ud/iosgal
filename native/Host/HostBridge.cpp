@@ -379,7 +379,10 @@ std::string gLastSlotMeta;            // M37：最近一次写 meta 的「时间
 // 否则读档后玩家盯着一块黑，直到剧本下一次 [bg]。
 std::string gBgShown;
 std::string gBgmShown;
-std::string gFgShown;    // "storage|dress|face"
+std::string gFgShown;    // "storage|dress|face"（最近站上来的那张，诊断用）
+// M48：三层各站着谁。存档要恢复的是**整屏**，不是最后一个人 —— 两人同屏
+// 时只恢复一个，读档回来就少一半。
+std::string gFgSlotShown[3];
 std::string gRestoreBgName;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
@@ -1569,8 +1572,22 @@ static std::string ScnSlotMetaFg(int slot) { return ScnSlotMetaLine(slot, 5); }
 // M44：把 "storage|dress|face" 里的第 idx 段取出来送给 TJS。
 // 必须是**类外**的自由函数 —— 普通 C++ 函数插进 TJS_BEGIN_NATIVE_MEMBERS
 // 的类体里会直接编译失败（踩过一次）。
-static std::string ScnFgPart(int slot, int idx) {
-    const std::string all = ScnSlotMetaFg(slot);
+// M48：meta 第 6 行现在是 `s0|d0|f0#s1|d1|f1#s2|d2|f2`。旧的单组格式
+// （没有 `#`）仍然当第 0 组读，老存档不会坏。
+static std::string ScnFgGroup(const std::string &all, int fgIdx) {
+    if (all.empty()) return std::string();
+    size_t a = 0;
+    for (int i = 0; i < fgIdx; ++i) {
+        a = all.find('#', a);
+        if (a == std::string::npos) return std::string();
+        ++a;
+    }
+    const size_t b = all.find('#', a);
+    return (b == std::string::npos) ? all.substr(a) : all.substr(a, b - a);
+}
+
+static std::string ScnFgPartAt(int slot, int fgIdx, int idx) {
+    const std::string all = ScnFgGroup(ScnSlotMetaFg(slot), fgIdx);
     if (all.empty()) return std::string();
     size_t a = 0;
     for (int i = 0; i < idx; ++i) {
@@ -1582,6 +1599,8 @@ static std::string ScnFgPart(int slot, int idx) {
     const size_t b = all.find('|', a);
     return (b == std::string::npos) ? all.substr(a) : all.substr(a, b - a);
 }
+
+static std::string ScnFgPart(int slot, int idx) { return ScnFgPartAt(slot, 0, idx); }
 
 static void ScnSlotMetaParts(int slot, std::string &stamp, std::string &line) {
     stamp.clear();
@@ -2758,7 +2777,8 @@ public:
                 const std::string meta = ScnNowStamp() + "\n" + tail + "\n" +
                                          std::to_string((long long)gScnCursor) + "\n" +
                                          gBgShown + "\n" + gBgmShown + "\n" +
-                                         gFgShown + "\n";
+                                         gFgSlotShown[0] + "#" + gFgSlotShown[1] +
+                                         "#" + gFgSlotShown[2] + "\n";
                 galbox::host::WriteTextStorage(ScnSlotMetaFile(slot), meta);
                 gLastSlotMeta = ScnNowStamp() + "|" + tail;
             }
@@ -2982,6 +3002,24 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(fgCharKey)
 
+        // M48：屏幕上第 idx 层现在站着谁（诊断/判据）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(slotFgShown)
+        {
+            int i = 0;
+            if (numparams >= 1) i = (int)(tjs_int)(*param[0]);
+            // 只回 storage 段：`|` 是诊断串的字段分隔符，把 dress/face
+            // 一起塞进去会把后面的字段全截断（诊断串解析踩过）。
+            std::string v;
+            if (i >= 0 && i < 3) {
+                const std::string &all = gFgSlotShown[i];
+                const size_t bar = all.find('|');
+                v = (bar == std::string::npos) ? all : all.substr(0, bar);
+            }
+            if (result) *result = tTJSVariant(Utf8ToWide(v.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(slotFgShown)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(noteFgShown)
         {
             if (numparams >= 1) {
@@ -2990,8 +3028,14 @@ public:
                 std::string dr, fa;
                 if (numparams >= 2) { ttstr b(*param[1]); dr = WideToUtf8(b.c_str()); }
                 if (numparams >= 3) { ttstr c(*param[2]); fa = WideToUtf8(c.c_str()); }
-                if (st.empty()) { gFgShown.clear(); }
+                int sl = -1;
+                if (numparams >= 4) sl = (int)(tjs_int)(*param[3]);
+                if (st.empty()) gFgShown.clear();
                 else gFgShown = st + "|" + dr + "|" + fa;
+                if (sl >= 0 && sl < 3) {
+                    if (st.empty()) gFgSlotShown[sl].clear();
+                    else gFgSlotShown[sl] = st + "|" + dr + "|" + fa;
+                }
             }
             if (result) *result = tTJSVariant((tjs_int)1);
             return TJS_S_OK;
@@ -3002,7 +3046,10 @@ public:
         {
             int slot = 0;
             if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
-            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 0).c_str()).c_str());
+            // M48：第二个参数是「第几个立绘」（0..2），默认 0 保持老调用可用。
+            int fgIdx = 0;
+            if (numparams >= 2) fgIdx = (int)(tjs_int)(*param[1]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPartAt(slot, fgIdx, 0).c_str()).c_str());
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(restoreFgStorage)
@@ -3011,7 +3058,10 @@ public:
         {
             int slot = 0;
             if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
-            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 1).c_str()).c_str());
+            // M48：第二个参数是「第几个立绘」（0..2），默认 0 保持老调用可用。
+            int fgIdx = 0;
+            if (numparams >= 2) fgIdx = (int)(tjs_int)(*param[1]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPartAt(slot, fgIdx, 1).c_str()).c_str());
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(restoreFgDress)
@@ -3020,7 +3070,10 @@ public:
         {
             int slot = 0;
             if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
-            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 2).c_str()).c_str());
+            // M48：第二个参数是「第几个立绘」（0..2），默认 0 保持老调用可用。
+            int fgIdx = 0;
+            if (numparams >= 2) fgIdx = (int)(tjs_int)(*param[1]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPartAt(slot, fgIdx, 2).c_str()).c_str());
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(restoreFgFace)
@@ -4452,6 +4505,11 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  else global.__galbox_tap += \"|fgl=\" + _fk[0] + \";\" + _fk[1] + \";\" + _fk[2]\n"
             "   + \",slot=\" + kag.mainConductor._fgSlotUsed;\n"
             " } catch(efgl) { global.__galbox_tap += \"|fgl=?\"; }\n"
+            // M48：存档里记的三层立绘（「读档整屏回来」的判据看这里）
+            " try {\n"
+            "  global.__galbox_tap += \"|fgsv=\" + GalBoxVisual.slotFgShown(0)\n"
+            "   + \";\" + GalBoxVisual.slotFgShown(1) + \";\" + GalBoxVisual.slotFgShown(2);\n"
+            " } catch(efsv) { global.__galbox_tap += \"|fgsv=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

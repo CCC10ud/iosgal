@@ -4368,6 +4368,18 @@ static FglInfo FglField(const char *t) {
     return r;
 }
 
+static std::string FgsvField(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|fgsv=");
+    if (!p) return std::string();
+    std::string cur;
+    for (const char *q = p + 6; *q; ++q) {
+        if (*q == '|' || *q == '"') break;
+        cur.push_back(*q);
+    }
+    return cur;
+}
+
 static int CountFgKeys(const FglInfo &f) {
     int n = 0;
     for (size_t i = 0; i < f.keys.size(); ++i)
@@ -4430,18 +4442,62 @@ static int RunCaseRealFgMulti(const char *dir) {
     if (face.slot != 1)
         return Fail("REALFGMULTI: the expression change did not reuse slot 1", NULL);
 
-    // ③ 第三个人
+    // ④ M48：存档记的是**整屏**。两人时先存槽 1，再让第三人进来，然后读档 ——
+    // 屏幕上必须回到两个人，第三个人要消失。只存「最后一个人」的档在这里会红。
+    GalBoxTJS2TapAt(-117.0, -1.0);  // pick=117 → 存槽 1（此刻屏幕上两个人）
+    const std::string fgsv = FgsvField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI after save: %s\n", GalBoxTJS2LastTap());
+    {
+        // fgsv 的格式是「层0;层1;层2」，每层是 storage 或空
+        int groups = 1, filled = 0;
+        for (size_t i = 0; i < fgsv.size(); ++i)
+            if (fgsv[i] == ';') ++groups;
+        size_t a = 0;
+        while (a <= fgsv.size()) {
+            const size_t b = fgsv.find(';', a);
+            const std::string item =
+                fgsv.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            if (!item.empty()) ++filled;
+            if (b == std::string::npos) break;
+            a = b + 1;
+        }
+        if (groups != 3 || filled != 2)
+            return Fail("REALFGMULTI: the save did not record two of three sprite "
+                        "slots",
+                        NULL);
+        if (fgsv.find("合成乙") != std::string::npos)
+            return Fail("REALFGMULTI: the save recorded a character who was not on "
+                        "screen yet",
+                        NULL);
+    }
+
+    // ③ 第三个人进来（存档之后）
     GalBoxTJS2TapAt(-138.0, -1.0);  // pick=137 → fgsyn2（合成乙/a，第三个角色）
     FglInfo three = FglField(GalBoxTJS2LastTap());
     std::printf("[m2h] REALFGMULTI after third: %s\n", GalBoxTJS2LastTap());
     if (CountFgKeys(three) != 3)
         return Fail("REALFGMULTI: the third character did not take slot 2", NULL);
 
+    // ⑤ 读槽 1 —— 整屏回来，第三个人必须消失
+    GalBoxTJS2TapAt(-120.0, -1.0);  // pick=120 → 读槽 1
+    FglInfo back = FglField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI after load: %s\n", GalBoxTJS2LastTap());
+    if (CountFgKeys(back) != 2)
+        return Fail("REALFGMULTI: loading brought back the wrong number of sprites "
+                    "(only the last speaker was restored)",
+                    NULL);
+    for (size_t i = 0; i < back.keys.size(); ++i)
+        if (back.keys[i].find("合成乙") != std::string::npos)
+            return Fail("REALFGMULTI: the character who arrived after the save is "
+                        "still on screen",
+                        NULL);
+
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
     std::printf("[m2h] REALFGMULTI verdict: three roles -> three layers, "
-                "expression change reused its own layer\n");
+                "expression change reused its own layer, loading restored the "
+                "whole screen\n");
     return 0;
 }
 
