@@ -4293,6 +4293,20 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M37：存档槽的时间戳与摘要 ----------------------------------------
+ok("ScnSlotMetaFile" in _h11 and "ScnNowStamp" in _h11,
+   "M37：每次存档另写一份 meta（时间 + 存到哪一句）")
+ok("TJS_BEGIN_NATIVE_METHOD_DECL(scnSlotStamp)" in _h11
+   and "TJS_BEGIN_NATIVE_METHOD_DECL(scnSlotLabel)" in _h11,
+   "M37：TJS 侧有两个出口取时间戳 / 摘要，不用自己切字符串")
+ok("ScnSlotMetaParts" in _h11 and "localtime_s" in _h11,
+   "M37：meta 拆分与跨平台本地时间都收在宿主里")
+ok("GalBoxVisual.scnSlotStamp(i)" in kagparser_shim
+   and "GalBoxVisual.scnSlotLabel(i)" in kagparser_shim,
+   "M37：槽位面板显示「槽 1  12-04 20:55  将臣「…」」")
+ok("_slotStamps" in kagparser_shim and "_slotLineMask" in kagparser_shim,
+   "M37：三槽时间戳与摘要掩码进诊断串（摘要本身有逗号，不能进）")
+
 # ---- M36：历史面板翻页 ------------------------------------------------
 ok("function _histRender" in kagparser_shim and "function _histScrollBy" in kagparser_shim,
    "M36：历史面板抽成可重绘的 _histRender + _histScrollBy")

@@ -4428,6 +4428,40 @@ static int RunCaseRealSlot(const char *dir) {
         return Fail("REALSLOT: loading slot 1 did not return to what slot 1 saved",
                     NULL);
 
+    // M37：槽位面板得能让玩家认出「哪个槽是哪一段」—— 时间 + 那一句。
+    // 摘要里有逗号/竖线，只验「非空」；时间戳形状固定，直接验格式。
+    {
+        if (pick(113) != 1) return Fail("REALSLOT: menu did not open for the meta check", NULL);
+        if (pick(110) != 1) return Fail("REALSLOT: save panel did not open for the meta check", NULL);
+        const std::string t = GalBoxTJS2LastTap();
+        const size_t p = t.find("|slot=");
+        if (p == std::string::npos) return Fail("REALSLOT: no |slot= diagnostics", NULL);
+        std::vector<std::string> f;
+        std::string cur;
+        for (size_t i = p + 6; i < t.size(); ++i) {
+            const char c = t[i];
+            if (c == ',' || c == '|') { f.push_back(cur); cur.clear(); if (c == '|') break; }
+            else cur.push_back(c);
+        }
+        if (f.size() < 7)
+            return Fail("REALSLOT: the slot diagnostics are missing the M37 meta fields", NULL);
+        std::printf("[m2h] REALSLOT meta: stamps=\"%s\" lines=%s\n", f[5].c_str(), f[6].c_str());
+        {
+            // 只有存过的槽才有摘要；这里至少要求「两个槽都写得出来」。
+            int withLine = 0;
+            for (size_t k = 0; k < f[6].size(); ++k)
+                if (f[6][k] == '1') ++withLine;
+            if (f[6].size() != 3 || withLine < 2)
+                return Fail("REALSLOT: the two saved slots have no readable line summary",
+                            NULL);
+        }
+        if (f[5].find(':') == std::string::npos)
+            return Fail("REALSLOT: the saved slots show no timestamp", NULL);
+        if (f[5].find(';') == std::string::npos)
+            return Fail("REALSLOT: only one slot carried a timestamp", NULL);
+        if (pick(112) != 1) return Fail("REALSLOT: could not leave the slot panel", NULL);
+    }
+
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();

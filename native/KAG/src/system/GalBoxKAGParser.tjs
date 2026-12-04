@@ -426,7 +426,9 @@ class KAGParser
 	var _slotLayer = void;
 	var _slotX = 0;
 	var _slotY = 0;
-	var _slotW = 300;
+	var _slotStamps = "";   // M37：三槽时间戳（; 拼），进诊断串
+	var _slotLineMask = ""; // M37：三槽「有摘要」位掩码
+	var _slotW = 480;
 	var _slotH = 176;
 	var _slotRowH = 44;
 	var _menuSlot = -1;
@@ -1468,6 +1470,8 @@ class KAGParser
 			if(bh <= 0) bh = bg.height;
 			_slotMode = mode;
 			_slotMarks = "";
+			_slotStamps = "";
+			_slotLineMask = "";
 			var l = new Layer(this.owner, bg);
 			_slotLayer = l;
 			_slotX = (bw - _slotW) / 2;
@@ -1482,9 +1486,33 @@ class KAGParser
 				var has = 0;
 				try { has = GalBoxVisual.hasScnSave(i); } catch(eHs) { has = 0; }
 				_slotMarks = _slotMarks + ((has == 1) ? "1" : "0");
+				// M37：光写「（已存档）」玩家分不清三个槽谁是谁 —— 带上时间和那一句。
+				var label = "槽 " + (i + 1);
+				var stp = "", lne = "";
+				if(has == 1)
+				{
+					try { stp = "" + GalBoxVisual.scnSlotStamp(i); } catch(eS1) { stp = ""; }
+					try { lne = "" + GalBoxVisual.scnSlotLabel(i); } catch(eS2) { lne = ""; }
+					if(stp != "") label = label + "  " + stp;
+					else label = label + "（已存档）";
+					// ⚠️ 空串在 TJS2 里是空指针字符串，先判 != "" 再谈 .length。
+					if(lne != "")
+					{
+						if(lne.length > 14) lne = lne.substring(0, 14) + "…";
+						label = label + "  " + lne;
+					}
+				}
+				// 诊断用：时间戳（只含数字与 -: 空格，塞进 |slot= 不会串味）+
+				// 「这一槽有没有摘要」的位掩码。摘要本身有逗号/竖线，别进诊断串。
+				if(stp != "")
+				{
+					if(_slotStamps != "") _slotStamps = _slotStamps + ";";
+					_slotStamps = _slotStamps + stp;
+				}
+				_slotLineMask = _slotLineMask + ((lne != "") ? "1" : "0");
+				if(has != 1) label = label + "（空）";
 				// 空槽也画出来，玩家点一片空白会以为是卡住了。
-				l.drawText(16, 48 + i * _slotRowH,
-					"槽 " + (i + 1) + ((has == 1) ? "（已存档）" : "（空）"), 0xE8E8F0, 255, 0);
+				l.drawText(16, 48 + i * _slotRowH, label, 0xE8E8F0, 255, 0);
 				i = i + 1;
 			}
 			l._syncVisual();

@@ -57,6 +57,7 @@
 #include "SpriteLoader.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -301,8 +302,30 @@ static std::string ScnSlotFile(int slot) {
     if (slot <= 0) return "__scn_save.txt";
     return "__scn_save" + std::to_string(slot) + ".txt";
 }
+// M37：槽的「像人话」标签 —— 时间 + 存的那一刻在读哪一句。
+// 光有「（已存档）」玩家分不清三个槽谁是谁。
+static std::string ScnSlotMetaFile(int slot) {
+    if (slot <= 0) return "__scn_meta.txt";
+    return "__scn_meta" + std::to_string(slot) + ".txt";
+}
+// 没有真实时钟的宿主（同步泵）也走系统 time()：它至少是玩家手机的时间。
+static std::string ScnNowStamp() {
+    const std::time_t t = std::time(nullptr);
+    std::tm tmv;
+    std::tm *pt = nullptr;
+#if defined(_WIN32)
+    if (localtime_s(&tmv, &t) == 0) pt = &tmv;
+#else
+    pt = std::localtime(&t);
+#endif
+    if (!pt) return std::string("--");
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%m-%d %H:%M", pt);
+    return std::string(buf);
+}
 long long gScnSlotSaves = 0;   // M25：非 0 槽的存档次数（诊断）
 long long gScnSaveCursor = 0;
+std::string gLastSlotMeta;            // M37：最近一次写 meta 的「时间|摘要」
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
 std::string gLastTextLayerSize = "";  // M24 诊断：最近落字层的 id 与尺寸
@@ -1448,6 +1471,26 @@ static std::string gScnPlayedLine(int want) {
     return std::string();
 }
 
+// M37：把 meta 文件拆成「时间」与「那一句」。两段都可能有中文。
+// （ReadStorageBytes 定义在后面，这里先声明 —— 它只吃 std::string。）
+static bool ReadStorageBytes(const std::string &storage,
+                             std::vector<unsigned char> &out,
+                             std::string &err);
+static void ScnSlotMetaParts(int slot, std::string &stamp, std::string &line) {
+    stamp.clear();
+    line.clear();
+    std::vector<unsigned char> raw;
+    std::string err;
+    if (!ReadStorageBytes(ScnSlotMetaFile(slot), raw, err) || raw.empty()) return;
+    const std::string text(raw.begin(), raw.end());
+    const size_t p1 = text.find('\n');
+    if (p1 == std::string::npos) { stamp = text; return; }
+    stamp = text.substr(0, p1);
+    const size_t p2 = text.find('\n', p1 + 1);
+    if (p2 == std::string::npos) line = text.substr(p1 + 1);
+    else line = text.substr(p1 + 1, p2 - p1 - 1);
+}
+
 static std::string Base64Encode(const unsigned char *data, size_t len) {
     static const char *kTbl =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2570,6 +2613,16 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
+            // M37：顺手写一份 meta。失败不影响存档本身 —— 槽位面板顶多显示「（已存档）」。
+            {
+                const int lines = (int)gScnPlayedLines();
+                std::string tail;
+                if (lines > 0) tail = gScnPlayedLine(lines - 1);
+                const std::string meta = ScnNowStamp() + "\n" + tail + "\n" +
+                                         std::to_string((long long)gScnCursor) + "\n";
+                galbox::host::WriteTextStorage(ScnSlotMetaFile(slot), meta);
+                gLastSlotMeta = ScnNowStamp() + "|" + tail;
+            }
             ++gScnSaves;
             if (slot != 0) ++gScnSlotSaves;
             gScnSaveCursor = (long long)gScnCursor;
@@ -2590,6 +2643,52 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(hasScnSave)
+
+        // M37：槽位面板要显示「什么时候存的、存到哪一句」。
+        // 宁可多开两个出口，也不让 TJS 侧去切字符串 —— 那边没有 split。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSlotMeta)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            std::vector<unsigned char> raw;
+            std::string err;
+            std::string out;
+            if (ReadStorageBytes(ScnSlotMetaFile(slot), raw, err) && !raw.empty()) {
+                std::string text(raw.begin(), raw.end());
+                size_t p1 = text.find('\n');
+                size_t p2 = (p1 == std::string::npos) ? std::string::npos : text.find('\n', p1 + 1);
+                const std::string stamp = (p1 == std::string::npos) ? text : text.substr(0, p1);
+                std::string line;
+                if (p1 != std::string::npos && p2 != std::string::npos)
+                    line = text.substr(p1 + 1, p2 - p1 - 1);
+                out = stamp + "|" + line;
+            }
+            if (result) *result = tTJSVariant(Utf8ToWide(out.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSlotMeta)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSlotStamp)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            std::string stamp, line;
+            ScnSlotMetaParts(slot, stamp, line);
+            if (result) *result = tTJSVariant(Utf8ToWide(stamp.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSlotStamp)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnSlotLabel)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            std::string stamp, line;
+            ScnSlotMetaParts(slot, stamp, line);
+            if (result) *result = tTJSVariant(Utf8ToWide(line.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnSlotLabel)
 
         // M26：读一本 .ks，解析出其中所有 [select ...] 的参数组。
         TJS_BEGIN_NATIVE_METHOD_DECL(loadSelectArgs)
@@ -3874,7 +3973,10 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._slotMode"
             "  + \",\" + kag.mainConductor._menuSlot"
             "  + \",\" + kag.mainConductor._slotMarks"
-            "  + \",\" + kag.mainConductor._menuErr;\n"
+            "  + \",\" + kag.mainConductor._menuErr"
+            // M37：三槽时间戳（; 拼）与「有摘要」位掩码
+            "  + \",\" + kag.mainConductor._slotStamps"
+            "  + \",\" + kag.mainConductor._slotLineMask;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"
