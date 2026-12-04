@@ -287,6 +287,9 @@ long long gScnSaves = 0;
 long long gScnLoads = 0;
 long long gScnSaveCursor = 0;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
+int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
+std::string gLastTextLayerSize = "";  // M24 诊断：最近落字层的 id 与尺寸
+long long gWindowFills = 0;    // M24：给消息层补上的对话框底板条数
 long long gScnSegEnds = 0;
 long long gScnSegSilent = 0;   // M16：取了一段却一个字的 op 都没产出
 long long gSegPrevOps = 0;
@@ -1951,6 +1954,41 @@ public:
                 for (const auto &o : it->second.ops) if (o.kind == 1) ++before;
                 if (before == 0) ++gTextFrames;
             }
+            // M24：对话框底板。原版的字是压在一条半透明黑底上的；骨架的消息层
+            // 只有字、没有底，真机上就是「白字直接浮在立绘和背景上」，看不清也
+            // 不像原版。层尺寸够大（>= 400x60）才当消息框，避免给每个小标签层
+            // 都糊一条黑块。每帧清过字之后会自动再补（判「层里没有填充 op」，
+            // 不写一次性标志）。
+            // M24 修正：KAG 的 message layer 在骨架里的 width/height 是 **0x0**
+            // （尺寸由 KAG 自己按 preminaryText 算，从没经过 setPos），所以
+            // 「按层尺寸铺底板」永远铺不出来。改成一次性建一条**独立底板层**：
+            // 挂在窗口底部、宽度取窗口宽，字画在哪一层就在它下面垫着。
+            // 只在真实剧本（sceneplay 装载过 .scn）里建 —— 手工夹具的层数
+            // 断言不该被这条视觉修饰改变。
+            // clearlayers 会把底板一起清掉 —— 这时要重建（gid 已不在表里）。
+            if (gBackdropGid >= 0 && gVisual.layers.find(gBackdropGid) == gVisual.layers.end())
+                gBackdropGid = -1;
+            if (gBackdropGid < 0 && !gScnNodes.empty()) {
+                VisualLayer bd;
+                bd.id = gVisual.nextId++;
+                bd.parent = -1;
+                bd.left = 0;
+                bd.top = gVisual.height - 200;
+                bd.width = gVisual.width;
+                bd.height = 200;
+                bd.opacity = 178;
+                bd.seq = gVisual.seq++;
+                VisualOp fill;
+                fill.kind = 0;
+                fill.x = 0; fill.y = 0;
+                fill.w = bd.width; fill.h = bd.height;
+                fill.color = 0x0A0A12;   // 近黑、略偏蓝，和原版对话框一致
+                fill.opacity = 178;
+                bd.ops.push_back(fill);
+                gBackdropGid = bd.id;
+                gVisual.layers[bd.id] = bd;
+                ++gWindowFills;
+            }
             it->second.ops.push_back(op);
             // M15：**谁画字谁负责点亮层**。以前「把消息层点亮」只写在
             // GalBoxTJS2AdvanceTap 里（测试接口），于是自动播放路径
@@ -1962,6 +2000,9 @@ public:
                 it->second.visible = true;
                 it->second.opacity = 255;
             }
+            gLastTextLayerSize = std::to_string(id) + ":" +
+                                 std::to_string((long long)it->second.width) + "x" +
+                                 std::to_string((long long)it->second.height);
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
             // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。
@@ -2776,6 +2817,8 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        // M16：剧情分段观测面 —— 段数就是「已经喂给 KAG 的句子数」。
        << ",\"scnSegs\":" << gScnSegCount
        << ",\"transReports\":" << gTransReports
+       << ",\"windowFills\":" << gWindowFills
+       << ",\"lastTextLayer\":\"" << JsonEscape(gLastTextLayerSize) << "\""
        << ",\"picturedLayers\":" << pictured
        << ",\"picturedInWindow\":" << inWin
        // M12：真游戏的声音从 SE.tjs / BGM.tjs 走 open+play 下来，这里记的是

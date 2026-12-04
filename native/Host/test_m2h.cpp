@@ -4323,6 +4323,15 @@ static int RunCaseRealScn(const char *dir) {
                 peak, frames, vt, IntField(snap, "scnSegs"));
     const int sp = IntField(snap, "soundPlays");
     // M22：转场元数据必须真到平台侧（快照里有 transMs 字段）。
+    // M24：字必须有底 —— 原版对话框是半透明黑条，骨架原来只有字。
+    std::printf("[m2h] REALSCN windowFills=%d\n", IntField(snap, "windowFills"));
+    if (IntField(snap, "windowFills") < 1)
+        return Fail(("REALSCN: the message layer has no dialog backdrop — white "
+                     "text floats straight over the artwork (last text layer " +
+                     StrField(snap, "lastTextLayer") + ")").c_str(), j);
+    if (std::string(snap).find("\"kind\":\"fillRect\"") == std::string::npos)
+        return Fail("REALSCN: the backdrop was counted but never emitted into "
+                    "the snapshot", j);
     if (IntField(snap, "transReports") < 1)
         return Fail("REALSCN: the transition never reached the platform — every "
                     "scene change would still be a hard cut", j);
