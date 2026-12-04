@@ -125,6 +125,19 @@ APP="$ARCHIVE/Products/Applications/GalBoxNative.app"
 [[ -d "$APP" ]] || { echo "ERROR: archive 里没有 GalBoxNative.app"; exit 1; }
 
 # A missing Mach-O is exactly the mistake the old shell-only ipa made.
+
+# M50：把内置 KAG 骨架放进 .app/system/。兼容模式下游戏的 system/ 一律让开，
+# 运行时改用这一份（GalBoxKAGParser/Initialize/Config/…）。不放进包，
+# 设备上就是「引擎起来了但找不到 Initialize.tjs」，比崩还难查。
+if [ -d "$ROOT/native/KAG/src/system" ]; then
+  rm -rf "$APP/system"
+  cp -R "$ROOT/native/KAG/src/system" "$APP/system"
+  echo "→ 内置 KAG 骨架: $(find "$APP/system" -name '*.tjs' | wc -l | tr -d ' ') 个脚本 → .app/system/"
+else
+  echo "::error::缺 native/KAG/src/system，兼容模式在设备上会找不到 Initialize.tjs"
+  exit 1
+fi
+
 python3 - "$APP" <<'PY'
 import os, sys, plistlib
 app = sys.argv[1]
@@ -138,6 +151,9 @@ assert head in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"), "不是 Mach-O: %r" %
 print("Mach-O 校验通过: %s (%d bytes)" % (exe, os.path.getsize(path)))
 assert os.path.isfile(os.path.join(app, "PrivacyInfo.xcprivacy")), "缺 PrivacyInfo.xcprivacy"
 assert os.path.isfile(os.path.join(app, "demo-game.xp3")), "缺内置演示包"
+# M50：兼容模式（一套运行时跑所有包）要求 .app 里有 system/ 骨架。
+assert os.path.isfile(os.path.join(app, "system", "Initialize.tjs")), \
+    "缺 system/Initialize.tjs：兼容模式在设备上起不来"
 print("Bundle 资源校验通过")
 PY
 

@@ -55,7 +55,7 @@ auto = [f for f in ymls if auto_triggered(read(".github/workflows/" + f))]
 ok(auto == ["build-native-ipa.yml"],
    "自动触发的工作流有且只有原生出包这一条", ", ".join(auto))
 wf = read(".github/workflows/build-native-ipa.yml")
-for token, desc in [("macos-latest", "跑在 macOS runner"),
+for token, desc in [("runs-on: macos-", "跑在 macOS runner"),
                     ("tools/xp3_fixture.py", "先生成 XP3 夹具"),
                     ("tools/verify_native.py", "真编译 C++ 内核自检"),
                     ("tests/native.test.py", "原生工程静态校验"),
