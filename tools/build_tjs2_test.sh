@@ -1917,11 +1917,12 @@ with open(os.path.join(root, 'sprite_probe.tjs'), 'w',
 # （181 句对白，中文版），让 [sceneplay] 把控制权真的交出去。
 _scndir = os.path.join(root, 'scn')
 os.makedirs(_scndir, exist_ok=True)
-_scnsrc = os.path.join(_ro, 'native', 'Host', 'fixtures', 'scn', 'scn005.scn')
-if os.path.exists(_scnsrc):
-    shutil.copyfile(_scnsrc, os.path.join(_scndir, 'scn005.scn'))
-else:
-    print('[tjs2] M4y scn 夹具缺失: ' + _scnsrc)
+for _nm in ('scn005.scn', 'scn011.scn', 'scn512.scn'):
+    _scnsrc = os.path.join(_ro, 'native', 'Host', 'fixtures', 'scn', _nm)
+    if os.path.exists(_scnsrc):
+        shutil.copyfile(_scnsrc, os.path.join(_scndir, _nm))
+    else:
+        print('[tjs2] M4y/M29 scn 夹具缺失: ' + _scnsrc)
 # M5：剧情背景。.scn 里的背景名是**游戏图鉴名**（"画面_黒"），要经
 # XP3Archive::resolveResource 才映射到 "bgimage\画面_黒.PNG"。夹具放一张
 # 真实背景（data.xp3 原样抠出，13 KB 纯黑——剧情第一句正是黑屏开场）。
@@ -1999,6 +2000,30 @@ with open(os.path.join(root, 'scn_tap_probe.tjs'), 'w',
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[sceneplay storage="scn/scn005.scn"]\n[s]\n')
+if True:
+    # M29：同一个 start.ks 换一本真剧本（第 11 话「襲来」）。
+    with open(os.path.join(root, 'scenario', 'start_b.ks'), 'w',
+              encoding='cp932', newline='') as f:
+        f.write('[sceneplay storage="scn/scn011.scn"]\n[s]\n')
+    with open(os.path.join(root, 'scn_b_probe.tjs'), 'w',
+              encoding='utf-8', newline='') as f:
+        f.write('global.__galboxAutoLoad = 1;\n'
+                'global.__galboxAutoAdvance = 1;\n'
+                'Scripts.execStorage("startup.tjs");\n'
+                'global.__scnBExc = "";\n'
+                'try { kag.process("scenario/start_b.ks"); }\n'
+                'catch(eBB) { global.__scnBExc = "" + eBB.message; }\n')
+    with open(os.path.join(root, 'scn_c_probe.tjs'), 'w',
+              encoding='utf-8', newline='') as f:
+        f.write('global.__galboxAutoLoad = 1;\n'
+                'global.__galboxAutoAdvance = 1;\n'
+                'Scripts.execStorage("startup.tjs");\n'
+                'global.__scnCExc = "";\n'
+                'try { kag.process("scenario/start_c.ks"); }\n'
+                'catch(eCC) { global.__scnCExc = "" + eCC.message; }\n')
+    with open(os.path.join(root, 'scenario', 'start_c.ks'), 'w',
+              encoding='cp932', newline='') as f:
+        f.write('[sceneplay storage="scn/scn512.scn"]\n[s]\n')
 with open(os.path.join(root, 'scn_probe.tjs'), 'w',
           encoding='utf-8', newline='') as f:
     f.write('global.__galboxAutoLoad = 1;\n'

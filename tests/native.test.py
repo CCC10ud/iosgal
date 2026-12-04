@@ -4224,6 +4224,18 @@ ok("RunCaseRealBgImg" in _i9_cpp and "REALBGIMG" in _i9_cpp
    and "ev302ab=" in _i9_cpp,
    "M28：判据 REALBGIMG 走真 .ks 分发，校验 ev302ab 落在第 1 块")
 
+# ---- M29：换剧本照样播到底 ----------------------------------------------
+for _nm in ("scn011.scn", "scn512.scn"):
+    _fp = os.path.join(ROOT, "native/Host/fixtures/scn", _nm)
+    ok(os.path.exists(_fp) and os.path.getsize(_fp) > 500000,
+       "M29：夹具里有两本别的真剧本（" + _nm + "）")
+ok("start_b.ks" in _i9_build and "scn_b_probe.tjs" in _i9_build,
+   "M29：另起 start_b.ks 走同一条 [sceneplay] 链路换剧本")
+ok("RunCaseRealScnB" in _i9_cpp and "RunCaseRealScnC" in _i9_cpp,
+   "M29：判据 REALSCNB / REALSCNC 覆盖 scn011 与 scn512")
+ok("scnSegCursor()>=GalBoxVisual.scnSegTotal()" in _i9_cpp,
+   "M29：判据要求光标真的走到剧本末尾，而不是只播了个开头")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

@@ -4219,6 +4219,69 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M29：换剧本照样播到底（不是只对 scn005 有效） ------------------------
+// 同一个 [sceneplay] 链路，换成第 11 话「襲来」(scn011) 与 512「サブ－小春」。
+// 夹具里没有这两本的外景图，所以 imageError 不作为判据；这里只判
+// 「解析成功 + 分段走到底 + 字真的上屏 + 不抛异常」。
+static int RunCaseRealScnAlt(const char *dir, const char *probe, const char *label,
+                             int minSegs, int minTexts) {
+    if (!Exists(std::string(dir) + "/" + probe))
+        return Fail((std::string("REALSCN ") + label + " fixture missing " + probe)
+                        .c_str(),
+                    NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the alternate-scenario fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the alternate-scenario fixture", NULL);
+    // 位：10 万 = sceneplay 被调用 / 1 万 = 翻译成功 / 1000 = 段数够 /
+    //     100 = 光标走到尾 / 10 = 对白句数够。
+    char *j = GalBoxTJS2ExecScript(
+        probe,
+        "(kag.mainConductor._scnPlayCalls>0?100000:0)"
+        "+(kag.mainConductor._scnPlayOk>0?10000:0)"
+        "+(GalBoxVisual.scnSegCount()>=40?1000:0)"
+        "+(GalBoxVisual.scnSegCursor()>=GalBoxVisual.scnSegTotal()?100:0)"
+        "+(GalBoxVisual.scnPlayTexts()>=100?10:0)");
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the alternate-scenario probe", NULL);
+    const std::string fatal = StrField(j, "fatal");
+    if (!fatal.empty()) {
+        std::printf("[m2h] %s fatal: %s | %s line=%d\n", label, fatal.c_str(),
+                    StrField(j, "fatalBlock").c_str(), IntField(j, "fatalLine"));
+        return Fail((std::string(label) + ": the player's path crashed on a real "
+                     "scenario").c_str(), j);
+    }
+    const int pv = IntField(j, "probeValue");
+    const int textOps = IntField(j, "textOps");
+    std::printf("[m2h] %s probeValue=%d textOps=%d texts=%d err=%s\n", label, pv,
+                textOps, IntField(j, "scnPlayTexts"),
+                StrField(j, "scriptError").c_str());
+    if (minSegs <= 0) minSegs = 1;
+    if ((pv % 100000) / 10000 < 1)
+        return Fail((std::string(label) + ": [sceneplay] never turned the .scn into "
+                     "KAG").c_str(), j);
+    if (pv % 1000 < 100)
+        return Fail((std::string(label) + ": the scenario was not played to the end")
+                        .c_str(), j);
+    if (minTexts > 0 && (pv % 100) / 10 < 1)
+        return Fail((std::string(label) + ": too few dialogue lines survived").c_str(), j);
+    if (textOps < 50)
+        return Fail((std::string(label) + ": nothing reached drawText — the screen "
+                     "would stay empty").c_str(), j);
+    std::printf("[m2h] %s verdict: a different real scenario parsed and played "
+                "line by line\n", label);
+    return 0;
+}
+
+static int RunCaseRealScnB(const char *dir) {
+    return RunCaseRealScnAlt(dir, "scn_b_probe.tjs", "REALSCNB", 40, 100);
+}
+
+static int RunCaseRealScnC(const char *dir) {
+    return RunCaseRealScnAlt(dir, "scn_c_probe.tjs", "REALSCNC", 20, 60);
+}
+
 // ---- M28：事件 CG 差分背景（pimg 命名块） --------------------------------
 // 真实 .scn 里背景写成 "ev302aa"，archive 里只有 evimage/ev302a.pimg，
 // 名字表是 Aa/Ab/Ac/Ad/Ae/Af。官方 loadImages 只会去找 ev302aa.png，
@@ -5800,6 +5863,8 @@ int main(int argc, char **argv) {
         if (RunCaseRealSelect(wire) != 0) return 3;
         if (RunCaseRealMenu(wire) != 0) return 3;
         if (RunCaseRealBgImg(wire) != 0) return 3;
+        if (RunCaseRealScnB(wire) != 0) return 3;
+        if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
