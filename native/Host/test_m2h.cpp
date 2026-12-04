@@ -4437,6 +4437,104 @@ static int RunCaseRealSlot(const char *dir) {
     return 0;
 }
 
+// ---- M35：快进（菜单第 4 行 / 负坐标 122） --------------------------------
+// 玩家真实痛点：45 188 句对白，一句一点。原版有「跳过 / 自动」。这里把宿主
+// idle pump 的自动推进档（global.__galboxAutoAdvance）接成一个开关：
+//   开 → 下一次点击会推进一大段（而不是 +1 句）
+//   关 → 立刻回到一句一点
+//   遇到选项 → 自动关闭（选项是玩家的决定点，不能替他选）
+static long long SegOf(const char *t) {
+    if (!t) return -1;
+    const char *p = std::strstr(t, "|seg=");
+    return p ? std::atoll(p + 5) : -1;
+}
+
+// |menu= 的第 7 段（1 基：open,btn,saves,loads,saveCur,loadCur,err,fast）
+static std::string FastFlagOf(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|menu=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 6; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    // 第 7 个逗号分隔项是 _menuErr，第 8 个是 M35 的 _fastOn
+    return f.size() > 7 ? f[7] : std::string();
+}
+
+static int RunCaseRealFast(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALFAST fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALFAST fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALFAST fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALFAST story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap1 = []() {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    for (int i = 0; i < 4; ++i) tap1();
+    const long long segBefore = SegOf(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFAST seg before fast-forward = %lld\n", segBefore);
+
+    // 开快进
+    if (pick(122) != 1) return Fail("REALFAST: negative tap 122 did not toggle", NULL);
+    const std::string fastOn = FastFlagOf(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFAST after toggle on: fast=%s\n", fastOn.c_str());
+    if (fastOn != "1")
+        return Fail("REALFAST: the fast-forward switch is not visible in the tap "
+                    "diagnostics (expected |menu=…,1)", NULL);
+
+    // 一次点击应该推进一大段，而不是一句
+    tap1();
+    const long long segAfter = SegOf(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFAST seg after one tap with fast on = %lld\n", segAfter);
+    if (segAfter < segBefore + 20)
+        return Fail("REALFAST: fast-forward is on but a tap still advanced only "
+                    "one line — the switch never reached the idle pump", NULL);
+
+    // 关掉
+    if (pick(122) != 1) return Fail("REALFAST: could not toggle fast-forward off", NULL);
+    const std::string fastOff = FastFlagOf(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFAST after toggle off: fast=%s\n", fastOff.c_str());
+    if (fastOff != "0")
+        return Fail("REALFAST: the switch stayed on after the second toggle", NULL);
+
+    // 关掉之后再点，最多前进一句（不是又跑一大段）
+    const long long segOff = SegOf(GalBoxTJS2LastTap());
+    tap1();
+    const long long segNext = SegOf(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFAST seg after toggle off: %lld -> %lld\n", segOff, segNext);
+    if (segNext > segOff + 3)
+        return Fail("REALFAST: with the switch off a tap still fast-forwarded — "
+                    "the global flag was not cleared", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALFAST verdict: the menu's fast-forward really drives the "
+                "idle pump (%lld -> %lld in one tap), and turning it off stops it\n",
+                segBefore, segAfter);
+    return 0;
+}
+
 // ---- M30：对话历史（回想） ------------------------------------------------
 // 玩家读错行/想回看时，原版有「历史」面板。这里的数据源必须是**真读过的
 // 字**（宿主 drawText 逐字攒的），所以判据同时看「行数」和「首行内容」。
@@ -6181,6 +6279,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealBgImg(wire) != 0) return 3;
         if (RunCaseRealHist(wire) != 0) return 3;
         if (RunCaseRealSlot(wire) != 0) return 3;
+        if (RunCaseRealFast(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;

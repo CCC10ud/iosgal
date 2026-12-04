@@ -2909,6 +2909,20 @@ ok('mw = 800 - 32;' in _gwin and 'ml = (window.scWidth - mw) \\ 2;' in _gwin and
 ok('tapNow.find("mw=768,mh=168")' in _m2hsrc and
    'the message layer is not the game\'s 768x168' in _m2hsrc,
    "M34：REALSCNTAP 守门 —— 版面必须是 768x168，退回 608x448 就红")
+# ---- M35：快进（菜单第 4 行 / 负坐标 122） ----
+_kp = read("native/KAG/src/system/GalBoxKAGParser.tjs")
+ok('var _fastOn = 0;' in _kp and
+   'try { global.__galboxAutoAdvance = 1; } catch(eF1) {}' in _kp and
+   'try { global.__galboxAutoAdvance = 0; } catch(eF0) {}' in _kp,
+   "M35：快进开关写的就是宿主认识的 global.__galboxAutoAdvance，开/关都落到它")
+ok('_fastOn == 1 ? "快进：开" : "快进：关"' in _kp and
+   'if(pick == 122)' in _kp,
+   "M35：菜单第 4 行显示开关状态，负坐标 122 等于点它")
+ok('if(_fastOn == 1)\n\t\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\t_fastOn = 0;' in _kp,
+   "M35：到选项必须关快进 —— 选项是玩家的决定，不能替他选")
+ok('RunCaseRealFast' in _m2hsrc and
+   'fast-forward really drives the' in _m2hsrc,
+   "M35：REALFAST 判「开快进一次点击跨了 40+ 段、关掉后一步一句」")
 
 
 # ---- 完整引擎执行第二步：ScnEngine 接进 iOS 桥接层 ----

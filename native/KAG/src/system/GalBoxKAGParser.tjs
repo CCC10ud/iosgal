@@ -401,8 +401,13 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 200;
+	var _menuPanelH = 244;
 	var _menuItemH = 44;
+	// M35：快进。打开时把宿主的 idle pump 拨到「自动推进」档
+	// （global.__galboxAutoAdvance = 1，宿主那侧一次 ExecScript 会跑到
+	// beatMax=20000 拍），玩家点一下就能把一大段剧情推过去，而不是一句一停。
+	// 到选项、到段尾、或再点一次「快进」就关掉。
+	var _fastOn = 0;
 	// M30：回想面板（所有已读过的句子，最近 12 行，往上翻）。
 	var _histOpen = 0;
 	var _histLayer = void;
@@ -1302,7 +1307,8 @@ class KAGParser
 			pl.drawText(16, 12, "存档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 3, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 4, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1319,7 +1325,7 @@ class KAGParser
 		return 1;
 	}
 
-	// 0=存档 1=读档 2=历史 3=返回
+	// 0=存档 1=读档 2=历史 3=快进（开关） 4=返回
 	function _menuAct(i)
 	{
 		_menuLastAct = "" + i;
@@ -1329,6 +1335,24 @@ class KAGParser
 		{
 			_menuClose();
 			return _histOpenPanel();
+		}
+		if(i == 3)
+		{
+			// M35：快进开关。宿主那侧只认 global.__galboxAutoAdvance，
+			// 这里只是它的开关面板；关掉时一定要把 global 清回 0，
+			// 否则玩家以为关了、剧情还在自己跑。
+			_menuClose();
+			if(_fastOn == 1)
+			{
+				_fastOn = 0;
+				try { global.__galboxAutoAdvance = 0; } catch(eF0) {}
+			}
+			else
+			{
+				_fastOn = 1;
+				try { global.__galboxAutoAdvance = 1; } catch(eF1) {}
+			}
+			return 1;
 		}
 		_menuClose();
 		return 1;
@@ -1549,6 +1573,12 @@ class KAGParser
 			// M27：110=存档 111=读档 112=返回 113=开/关菜单
 			// M30：114=打开历史 115=关闭历史
 			// M31：116..118 = 存到槽 0/1/2，119..121 = 从槽 0/1/2 读
+			// M35：122 = 快进开关（等价于点菜单第 4 行）
+			if(pick == 122)
+			{
+				_tapChoice = "mnu3";
+				return 1;
+			}
 			if(pick >= 116 && pick <= 121)
 			{
 				if(pick <= 118) { _slotMode = 0; _tapChoice = "slot" + (pick - 116); }
@@ -2561,6 +2591,13 @@ class KAGParser
 							_selFirst = texts[0];
 							_selActive = 1;
 							__selectMenus = __selectMenus + 1;
+							// M35：快进到选项必须停 —— 选项是玩家的决定点，
+							// 自动选一个等于替玩家做了选择。
+							if(_fastOn == 1)
+							{
+								_fastOn = 0;
+								try { global.__galboxAutoAdvance = 0; } catch(eFs) {}
+							}
 							if(isTitle == 0) _selectBuild(cnt);
 							return 0;
 						}
