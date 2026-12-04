@@ -4868,6 +4868,18 @@ static std::string BgmsField(const char *t) {
     return cur;
 }
 
+static std::string FgsField(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|fgs=");
+    if (!p) return std::string();
+    std::string cur;
+    for (const char *q = p + 5; *q; ++q) {
+        if (*q == '|' || *q == '"') break;
+        cur.push_back(*q);
+    }
+    return cur;
+}
+
 static std::string RsField(const char *t, int idx) {
     if (!t) return std::string();
     const char *p = std::strstr(t, "|rs=");
@@ -4922,6 +4934,9 @@ static int RunCaseRealRestore(const char *dir) {
     const std::string bgmAtSave = BgmsField(GalBoxTJS2LastTap());
     std::printf("[m2h] REALRESTORE bgm at save time = %s\n",
                 bgmAtSave.empty() ? "(silent)" : bgmAtSave.c_str());
+    const std::string fgAtSave = FgsField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALRESTORE sprite at save time = %s\n",
+                fgAtSave.empty() ? "(nobody)" : fgAtSave.c_str());
     if (pick(130) != 1) return Fail("REALRESTORE: quick save failed", NULL);
     // 往后读，等背景换掉 —— 这样「读档回来」才和「留在原地」有区别
     std::string bgB = bgA;
@@ -4953,6 +4968,18 @@ static int RunCaseRealRestore(const char *dir) {
                         "left the game silent", NULL);
         if (bgmRestored != bgmAtSave)
             return Fail("REALRESTORE: loading restarted the wrong track", NULL);
+    }
+    // M44：存档时站着人，读档后就得把人摆回来。
+    if (!fgAtSave.empty()) {
+        const std::string fgAppl = RsField(GalBoxTJS2LastTap(), 4);
+        const std::string fgRestored = RsField(GalBoxTJS2LastTap(), 5);
+        std::printf("[m2h] REALRESTORE sprite after load: applied=%s restored=%s\n",
+                    fgAppl.c_str(), fgRestored.c_str());
+        if (atoll(fgAppl.c_str()) < 1)
+            return Fail("REALRESTORE: the save was made with a character on screen but "
+                        "loading left an empty stage", NULL);
+        if (fgRestored != fgAtSave)
+            return Fail("REALRESTORE: loading brought back the wrong sprite", NULL);
     }
     if (rsStorage != bgA)
         return Fail("REALRESTORE: loading repainted the wrong background — it used the "

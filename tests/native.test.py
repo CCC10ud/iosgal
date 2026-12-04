@@ -4293,6 +4293,14 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M44：读档后把立绘摆回去 ----------------------------------------
+ok("noteFgShown" in _h11 and "restoreFgStorage" in _h11 and "ScnFgPart" in _h11,
+   "M44：立绘「storage|dress|face」存进 meta 第 6 行，三个出口分开取")
+ok("_restoreFgAppl" in kagparser_shim and 'this.handlers["fg"](fe)' in kagparser_shim,
+   "M44：立绘恢复走官方 fg handler，不是另写画法")
+ok("sprite at save time" in _i9_cpp,
+   "M44：REALRESTORE 追加断言 —— 存档时站着人、读档不能空台")
+
 # ---- M43：读档后把 BGM 也接回来 ------------------------------------
 ok("noteBgmShown" in _h11 and "restoreBgmName" in _h11 and "ScnSlotMetaLine" in _h11,
    "M43：meta 扩展到第 5 行（BGM），旧档取不到就返回空串")

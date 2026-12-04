@@ -333,6 +333,7 @@ std::string gLastSlotMeta;            // M37：最近一次写 meta 的「时间
 // 否则读档后玩家盯着一块黑，直到剧本下一次 [bg]。
 std::string gBgShown;
 std::string gBgmShown;
+std::string gFgShown;    // "storage|dress|face"
 std::string gRestoreBgName;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
@@ -1504,6 +1505,24 @@ static std::string ScnSlotMetaLine(int slot, int idx) {
 
 static std::string ScnSlotMetaBg(int slot) { return ScnSlotMetaLine(slot, 3); }
 static std::string ScnSlotMetaBgm(int slot) { return ScnSlotMetaLine(slot, 4); }
+static std::string ScnSlotMetaFg(int slot) { return ScnSlotMetaLine(slot, 5); }
+
+// M44：把 "storage|dress|face" 里的第 idx 段取出来送给 TJS。
+// 必须是**类外**的自由函数 —— 普通 C++ 函数插进 TJS_BEGIN_NATIVE_MEMBERS
+// 的类体里会直接编译失败（踩过一次）。
+static std::string ScnFgPart(int slot, int idx) {
+    const std::string all = ScnSlotMetaFg(slot);
+    if (all.empty()) return std::string();
+    size_t a = 0;
+    for (int i = 0; i < idx; ++i) {
+        a = all.find('|', a);
+        if (a == std::string::npos) return std::string();
+        ++a;
+    }
+    if (a >= all.size()) return std::string();
+    const size_t b = all.find('|', a);
+    return (b == std::string::npos) ? all.substr(a) : all.substr(a, b - a);
+}
 
 static void ScnSlotMetaParts(int slot, std::string &stamp, std::string &line) {
     stamp.clear();
@@ -2651,7 +2670,8 @@ public:
                 if (lines > 0) tail = gScnPlayedLine(lines - 1);
                 const std::string meta = ScnNowStamp() + "\n" + tail + "\n" +
                                          std::to_string((long long)gScnCursor) + "\n" +
-                                         gBgShown + "\n" + gBgmShown + "\n";
+                                         gBgShown + "\n" + gBgmShown + "\n" +
+                                         gFgShown + "\n";
                 galbox::host::WriteTextStorage(ScnSlotMetaFile(slot), meta);
                 gLastSlotMeta = ScnNowStamp() + "|" + tail;
             }
@@ -2801,6 +2821,50 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(restoreBgmName)
+
+        // M44：立绘同样「存档那一刻是谁站在那」。
+        TJS_BEGIN_NATIVE_METHOD_DECL(noteFgShown)
+        {
+            if (numparams >= 1) {
+                ttstr a(*param[0]);
+                std::string st = WideToUtf8(a.c_str());
+                std::string dr, fa;
+                if (numparams >= 2) { ttstr b(*param[1]); dr = WideToUtf8(b.c_str()); }
+                if (numparams >= 3) { ttstr c(*param[2]); fa = WideToUtf8(c.c_str()); }
+                if (st.empty()) { gFgShown.clear(); }
+                else gFgShown = st + "|" + dr + "|" + fa;
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(noteFgShown)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(restoreFgStorage)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 0).c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(restoreFgStorage)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(restoreFgDress)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 1).c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(restoreFgDress)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(restoreFgFace)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            if (result) *result = tTJSVariant(Utf8ToWide(ScnFgPart(slot, 2).c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(restoreFgFace)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)
         {
@@ -4187,6 +4251,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._restoreBgStorage"
             "  + \",\" + kag.mainConductor._restoreBgmAppl"
             "  + \",\" + kag.mainConductor._restoreBgmStorage"
+            "  + \",\" + kag.mainConductor._restoreFgAppl"
+            "  + \",\" + kag.mainConductor._restoreFgStorage"
             "  + \"|qs=\" + kag.mainConductor._quickSaves"
             "  + \",\" + kag.mainConductor._quickLoads"
             "  + \",\" + kag.mainConductor._quickCursor;\n"
@@ -4195,6 +4261,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " catch(ebgs) { global.__galbox_tap += \"|bgs=?\"; }\n"
             " try { global.__galbox_tap += \"|bgms=\" + kag.mainConductor._lastBgmShown; }"
             " catch(ebgm) { global.__galbox_tap += \"|bgms=?\"; }\n"
+            " try { global.__galbox_tap += \"|fgs=\" + kag.mainConductor._lastFgShown; }"
+            " catch(efgs) { global.__galbox_tap += \"|fgs=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

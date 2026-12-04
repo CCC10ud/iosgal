@@ -430,6 +430,11 @@ class KAGParser
 	// M42：读档后把背景重新支起来（黑屏读档 = 玩家以为坏了）
 	var _lastBgShown = "";
 	var _lastBgmShown = "";
+	var _lastFgShown = "";
+	var _lastFgDress = "";
+	var _lastFgFace = "";
+	var _restoreFgAppl = 0;
+	var _restoreFgStorage = "";
 	var _restoreBgAppl = 0;
 	var _restoreBgmAppl = 0;
 	var _restoreBgmStorage = "";
@@ -1730,6 +1735,28 @@ class KAGParser
 			}
 			catch(eR3) { _restoreErr = "bgm:" + eR3.message; }
 		}
+		// M44：立绘。meta 里存的是 "storage|dress|face"，宿主原样给回来，
+		// TJS2 没有 split，这里用宿主的三个出口分开取。
+		var fg = "";
+		try { fg = "" + GalBoxVisual.restoreFgStorage(slot); } catch(eR4) { fg = ""; }
+		if(fg != "")
+		{
+			var fe = %[];
+			fe.page = "fore";
+			fe.layer = "fg";
+			fe.storage = fg;
+			fe.dress = "";
+			fe.face = "";
+			try { fe.dress = "" + GalBoxVisual.restoreFgDress(slot); } catch(eR5) {}
+			try { fe.face = "" + GalBoxVisual.restoreFgFace(slot); } catch(eR6) {}
+			try
+			{
+				this.handlers["fg"](fe);
+				_restoreFgAppl = _restoreFgAppl + 1;
+				_restoreFgStorage = fg;
+			}
+			catch(eR7) { _restoreErr = "fg:" + eR7.message; }
+		}
 		return 1;
 	}
 
@@ -2469,6 +2496,14 @@ class KAGParser
 						var st = (elm.storage === void) ? "" : elm.storage;
 						__fgCalls++;
 						__fgStorage = st;
+						// M44：读档要把立绘也摆回去。只记最近一次（真实剧本里
+						// 同屏最多两人，先恢复「最后一个说话的人」，多人留到下一节）。
+						var _fd = (elm.dress === void) ? "" : "" + elm.dress;
+						var _ff = (elm.face === void) ? "" : "" + elm.face;
+						try { this._lastFgShown = st; } catch(eFgA) {}
+						try { this._lastFgDress = _fd; } catch(eFgB) {}
+						try { this._lastFgFace = _ff; } catch(eFgC) {}
+						try { GalBoxVisual.noteFgShown(st, _fd, _ff); } catch(eFgD) {}
 						try
 						{
 							var e2 = %[];
