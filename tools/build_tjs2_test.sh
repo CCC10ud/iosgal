@@ -1931,7 +1931,14 @@ with open(os.path.join(root, 'scn_tap_probe.tjs'), 'w',
             'Scripts.execStorage("startup.tjs");\n'
             'global.__scnExc = "";\n'
             'try { kag.process("scenario/start.ks"); }\n'
-            'catch(e0) { global.__scnExc = "" + e0.message; }\n')
+            'catch(e0) { global.__scnExc = "" + e0.message; }\n'
+            # M21：存档 / 读档自检。播了开头几句之后存一次，读回来光标要
+            # 落在同一处（否则读档等于从头开始）。
+            'global.__svC1 = GalBoxVisual.scnSegCursor();\n'
+            'global.__svOk = GalBoxVisual.saveScnProgress();\n'
+            'global.__svC2 = GalBoxVisual.scnSegCursor();\n'
+            'global.__ldRet = GalBoxVisual.loadScnProgress();\n'
+            'global.__svC3 = GalBoxVisual.scnSegCursor();\n')
 with open(os.path.join(root, 'scenario', 'start.ks'), 'w',
           encoding='cp932', newline='') as f:
     f.write('[sceneplay storage="scn/scn005.scn"]\n[s]\n')

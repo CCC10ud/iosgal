@@ -1463,7 +1463,7 @@ class KAGParser
 		// M17：ScnEngine 输出的音频 cue 用的是 KAG 原生的 playbgm / playse /
 		// playvoice / stopse / bgmvolume，核心包里一个都没有 —— 不接管就
 		// 直接抛「タグ X は存在しません」，整条剧情链断在第一句。
-		var names = ["bg", "bgm", "se", "playvoice", "stopvoice",
+		var names = ["bg", "bgm", "se", "playvoice", "stopvoice", "save", "load",
 			"playbgm", "playse", "stopse", "bgmvolume",
 			"loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
@@ -2032,6 +2032,21 @@ class KAGParser
 						try { GalBoxSound.stop(st); } catch(eS5) {}
 						return 0;
 					} incontextof this;
+						// M21：剧情进度存档 / 读档 —— 接到宿主的「storage + 节点光标」快照。
+						else if(nm == "save")
+							h[nm] = function(elm) {
+								_saveCalls++;
+								try { _saveRet = GalBoxVisual.saveScnProgress(); }
+								catch(eSv) { _saveErr = "" + eSv.message; }
+								return 0;
+							} incontextof this;
+						else if(nm == "load")
+							h[nm] = function(elm) {
+								_loadCalls++;
+								try { _loadRet = GalBoxVisual.loadScnProgress(); }
+								catch(eLd) { _loadErr = "" + eLd.message; }
+								return 0;
+							} incontextof this;
 				else if(nm == "bgmvolume")
 					h[nm] = function(elm) { return 0; } incontextof this;
 				else if(nm == "stopvoice")

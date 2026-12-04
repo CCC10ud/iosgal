@@ -4122,15 +4122,24 @@ static int RunCaseRealScnTap(const char *dir) {
     GalBoxTJS2SetRetainEngine(1);
     char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs",
                                    "(global.__scnExc == \"\" ? 1 : 0) * 10000"
-                                   " + GalBoxVisual.scnSegCount()");
+                                   " + GalBoxVisual.scnSegCount()"
+                                   // M21：存档/读档自检位。
+                                   " + (global.__svOk == 1 ? 100000000 : 0)"
+                                   " + (global.__ldRet == global.__svC1 ? 10000000 : 0)"
+                                   " + (global.__svC3 == global.__svC1 ? 1000000 : 0)");
     if (!j) {
         GalBoxTJS2Uninstall();
         arc.close();
         return Fail("cannot run the REALSCNTAP probe", NULL);
     }
     const std::string fatal = StrField(j, "fatal");
-    std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d\n",
-                IntField(j, "probeValue"), IntField(j, "probeValue") % 10000);
+    std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
+                IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
+                IntField(j, "probeValue") / 1000000);
+    // M21：存档必须写成功、读回来的光标必须落在同一处。
+    if ((IntField(j, "probeValue") / 1000000) != 111)
+        return Fail("REALSCNTAP: save/load does not resume where it left off — "
+                    "a player who quits would start the story over", j);
     GalBoxTJS2Free(j);
     if (!fatal.empty()) {
         GalBoxTJS2Uninstall();

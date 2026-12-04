@@ -3593,6 +3593,11 @@ ok("GalBoxVisual.scnSegCount() > 150" in _io14 and
    "screen would be blank" in _io14 and
    "if (!it->second.visible || it->second.opacity <= 0) {" in _hb14,
    "M14：REALSCN 守「段数 > 150 且光标走到底」—— 181 句真被一句一句喂完")
+ok("saveScnProgress" in _hb14 and "loadScnProgress" in _hb14 and
+   "LoadScnIntoCache" in _hb14 and "save/load does not resume" in _io14,
+   "M21：剧情进度存档/读档 —— storage + 节点光标落成 __scn_save.txt，"
+   "读档复用同一条解析路径；判据要求读回的光标与存档时一致（111 位）")
+
 ok("__titleButton" in _kp14 and "_titleBegin" in _kp14 and
    "_titleBtnReady == 1" in _hb14 and "the first screen has no working entry" in _io14,
    "M20：标题按钮壳 —— 真 title.ks 里没有可见按钮（按钮是游戏侧 AGSEventButton "

@@ -282,6 +282,10 @@ int gScnSpriteMissing = 0;   // M6：剧情立绘成功对上层表基名的数�
 std::vector<galbox::KagNode> gScnNodes;
 size_t gScnCursor = 0;
 long long gScnSegCount = 0;
+long long gScnPlayTextLen = 0;
+long long gScnSaves = 0;
+long long gScnLoads = 0;
+long long gScnSaveCursor = 0;
 long long gScnSegEnds = 0;
 long long gScnSegSilent = 0;   // M16：取了一段却一个字的 op 都没产出
 long long gSegPrevOps = 0;
@@ -1695,6 +1699,125 @@ void RegisterGalBoxSoundClass(tTJS *engine) {
     global->PropSet(TJS_MEMBERENSURE, TJS_W("GalBoxSound"), NULL, &val, global);
 }
 
+// M21：解析 .scn 并落盘 + 缓存节点。native 的 loadScnScript 与读档共用这一条。
+static bool LoadScnIntoCache(const std::string &storage) {
+        std::vector<unsigned char> bytes;
+        std::string err;
+        if (!ReadStorageBytes(storage, bytes, err)) {
+            gScnPlayError = "read:" + err + ":" + storage;
+            return false;
+        }
+        // M5：.scn 里的资源名是**游戏图鉴名**（"画面_黒"、"朝武_自室m"），
+        // 不是 archive 文件名。XP3Archive::resolveResource 已经验证过
+        // bgimage 97/97、fgimage 1793/1793 的裸名→路径映射，直接接上。
+        galbox::XP3Archive *arc = galbox::host::InstalledArchive();
+        galbox::ScnResult r =
+            arc ? galbox::scnToKagScript(bytes, 2,
+                      [arc](const std::string &bare) {
+                          return arc->resolveResource(bare);
+                      })
+                : galbox::scnToKagScript(bytes, 2, nullptr);
+        if (!r.ok) {
+            gScnPlayError = "scn:" + r.error;
+            std::fprintf(stderr, "[host] loadScnScript %s -> %s (%zu bytes)\n",
+                         storage.c_str(), r.error.c_str(), bytes.size());
+            return false;
+        }
+        // M6：剧情立绘。Image 节点的 storage 是 ".stand" 名（"ムラサメ.stand"），
+        // 而 KAG 的 [fg] 要的是 storage 基名（"fgimage/３ムラサメ/ムラサメa"）。
+        // 这一步用 SpriteLoader（和 iOS 侧同一条规则）把两者对上；
+        // 对不上就保留原名，让 KAG 侧报缺图，而不是静默丢人。
+        if (arc) {
+            int imgN = 0, standN = 0;
+            std::map<std::string, std::string> lastDress, lastFace;
+            for (auto &n : r.script.nodes) {
+                if (n.type != galbox::KagType::Image) continue;
+                ++imgN;
+                // spriteParams 形如 "file|dress|face"；老格式 .scn 的 file 段
+                // 可能为空，那时退回 storage 自己的 ".stand" 名。
+                std::string sp = n.spriteParams;
+                std::vector<std::string> parts;
+                if (sp != "hide") {
+                    size_t p0 = 0;
+                    while (true) {
+                        size_t bar = sp.find('|', p0);
+                        if (bar == std::string::npos) { parts.push_back(sp.substr(p0)); break; }
+                        parts.push_back(sp.substr(p0, bar - p0));
+                        p0 = bar + 1;
+                    }
+                }
+                std::string stand;
+                if (!parts.empty() && !parts[0].empty()) stand = parts[0];
+                else {
+                    const std::string &st = n.storage;
+                    if (st.size() < 6 || st.compare(st.size() - 6, 6, ".stand") != 0) continue;
+                    size_t sl = st.find_last_of("/\\");
+                    stand = (sl == std::string::npos) ? st : st.substr(sl + 1);
+                }
+                // 一律用裸名交给 SpriteLoader（它按 archive 里的 basename 匹配）。
+                size_t sl2 = stand.find_last_of("/\\");
+                if (sl2 != std::string::npos) stand = stand.substr(sl2 + 1);
+                ++standN;
+                std::string base, serr;
+                if (!galbox::standSpriteBase(*arc, stand, &base, &serr)) {
+                    // 夹具只放了 ムラサメ 一套，别的角色的 .stand 解不出来。
+                    // 这种节点不能原样往下传：storage 是 "玄十郎.stand"，
+                    // 会被 [bg] 当 PNG 去解，刷出一屏 not-png 噪声。丢掉它，
+                    // 让剧情继续往下走（真实 archive 里这些角色都在）。
+                    std::fprintf(stderr, "[host] standSpriteBase %s -> %s\n",
+                                 stand.c_str(), serr.c_str());
+                    n.storage.clear();
+                    n.spriteParams = "hide";
+                    ++gScnSpriteMissing;
+                    continue;
+                }
+                n.storage = base;
+                std::string dress = parts.size() > 1 ? parts[1] : "";
+                std::string face = parts.size() > 2 ? parts[2] : "";
+                // M8：表情差分节点（.scn 里的 [face] 路）只带 .stand 名，
+                // 没有 dress/face。这类节点如果按空值输出，会让 KAG 侧退回
+                // 「默认服装 + 默认表情」，把上一个表情节点挂好的脸盖掉。
+                // 所以按角色记住最近一次的 dress/face，空就沿用。
+                if (dress.empty()) {
+                    auto it = lastDress.find(stand);
+                    if (it != lastDress.end()) dress = it->second;
+                }
+                if (face.empty()) {
+                    auto it = lastFace.find(stand);
+                    if (it != lastFace.end()) face = it->second;
+                }
+                if (!dress.empty()) lastDress[stand] = dress;
+                if (!face.empty()) lastFace[stand] = face;
+                n.spriteParams = dress + "|" + face;
+                ++gScnSprites;
+            }
+            std::fprintf(stderr, "[host] scn sprites: img=%d stand=%d ok=%d\n",
+                         imgN, standN, gScnSprites);
+        }
+        // M14：整本留一份（__scn_play.ks 仍是完整的，判据和历史路径都靠它），
+        // 同时把节点缓存下来供分段进料用。
+        gScnNodes = r.script.nodes;
+        gScnCursor = 0;
+        gScnSegCount = 0;
+        gScnSegEnds = 0;
+        std::string text = galbox::kagScriptToText(r.script);
+        if (text.empty()) {
+            gScnPlayError = "empty-translation";
+            return false;
+        }
+        if (!galbox::host::WriteTextStorage("__scn_play.ks", text)) {
+            gScnPlayError = "write-failed";
+            return false;
+        }
+        ++gScnPlayCount;
+        gScnPlayTexts = r.textCount;
+        gScnPlayScenes = r.sceneCount;
+        gScnPlayStorage = storage;
+        gScnPlayError.clear();
+        gScnPlayTextLen = (long long)text.size();
+        return true;
+}
+
 class tTJSNC_GalBoxVisual : public tTJSNativeClass {
 public:
     tTJSNC_GalBoxVisual() : tTJSNativeClass(TJS_W("GalBoxVisual")) {
@@ -2025,124 +2148,8 @@ public:
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
             std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
-            std::vector<unsigned char> bytes;
-            std::string err;
-            if (!ReadStorageBytes(storage, bytes, err)) {
-                gScnPlayError = "read:" + err + ":" + storage;
-                if (result) *result = tTJSVariant((tjs_int)-1);
-                return TJS_S_OK;
-            }
-            // M5：.scn 里的资源名是**游戏图鉴名**（"画面_黒"、"朝武_自室m"），
-            // 不是 archive 文件名。XP3Archive::resolveResource 已经验证过
-            // bgimage 97/97、fgimage 1793/1793 的裸名→路径映射，直接接上。
-            galbox::XP3Archive *arc = galbox::host::InstalledArchive();
-            galbox::ScnResult r =
-                arc ? galbox::scnToKagScript(bytes, 2,
-                          [arc](const std::string &bare) {
-                              return arc->resolveResource(bare);
-                          })
-                    : galbox::scnToKagScript(bytes, 2, nullptr);
-            if (!r.ok) {
-                gScnPlayError = "scn:" + r.error;
-                std::fprintf(stderr, "[host] loadScnScript %s -> %s (%zu bytes)\n",
-                             storage.c_str(), r.error.c_str(), bytes.size());
-                if (result) *result = tTJSVariant((tjs_int)-1);
-                return TJS_S_OK;
-            }
-            // M6：剧情立绘。Image 节点的 storage 是 ".stand" 名（"ムラサメ.stand"），
-            // 而 KAG 的 [fg] 要的是 storage 基名（"fgimage/３ムラサメ/ムラサメa"）。
-            // 这一步用 SpriteLoader（和 iOS 侧同一条规则）把两者对上；
-            // 对不上就保留原名，让 KAG 侧报缺图，而不是静默丢人。
-            if (arc) {
-                int imgN = 0, standN = 0;
-                std::map<std::string, std::string> lastDress, lastFace;
-                for (auto &n : r.script.nodes) {
-                    if (n.type != galbox::KagType::Image) continue;
-                    ++imgN;
-                    // spriteParams 形如 "file|dress|face"；老格式 .scn 的 file 段
-                    // 可能为空，那时退回 storage 自己的 ".stand" 名。
-                    std::string sp = n.spriteParams;
-                    std::vector<std::string> parts;
-                    if (sp != "hide") {
-                        size_t p0 = 0;
-                        while (true) {
-                            size_t bar = sp.find('|', p0);
-                            if (bar == std::string::npos) { parts.push_back(sp.substr(p0)); break; }
-                            parts.push_back(sp.substr(p0, bar - p0));
-                            p0 = bar + 1;
-                        }
-                    }
-                    std::string stand;
-                    if (!parts.empty() && !parts[0].empty()) stand = parts[0];
-                    else {
-                        const std::string &st = n.storage;
-                        if (st.size() < 6 || st.compare(st.size() - 6, 6, ".stand") != 0) continue;
-                        size_t sl = st.find_last_of("/\\");
-                        stand = (sl == std::string::npos) ? st : st.substr(sl + 1);
-                    }
-                    // 一律用裸名交给 SpriteLoader（它按 archive 里的 basename 匹配）。
-                    size_t sl2 = stand.find_last_of("/\\");
-                    if (sl2 != std::string::npos) stand = stand.substr(sl2 + 1);
-                    ++standN;
-                    std::string base, serr;
-                    if (!galbox::standSpriteBase(*arc, stand, &base, &serr)) {
-                        // 夹具只放了 ムラサメ 一套，别的角色的 .stand 解不出来。
-                        // 这种节点不能原样往下传：storage 是 "玄十郎.stand"，
-                        // 会被 [bg] 当 PNG 去解，刷出一屏 not-png 噪声。丢掉它，
-                        // 让剧情继续往下走（真实 archive 里这些角色都在）。
-                        std::fprintf(stderr, "[host] standSpriteBase %s -> %s\n",
-                                     stand.c_str(), serr.c_str());
-                        n.storage.clear();
-                        n.spriteParams = "hide";
-                        ++gScnSpriteMissing;
-                        continue;
-                    }
-                    n.storage = base;
-                    std::string dress = parts.size() > 1 ? parts[1] : "";
-                    std::string face = parts.size() > 2 ? parts[2] : "";
-                    // M8：表情差分节点（.scn 里的 [face] 路）只带 .stand 名，
-                    // 没有 dress/face。这类节点如果按空值输出，会让 KAG 侧退回
-                    // 「默认服装 + 默认表情」，把上一个表情节点挂好的脸盖掉。
-                    // 所以按角色记住最近一次的 dress/face，空就沿用。
-                    if (dress.empty()) {
-                        auto it = lastDress.find(stand);
-                        if (it != lastDress.end()) dress = it->second;
-                    }
-                    if (face.empty()) {
-                        auto it = lastFace.find(stand);
-                        if (it != lastFace.end()) face = it->second;
-                    }
-                    if (!dress.empty()) lastDress[stand] = dress;
-                    if (!face.empty()) lastFace[stand] = face;
-                    n.spriteParams = dress + "|" + face;
-                    ++gScnSprites;
-                }
-                std::fprintf(stderr, "[host] scn sprites: img=%d stand=%d ok=%d\n",
-                             imgN, standN, gScnSprites);
-            }
-            // M14：整本留一份（__scn_play.ks 仍是完整的，判据和历史路径都靠它），
-            // 同时把节点缓存下来供分段进料用。
-            gScnNodes = r.script.nodes;
-            gScnCursor = 0;
-            gScnSegCount = 0;
-            gScnSegEnds = 0;
-            std::string text = galbox::kagScriptToText(r.script);
-            if (text.empty()) {
-                gScnPlayError = "empty-translation";
-                if (result) *result = tTJSVariant((tjs_int)-1);
-                return TJS_S_OK;
-            }
-            if (!galbox::host::WriteTextStorage("__scn_play.ks", text)) {
-                gScnPlayError = "write-failed";
-                if (result) *result = tTJSVariant((tjs_int)-1);
-                return TJS_S_OK;
-            }
-            ++gScnPlayCount;
-            gScnPlayTexts = r.textCount;
-            gScnPlayScenes = r.sceneCount;
-            gScnPlayStorage = storage;
-            gScnPlayError.clear();
-            if (result) *result = tTJSVariant((tjs_int)text.size());
+            const bool ok = LoadScnIntoCache(storage);
+            if (result) *result = tTJSVariant((tjs_int)(ok ? gScnPlayTextLen : -1));
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadScnScript)
@@ -2226,6 +2233,68 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(scnSpriteCount)
+
+        // M21：剧情进度存档。玩家退游戏再进来，要从「刚才那一句」继续，
+        // 而不是从头再播 181 句。
+        TJS_BEGIN_NATIVE_METHOD_DECL(saveScnProgress)
+        {
+            if (gScnPlayStorage.empty() || gScnNodes.empty()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            std::string body = gScnPlayStorage + "\n" +
+                               std::to_string((long long)gScnCursor) + "\n";
+            if (!galbox::host::WriteTextStorage("__scn_save.txt", body)) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            ++gScnSaves;
+            gScnSaveCursor = (long long)gScnCursor;
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(saveScnProgress)
+
+        // 读档：重新解析剧本（节点缓存要重建），然后把光标拨回存档点 ——
+        // 下一次 loadScnScriptSeg 就从那一句继续。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadScnProgress)
+        {
+            std::vector<unsigned char> raw;
+            std::string err;
+            if (!ReadStorageBytes("__scn_save.txt", raw, err)) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            std::string body((const char *)raw.data(), raw.size());
+            size_t nl = body.find('\n');
+            if (nl == std::string::npos) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            const std::string storage = body.substr(0, nl);
+            std::string num = body.substr(nl + 1);
+            while (!num.empty() && (num.back() == '\n' || num.back() == '\r'))
+                num.pop_back();
+            const long long want = std::atoll(num.c_str());
+            // 直接复用解析路径（和 native loadScnScript 同一条）。
+            const bool ok = LoadScnIntoCache(storage);
+            const std::string perr = gScnPlayError;
+            if (!ok) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            if (!perr.empty()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            gScnCursor = (want < 0) ? 0 : (size_t)want;
+            if (gScnCursor > gScnNodes.size()) gScnCursor = gScnNodes.size();
+            ++gScnLoads;
+            gScnSaveCursor = (long long)gScnCursor;
+            if (result) *result = tTJSVariant((tjs_int)(long long)gScnCursor);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadScnProgress)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(scnSegCount)
         {
