@@ -401,8 +401,21 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 156;
+	var _menuPanelH = 200;
 	var _menuItemH = 44;
+	// M30：回想面板（所有已读过的句子，最近 12 行，往上翻）。
+	var _histOpen = 0;
+	var _histLayer = void;
+	var _histScroll = 0;
+	var _histShown = 0;
+	var _histLines = 0;
+	var _histX = 0;
+	var _histY = 0;
+	var _histW = 560;
+	var _histH = 400;
+	var _histRowH = 28;
+	var _histFirst = "";
+	var _histDump = "";
 	var _menuSaves = 0;
 	var _menuLoads = 0;
 	var _menuSaveCursor = -1;
@@ -1277,7 +1290,8 @@ class KAGParser
 			pl.opacity = 235;
 			pl.drawText(16, 12, "存档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 2, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 3, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1294,7 +1308,7 @@ class KAGParser
 		return 1;
 	}
 
-	// 0=存档 1=读档 2=返回
+	// 0=存档 1=读档 2=历史 3=返回
 	function _menuAct(i)
 	{
 		_menuLastAct = "" + i;
@@ -1322,13 +1336,78 @@ class KAGParser
 			_menuClose();
 			return 1;
 		}
+		if(i == 2)
+		{
+			_menuClose();
+			return _histOpenPanel();
+		}
 		_menuClose();
+		return 1;
+	}
+
+	// M30：回想。数据源是**玩家真读过的字**（宿主 drawText 逐字攒的行），
+	// 不是剧本原文 —— 跳过、快进、选项分叉看到的都一致。
+	function _histOpenPanel()
+	{
+		if(_histOpen == 1) { _histScroll = 0; return 1; }
+		try
+		{
+			var bg = this.owner.fore.base;
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			var total = GalBoxVisual.textLineCount();
+			_histLines = total;
+			_histScroll = 0;
+			_histDump = "";
+			var l = new Layer(this.owner, bg);
+			_histLayer = l;
+			_histX = (bw - _histW) / 2;
+			_histY = (bh - _histH) / 2;
+			l.setPos(_histX, _histY, _histW, _histH);
+			l.visible = true;
+			l.opacity = 240;
+			l.drawText(16, 8, "历史", 0xFFFFFF, 255, 0);
+			var rows = 12;
+			var start = total - rows;
+			if(start < 0) start = 0;
+			var shown = 0;
+			var r = 0;
+			while(r < rows)
+			{
+				var idx = start + r;
+				if(idx >= total) break;
+				var txt = "" + GalBoxVisual.textLine(idx);
+				// 一行放不下就截断：面板宽度是固定的，溢出会压在边框外。
+				if(txt.length > 34) txt = txt.substring(0, 34);
+				l.drawText(16, 40 + r * _histRowH, txt, 0xE8E8F0, 255, 0);
+				if(shown < 8) _histDump = _histDump + txt + "|";
+				shown = shown + 1;
+				r = r + 1;
+			}
+			_histShown = shown;
+			_histFirst = (shown > 0) ? ("" + GalBoxVisual.textLine(start)) : "";
+			l._syncVisual();
+			_histOpen = 1;
+			return 1;
+		}
+		catch(eHp) { _menuErr = "hist:" + eHp.message; return 0; }
+	}
+
+	function _histClose()
+	{
+		_histOpen = 0;
+		try { if(_histLayer !== null && _histLayer !== void) _histLayer.visible = false; }
+		catch(eHc) {}
 		return 1;
 	}
 
 	// _tapAt 只写「点了哪个」，真动作在点击 snippet 里做（和标题按钮同一条路）。
 	function _menuTap(tag)
 	{
+		if(tag == "histopen") return _histOpenPanel();
+		if(tag == "histclose") return _histClose();
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -1401,6 +1480,12 @@ class KAGParser
 			var pick = -x - 1;
 			// M26：100+i = 直接点第 i 个选项（自动测试用，不用算坐标）。
 			// M27：110=存档 111=读档 112=返回 113=开/关菜单
+			// M30：114=打开历史 115=关闭历史
+			if(pick >= 114 && pick <= 115)
+			{
+				_tapChoice = (pick == 114) ? "histopen" : "histclose";
+				return 1;
+			}
 			if(pick >= 110 && pick <= 113)
 			{
 				_tapChoice = (pick == 113) ? "mnubtn" : ("mnu" + (pick - 110));
@@ -1415,11 +1500,21 @@ class KAGParser
 			else if(pick == 0) _tapChoice = "begin";
 			return 1;
 		}
+		// M30：历史面板是最高优先级的模态（盖在菜单之上）。
+		if(_histOpen == 1)
+		{
+			if(x >= _histX && x <= _histX + _histW
+				&& y >= _histY && y <= _histY + _histH)
+			{
+				_tapChoice = "histclose";
+				return 1;
+			}
+		}
 		// M27：打开的面板优先吃点击（模态），其次菜单按钮。
 		if(_menuOpen == 1)
 		{
 			var mi = 0;
-			while(mi < 3)
+			while(mi < 4)
 			{
 				var iy = _menuPanelY + 6 + mi * _menuItemH;
 				if(x >= _menuPanelX && x <= _menuPanelX + _menuPanelW

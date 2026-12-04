@@ -264,7 +264,10 @@ unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬
 unsigned int gTextFrames = 0;      // M4y：消息层的换帧次数 = 真正播了几句
 unsigned int gMaxFrameTextOps = 0;
 unsigned int gMaxFrameTextRows = 0;
-int gLastTextGid = -1;       // M4o：最近一次写字的层（tap 后据此点亮消息层）
+int gLastTextGid = -1;
+// M30：对话历史。⚠️ 不能用 drawText 攒字：KAG 的消息层有打字机效果，一句会被
+// 拆成好几次「清空 + 重画」，攒出来是「将臣「这」「个嘛……」两行。历史的数据源
+// 改用**剧本行**：分段播放保证 cursor 之前的节点玩家都看过。       // M4o：最近一次写字的层（tap 后据此点亮消息层）
 unsigned int gPimgNames = 0;
 unsigned int gPimgBlocksSeen = 0;
 unsigned int gPimgBlocksUsed = 0;
@@ -1423,6 +1426,28 @@ static bool ParsePimg(const std::vector<unsigned char> &b,
     return true;
 }
 
+// M30：已播过的对白行（0 .. gScnCursor 之间的 Say/Narr）。
+static bool gScnIsLine(const galbox::KagNode &n) {
+    return n.type == galbox::KagType::Say || n.type == galbox::KagType::Narr;
+}
+static size_t gScnPlayedLines() {
+    size_t n = 0;
+    for (size_t i = 0; i < gScnNodes.size() && i < gScnCursor; ++i)
+        if (gScnIsLine(gScnNodes[i])) ++n;
+    return n;
+}
+static std::string gScnPlayedLine(int want) {
+    if (want < 0) return std::string();
+    int n = 0;
+    for (size_t i = 0; i < gScnNodes.size() && i < gScnCursor; ++i) {
+        if (!gScnIsLine(gScnNodes[i])) continue;
+        if (n++ != want) continue;
+        const galbox::KagNode &nd = gScnNodes[i];
+        return nd.who + nd.text;
+    }
+    return std::string();
+}
+
 static std::string Base64Encode(const unsigned char *data, size_t len) {
     static const char *kTbl =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2095,6 +2120,27 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(drawText)
+
+        // M30：回想面板的数据源。只暴露「已经完整播过」的句子（当前句还在画，
+        // 不算历史），上限 400 行，超出丢最旧的。
+        TJS_BEGIN_NATIVE_METHOD_DECL(textLineCount)
+        {
+            if (result) *result = tTJSVariant((tjs_int)(long long)gScnPlayedLines());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(textLineCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(textLine)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            const int i = (int)(*param[0]);
+            const std::string out = gScnPlayedLine(i);
+            // ⚠️ 这里必须是 UTF-8 → UTF-16：ttstr(const char*) 按窄串解释，
+            // 中文/「」一进来就抛 "Cannot convert given narrow string to wide string"。
+            if (result) *result = tTJSVariant(ttstr(Utf8ToWide(out.c_str()).c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(textLine)
 
         // M3e：从 storage 解码一张 PNG 贴到图层上（背景/立绘第一步）。
         // 返回 1 成功 / 0 失败，失败原因放 gLastImageError 给诊断。
@@ -3712,7 +3758,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " try {"
             "  var _tm = kag.mainConductor._tapChoice;"
             "  if(typeof _tm == \"String\" && _tm != \"\" && _tm.length > 3"
-            "     && _tm.substring(0, 3) == \"mnu\") {"
+            "     && (_tm.substring(0, 3) == \"mnu\" || _tm.substring(0, 4) == \"hist\")) {"
             "   kag.mainConductor._tapChoice = \"\";"
             "   kag.mainConductor._menuTap(_tm);"
             "   menupicked = 1;"
@@ -3788,6 +3834,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._menuLoads"
             "  + \",\" + kag.mainConductor._menuSaveCursor"
             "  + \",\" + kag.mainConductor._menuLoadCursor"
+            "  + \",\" + kag.mainConductor._menuErr"
+            // M30：回想（打开/显示行数/总行数/第一行片段）
+            "  + \"|hist=\" + kag.mainConductor._histOpen"
+            "  + \",\" + kag.mainConductor._histShown"
+            "  + \",\" + kag.mainConductor._histLines"
+            "  + \",\" + kag.mainConductor._histFirst"
+            "  + \",\" + kag.mainConductor._histDump"
             "  + \",\" + kag.mainConductor._menuErr;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"

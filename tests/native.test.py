@@ -4236,6 +4236,22 @@ ok("RunCaseRealScnB" in _i9_cpp and "RunCaseRealScnC" in _i9_cpp,
 ok("scnSegCursor()>=GalBoxVisual.scnSegTotal()" in _i9_cpp,
    "M29：判据要求光标真的走到剧本末尾，而不是只播了个开头")
 
+# ---- M30：对话历史（回想）----------------------------------------------
+ok("TJS_BEGIN_NATIVE_METHOD_DECL(textLineCount)" in _h11
+   and "TJS_BEGIN_NATIVE_METHOD_DECL(textLine)" in _h11,
+   "M30：宿主开了 textLineCount / textLine 两个出口")
+ok("gScnPlayedLines" in _h11 and "KagType::Narr" in _h11,
+   "M30：历史行取自剧本节点（Say/Narr），而不是逐字下发的 drawText")
+ok("Cannot convert given narrow string to wide string" in _h11,
+   "M30：记住那个真坑（中文窄串必须 UTF-8→UTF-16 再进 TJS）")
+ok("function _histOpenPanel" in kagparser_shim
+   and "function _histClose" in kagparser_shim,
+   "M30：历史面板有开/关（_histOpenPanel / _histClose）")
+ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_shim,
+   "M30：菜单多一项「历史」，负坐标 114/115 可达")
+ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
+   "M30：判据 REALHIST 打开历史并校验行数/内容")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

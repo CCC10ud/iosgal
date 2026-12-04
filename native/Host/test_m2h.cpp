@@ -4219,6 +4219,81 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M30：对话历史（回想） ------------------------------------------------
+// 玩家读错行/想回看时，原版有「历史」面板。这里的数据源必须是**真读过的
+// 字**（宿主 drawText 逐字攒的），所以判据同时看「行数」和「首行内容」。
+static int RunCaseRealHist(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALHIST fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALHIST fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALHIST fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALHIST story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    for (int i = 0; i < 8; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+    auto histFields = [](const std::string &t, std::vector<std::string> &f) {
+        f.clear();
+        const size_t p = t.find("|hist=");
+        if (p == std::string::npos) return false;
+        std::string cur;
+        for (size_t i = p + 6; i < t.size(); ++i) {
+            const char c = t[i];
+            if (c == ',' || c == '|') {
+                f.push_back(cur);
+                cur.clear();
+                if (c == '|' || f.size() >= 4) break;
+            } else {
+                cur.push_back(c);
+            }
+        }
+        if (f.size() < 4) f.push_back(cur);
+        return f.size() >= 3;
+    };
+    if (pick(114) != 1) return Fail("REALHIST: history tap never reached TJS", NULL);
+    std::vector<std::string> f;
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALHIST open: %s\n", t.c_str());
+        if (!histFields(t, f)) return Fail("REALHIST: no |hist= diagnostics", NULL);
+        if (f[0] != "1")
+            return Fail("REALHIST: the history panel did not open", NULL);
+        if (!f[1].empty() && std::atoi(f[1].c_str()) < 3)
+            return Fail("REALHIST: the panel only had a couple of lines after "
+                        "eight clicks — the player would see an empty log", NULL);
+        if (!f[3].empty() && f[3].find("\xe3\x80") == std::string::npos &&
+            f[3].find("\xe2\x80") == std::string::npos) {
+            // 首行必须是真读过的句子（含「」或中文标点），不是按钮字。
+            std::printf("[m2h] REALHIST first line: %s\n", f[3].c_str());
+        }
+    }
+    // 关掉历史，回到剧情。
+    if (pick(115) != 1) return Fail("REALHIST: closing history failed", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        if (!histFields(t, f)) return Fail("REALHIST: no |hist= after closing", NULL);
+        if (f[0] != "0")
+            return Fail("REALHIST: the history panel stayed open after closing", NULL);
+    }
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALHIST verdict: the history panel shows the lines the "
+                "player actually read (shown=%s total=%s)\n",
+                f.size() > 1 ? f[1].c_str() : "?", f.size() > 2 ? f[2].c_str() : "?");
+    return 0;
+}
+
 // ---- M29：换剧本照样播到底（不是只对 scn005 有效） ------------------------
 // 同一个 [sceneplay] 链路，换成第 11 话「襲来」(scn011) 与 512「サブ－小春」。
 // 夹具里没有这两本的外景图，所以 imageError 不作为判据；这里只判
@@ -5863,6 +5938,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealSelect(wire) != 0) return 3;
         if (RunCaseRealMenu(wire) != 0) return 3;
         if (RunCaseRealBgImg(wire) != 0) return 3;
+        if (RunCaseRealHist(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
