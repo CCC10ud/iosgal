@@ -4219,6 +4219,117 @@ static int RunCaseRealScnTap(const char *dir) {
     return 0;
 }
 
+// ---- M27：游戏内菜单（剧情里存/读档） ----------------------------------------
+// 复用 REALSCNTAP 的剧情夹具（真 scn005 走 sceneplay → 分段播放），再按玩家的
+// 顺序操作：点几下落字 → 按「菜单」→ 「存档」→ 再点几句 → 「读档」。
+// 状态全从点击返回串的 `|menu=` 段读（每次 ExecScript 都是新作用域）。
+static int RunCaseRealMenu(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALMENU fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALMENU fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALMENU fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALMENU story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+
+    auto tapOnce = [](void) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    };
+    auto pick = [](int code) {
+        // 负坐标 = 按序号点：pick = -x - 1。
+        return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0);
+    };
+    auto lastTap = [](void) { return std::string(GalBoxTJS2LastTap()); };
+
+    // 先让剧情真的走几句（不进菜单时流程必须照旧）。
+    for (int i = 0; i < 6; ++i) tapOnce();
+    const std::string before = lastTap();
+    std::printf("[m2h] REALMENU after 6 taps: %s\n", before.c_str());
+    if (before.find("|menu=0,") == std::string::npos)
+        return Fail("REALMENU: the in-game menu button was never created when the "
+                    "story started", NULL);
+
+    // 开菜单。
+    if (pick(113) != 1) return Fail("REALMENU: menu tap never reached TJS", NULL);
+    {
+        const std::string t = lastTap();
+        std::printf("[m2h] REALMENU open: %s\n", t.c_str());
+        if (t.find("|menu=1,") == std::string::npos)
+            return Fail("REALMENU: pressing the menu button did not open the panel",
+                        NULL);
+    }
+    // 存档。
+    if (pick(110) != 1) return Fail("REALMENU: save tap never reached TJS", NULL);
+    std::string savedCur;
+    {
+        const std::string t = lastTap();
+        std::printf("[m2h] REALMENU save: %s\n", t.c_str());
+        // |menu=开,按钮,存档数,读档数,存档光标,读档光标,错误
+        const size_t p = t.find("|menu=");
+        if (p == std::string::npos)
+            return Fail("REALMENU: no menu diagnostics in the tap string", NULL);
+        const std::string seg = t.substr(p + 6);
+        // 拆 "1,1,1,0,<cur>,-1,"
+        std::vector<std::string> f;
+        std::string cur;
+        for (char c : seg) {
+            if (c == ',' || c == '|') { f.push_back(cur); cur.clear(); if (c == '|') break; }
+            else cur.push_back(c);
+        }
+        if (f.size() < 5) return Fail("REALMENU: menu diag is truncated", NULL);
+        if (f[2] != "1")
+            return Fail("REALMENU: saving from the in-game menu failed (no slot file)",
+                        NULL);
+        if (f[0] != "0")
+            return Fail("REALMENU: the panel stayed open after saving", NULL);
+        savedCur = f[4];
+        std::printf("[m2h] REALMENU saved cursor=%s\n", savedCur.c_str());
+    }
+
+    // 再点几句，把光标推离存档点。
+    for (int i = 0; i < 10; ++i) tapOnce();
+    // 读档。
+    if (pick(113) != 1) return Fail("REALMENU: second menu tap failed", NULL);
+    if (pick(111) != 1) return Fail("REALMENU: load tap never reached TJS", NULL);
+    {
+        const std::string t = lastTap();
+        std::printf("[m2h] REALMENU load: %s\n", t.c_str());
+        const size_t p = t.find("|menu=");
+        if (p == std::string::npos)
+            return Fail("REALMENU: no menu diagnostics after loading", NULL);
+        const std::string seg = t.substr(p + 6);
+        std::vector<std::string> f;
+        std::string cur;
+        for (char c : seg) {
+            if (c == ',' || c == '|') { f.push_back(cur); cur.clear(); if (c == '|') break; }
+            else cur.push_back(c);
+        }
+        if (f.size() < 7) return Fail("REALMENU: menu diag is truncated", NULL);
+        if (f[3] != "1")
+            return Fail("REALMENU: loading from the in-game menu failed", NULL);
+        if (f[5] != savedCur)
+            return Fail("REALMENU: loading did not return to the saved line — the "
+                        "player would be dumped somewhere else", NULL);
+        if (!f[6].empty())
+            return Fail(("REALMENU: menu reported an error: " + f[6]).c_str(), NULL);
+    }
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALMENU verdict: menu button appeared in-story, save wrote a "
+                "slot, and load put the cursor back on the saved line\n");
+    return 0;
+}
+
 // ---- M26：选项菜单（[select]）真跑 -------------------------------------------
 // 真 .scn（scn005）里没有选项节点，所以这条链在真 .ks 上验：宿主用 parseKag
 // 把 .ks 拆成节点表 + 标签表，走的是和 .scn 完全相同的分段播放链。
@@ -5622,6 +5733,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealScn(wire) != 0) return 3;
         if (RunCaseRealScnTap(wire) != 0) return 3;
         if (RunCaseRealSelect(wire) != 0) return 3;
+        if (RunCaseRealMenu(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }
