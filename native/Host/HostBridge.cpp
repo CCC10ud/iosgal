@@ -285,6 +285,12 @@ long long gScnSegCount = 0;
 long long gScnPlayTextLen = 0;
 long long gScnSaves = 0;
 long long gScnLoads = 0;
+// M25：存档槽。槽 0 沿用老文件名（向后兼容），其余用 __scn_save<n>.txt。
+static std::string ScnSlotFile(int slot) {
+    if (slot <= 0) return "__scn_save.txt";
+    return "__scn_save" + std::to_string(slot) + ".txt";
+}
+long long gScnSlotSaves = 0;   // M25：非 0 槽的存档次数（诊断）
 long long gScnSaveCursor = 0;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
@@ -2307,13 +2313,16 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
             std::string body = gScnPlayStorage + "\n" +
                                std::to_string((long long)gScnCursor) + "\n";
-            if (!galbox::host::WriteTextStorage("__scn_save.txt", body)) {
+            if (!galbox::host::WriteTextStorage(ScnSlotFile(slot), body)) {
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
             ++gScnSaves;
+            if (slot != 0) ++gScnSlotSaves;
             gScnSaveCursor = (long long)gScnCursor;
             if (result) *result = tTJSVariant((tjs_int)1);
             return TJS_S_OK;
@@ -2325,7 +2334,9 @@ public:
         {
             std::vector<unsigned char> raw;
             std::string err;
-            const bool okRead = ReadStorageBytes("__scn_save.txt", raw, err);
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            const bool okRead = ReadStorageBytes(ScnSlotFile(slot), raw, err);
             if (result) *result = tTJSVariant((tjs_int)((okRead && !raw.empty()) ? 1 : 0));
             return TJS_S_OK;
         }
@@ -2354,7 +2365,9 @@ public:
         {
             std::vector<unsigned char> raw;
             std::string err;
-            if (!ReadStorageBytes("__scn_save.txt", raw, err)) {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            if (!ReadStorageBytes(ScnSlotFile(slot), raw, err)) {
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }

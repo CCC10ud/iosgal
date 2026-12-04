@@ -1946,6 +1946,14 @@ with open(os.path.join(root, 'scn_tap_probe.tjs'), 'w',
             # 读档之后能直接续播（_titleContinue 走 loadScnProgress ->
             # 光标拨回 -> _scnSegPlay 再喂一段）。
             'global.__hasSv = GalBoxVisual.hasScnSave();\n'
+            # M25：第 2 槽 —— 存档槽不能只有 0 号一个（真玩家要分「路线 A/B」）。
+            'global.__slotOk = 0;\n'
+            'try { GalBoxVisual.saveScnProgress(2); } catch(eSl0) {}\n'
+            'global.__slotHas = GalBoxVisual.hasScnSave(2);\n'
+            'global.__slotRet = GalBoxVisual.loadScnProgress(2);\n'
+            'global.__slotCur = GalBoxVisual.scnSegCursor();\n'
+            'if(global.__slotHas == 1 && global.__slotRet == global.__svC1'
+            ' && global.__slotCur == global.__svC1) global.__slotOk = 1;\n'
             'global.__tcRet = 0;\n'
             'global.__tcErr = "";\n'
             'try { global.__tcRet = kag.mainConductor._titleContinue(); }\n'

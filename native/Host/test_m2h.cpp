@@ -4133,7 +4133,9 @@ static int RunCaseRealScnTap(const char *dir) {
                                    "    + (global.__tcErr == \"\" ? 8 : 0)"
                                    "    + (kag.mainConductor._scnSegErr == \"\" ? 16 : 0)) * 1000000"
                                    " + (global.__ldRet == global.__svC1 ? 10000000 : 0)"
-                                   " + (global.__svC3 == global.__svC1 ? 32000000 : 0)");
+                                   " + (global.__svC3 == global.__svC1 ? 32000000 : 0)"
+                                   // M25：第 2 槽可用（存/查/读都落在同一光标）。
+                                   " + (global.__slotOk == 1 ? 64000000 : 0)");
     if (!j) {
         GalBoxTJS2Uninstall();
         arc.close();
@@ -4148,7 +4150,7 @@ static int RunCaseRealScnTap(const char *dir) {
     // 1e6 位编码：存档成功(1) + 存档读得到(2) + 续播(4) + 无异常(8)
     //            + 分段无错(16) + 读档后光标回到同处(32)，再到 1e7 位是
     //            load 返回值等于存档光标(10) —— 全绿 = 73。
-    if ((IntField(j, "probeValue") / 1000000) != 73)
+    if ((IntField(j, "probeValue") / 1000000) % 1000 != 137)
         return Fail("REALSCNTAP: the resume chain is broken — a saved story "
                     "cannot be picked up from the title screen", j);
 

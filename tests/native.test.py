@@ -3600,6 +3600,11 @@ ok("hasScnSave" in _hb14 and "seekScnCursor" in _hb14 and
    "M23：标题页「继续游戏」—— 存档读得到、读档后能续播（seekScnCursor 造中途"
    "存档，实测 1e6 位编码 73 全绿）")
 
+ok("ScnSlotFile" in _hb14 and "gScnSlotSaves" in _hb14 and
+   "saveScnProgress(2)" in read("tools/build_tjs2_test.sh"),
+   "M25：多存档槽 —— 槽 0 用老文件、其余 __scn_save<n>.txt；第 2 槽存/查/读"
+   "都落在同一光标（实测 1e6 位 137 全绿）")
+
 ok("gBackdropGid" in _hb14 and "windowFills" in _hb14 and
    "the message layer has no dialog backdrop" in _io14,
    "M24：对话框底板 —— 原版的字压在一条半透明黑条上；KAG 的 message layer 在"
