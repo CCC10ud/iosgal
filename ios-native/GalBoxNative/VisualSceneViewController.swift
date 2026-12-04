@@ -18,6 +18,12 @@ final class VisualSceneViewController: UIViewController {
     private let sceneView = VisualSceneView()
     private let status = UILabel()
 
+    // M38：自动模式。引擎侧按 1.2 秒闸门决定「这一拍要不要真的推进」，
+    // 这里只负责按帧喂 —— 不点屏幕也能往下走，但绝不冒充玩家点击。
+    private var autoTimer: Timer?
+    private var autoOn = false
+    private var autoBusy = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "场景图预览"
@@ -49,6 +55,12 @@ final class VisualSceneViewController: UIViewController {
         ]
         if playsKAG {
             title = "KAG 真跑"
+            navigationItem.rightBarButtonItems = [
+                UIBarButtonItem(title: "自动", style: .plain,
+                                target: self, action: #selector(onAutoToggle)),
+                UIBarButtonItem(barButtonSystemItem: .done, target: self,
+                                action: #selector(dismissSelf))
+            ]
             let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap))
             sceneView.addGestureRecognizer(tap)
             sceneView.isUserInteractionEnabled = true
@@ -89,6 +101,32 @@ final class VisualSceneViewController: UIViewController {
         }
     }
 
+    @objc private func onAutoToggle() {
+        autoOn.toggle()
+        autoTimer?.invalidate()
+        autoTimer = nil
+        guard autoOn else {
+            status.text = "自动：关"
+            return
+        }
+        status.text = "自动：开（1.2 秒/句）"
+        autoTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            guard let self, self.autoOn, !self.autoBusy else { return }
+            self.autoBusy = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = GBEngineBridge.tjs2AutoTick()
+                let snapshot = GBEngineBridge.visualSnapshotJSON()
+                DispatchQueue.main.async {
+                    self.autoBusy = false
+                    if let scene = snapshot.flatMap(VisualScene.decode) {
+                        let count = self.sceneView.load(scene)
+                        self.status.text = "自动 · \(count) 层"
+                    }
+                }
+            }
+        }
+    }
+
     private func applyKAG(_ result: [String: Any], prefix: String) {
         if (result["ok"] as? Bool) != true {
             status.text = "KAG \(prefix)失败：\((result["reason"] as? String) ?? (result["error"] as? String) ?? "未知")"
@@ -106,6 +144,7 @@ final class VisualSceneViewController: UIViewController {
     }
 
     @objc private func dismissSelf() {
+        autoTimer?.invalidate(); autoTimer = nil; autoOn = false
         if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }
         dismiss(animated: true)
     }

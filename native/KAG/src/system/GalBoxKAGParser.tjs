@@ -401,13 +401,20 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 244;
+	var _menuPanelH = 288;
 	var _menuItemH = 44;
 	// M35：快进。打开时把宿主的 idle pump 拨到「自动推进」档
 	// （global.__galboxAutoAdvance = 1，宿主那侧一次 ExecScript 会跑到
 	// beatMax=20000 拍），玩家点一下就能把一大段剧情推过去，而不是一句一停。
 	// 到选项、到段尾、或再点一次「快进」就关掉。
 	var _fastOn = 0;
+	// M38：自动模式。原版「Auto」不是快进 —— 每句停一会儿，看完自己走。
+	// 宿主没有自己的时钟节拍，读的是 GalBoxVisual.nowMs()（steady_clock）。
+	var _autoOn = 0;
+	var _autoLastMs = 0;
+	var _autoGap = 1200;
+	var _autoTicks = 0;
+	var _autoDbg = "";   // M38 诊断：开关/被挡/距上次毫秒/导体状态
 	// M30：回想面板（所有已读过的句子，最近 12 行，往上翻）。
 	var _histOpen = 0;
 	var _histLayer = void;
@@ -1310,7 +1317,8 @@ class KAGParser
 			pl.drawText(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 4, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 5, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1353,6 +1361,20 @@ class KAGParser
 			{
 				_fastOn = 1;
 				try { global.__galboxAutoAdvance = 1; } catch(eF1) {}
+			}
+			return 1;
+		}
+		if(i == 4)
+		{
+			// M38：自动。和快进互斥 —— 两个都开等于快进，玩家会以为自动坏了。
+			_menuClose();
+			if(_autoOn == 1) { _autoOn = 0; }
+			else
+			{
+				_fastOn = 0;
+				try { global.__galboxAutoAdvance = 0; } catch(eA0) {}
+				_autoOn = 1;
+				_autoLastMs = 0;   // 立刻允许走第一句
 			}
 			return 1;
 		}
@@ -1643,6 +1665,12 @@ class KAGParser
 			// M27：110=存档 111=读档 112=返回 113=开/关菜单
 			// M30：114=打开历史 115=关闭历史
 			// M31：116..118 = 存到槽 0/1/2，119..121 = 从槽 0/1/2 读
+			// M38：125 = 自动开关（等价于点菜单第 5 行）
+			if(pick == 125)
+			{
+				_tapChoice = "mnu4";
+				return 1;
+			}
 			// M36：123 = 历史往上翻（更早），124 = 往下翻（更新）
 			if(pick == 123 || pick == 124)
 			{
@@ -2674,6 +2702,8 @@ class KAGParser
 								_fastOn = 0;
 								try { global.__galboxAutoAdvance = 0; } catch(eFs) {}
 							}
+							// M38：自动也得停 —— 选项是玩家自己的决定。
+							_autoOn = 0;
 							if(isTitle == 0) _selectBuild(cnt);
 							return 0;
 						}

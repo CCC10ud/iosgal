@@ -2690,6 +2690,18 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(scnSlotLabel)
 
+        // M38：自动模式的节拍。宿主没有自己的时钟，用 steady_clock 的毫秒，
+        // 单调递增、不受玩家改系统时间影响。
+        TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)
+        {
+            const long long ms = (long long)std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (result) *result = tTJSVariant((tjs_int64)ms);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(nowMs)
+
         // M26：读一本 .ks，解析出其中所有 [select ...] 的参数组。
         TJS_BEGIN_NATIVE_METHOD_DECL(loadSelectArgs)
         {
@@ -3840,6 +3852,27 @@ extern "C" int GalBoxTJS2TapAt(double x, double y) {
     return 1;
 }
 
+// M38：自动模式的一拍。真机上由 App 每帧（或每 0.5 秒）调一次 ——
+// 「玩家不点，剧情也往前走」这件事不能靠 ExecScript 收尾的 idle pump:
+// 那条路只在「刚跑完一个脚本」时走一次，不是时钟。
+// 返回 1 表示这一拍真的推进了一句。
+extern "C" int GalBoxTJS2AutoTick(void) {
+    if (!gRetainedEngine) return 0;
+    // 自动拍 = 一次「虚拟点击」：先竖一个 pulse 让点击 snippet 知道这次不是
+    // 玩家点的，再走完全相同的 snippet。这样 kag 上下文和点击路径一模一样，
+    // 不用另开一段脚本（另开的脚本里拿不到 kag —— 实测验过）。
+    try {
+        const std::wstring on = TJS_W("global.__galboxAutoPulse = 1;");
+        gRetainedEngine->ExecScript(on.c_str(), NULL, NULL, TJS_W("m38-pulse"), 0);
+    } catch (...) {
+        CaptureCurrentException();
+        return 0;
+    }
+    char *r = GalBoxTJS2AdvanceTap();
+    if (r) GalBoxTJS2Free(r);
+    return 1;
+}
+
 extern "C" char *GalBoxTJS2AdvanceTap(void) {
     if (!gRetainedEngine) {
         static const char *kNone = "{\"ok\":false,\"reason\":\"no retained engine\"}";
@@ -3856,6 +3889,11 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // M26：选项菜单 —— _tapAt 把「点了第几个」写进 _tapChoice（"sel<i>"），
             // 这里真选一次：宿主拨游标 + 立刻喂下一段。必须在标题按钮分支
             // 之前，否则 _tapChoice 会被它清掉。
+            // M38：这一拍是「自动」还是「玩家点的」—— 由 GalBoxTJS2AutoTick 事先竖的
+            // global pulse 决定。读完立刻清掉，免得下一帧被误当自动。
+            " var apulse = 0;\n"
+            " try { if(global.__galboxAutoPulse == 1) apulse = 1;"
+            " global.__galboxAutoPulse = 0; } catch(eap) {}\n"
             " var menupicked = 0;\n"
             " try {"
             "  var _tm = kag.mainConductor._tapChoice;"
@@ -3897,7 +3935,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  var _frozen = 0;"
             "  try { if(kag.mainConductor._histOpen == 1) _frozen = 1;"
             "    if(kag.mainConductor._slotOpen == 1) _frozen = 1; } catch(efz) {}"
-            "  if(_frozen == 0 && kag.mainConductor._scnActive == 1"
+            "  if(_frozen == 0 && apulse == 0 && kag.mainConductor._scnActive == 1"
             "     && kag.mainConductor._scnSegEnd == 0"
             "     && kag.conductor.status != kag.conductor.mRun) {"
             "   var _sn = kag.mainConductor._scnSegPlay();"
@@ -3908,7 +3946,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " try {\n"
             "  if(menupicked == 1) { /* 菜单动作（存/读档/开关）不该再推进剧情 */ }\n"
             "  else if(selpicked == 1) { /* 选项已经选过并喂了新段，别再推进 */ }\n"
-            "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }\n"
+            "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }"
+            "  else if(apulse == 1) { /* 自动拍：交给下面的自动段，按时间闸门决定 */ }\n"
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
@@ -3934,6 +3973,35 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  rounds++;\n"
             "  if(fast == 0) break;\n"
             " }\n"
+            // M38：自动模式。apulse 只在 GalBoxTJS2AutoTick 里竖起来，所以这一段
+            // 「玩家点一下」永远不会走到；反过来自动拍也绝不冒充玩家点击。
+            " if(apulse == 1) {"
+            "  try {"
+            "   var an = GalBoxVisual.nowMs();"
+            "   var alast = kag.mainConductor._autoLastMs;"
+            "   var agap = kag.mainConductor._autoGap;"
+            "   var ablocked = 0;"
+            "   if(kag.mainConductor._histOpen == 1) ablocked = 1;"
+            "   if(kag.mainConductor._slotOpen == 1) ablocked = 1;"
+            "   if(kag.mainConductor._menuOpen == 1) ablocked = 1;"
+            "   if(kag.mainConductor._selActive == 1) ablocked = 1;"
+            "   kag.mainConductor._autoDbg = \"\" + ablocked + \"/\" + (an - alast);"
+            "   if(ablocked == 0 && an > 0 && (alast == 0 || (an - alast) >= agap)"
+            "      && kag.conductor.status != kag.conductor.mRun) {"
+            "    kag.mainConductor._autoLastMs = an;"
+            "    kag.mainConductor._autoTicks = kag.mainConductor._autoTicks + 1;"
+            "    if(kag.conductor.status == kag.conductor.mWait) {"
+            "     kag.onPrimaryClick();"
+            "     if(kag.conductor.status != kag.conductor.mRun) kag.conductor.run();"
+            "    } else kag.processGo();"
+            "    if(kag.mainConductor._scnActive == 1"
+            "       && kag.mainConductor._scnSegEnd == 0"
+            "       && kag.conductor.status != kag.conductor.mRun) {"
+            "     try { kag.mainConductor._scnSegPlay(); } catch(eas) {}"
+            "    }"
+            "   }"
+            "  } catch(eau) { kag.mainConductor._autoDbg = \"err:\" + eau.message; }"
+            " }"
             " var st = \"\";\n"
             " try { st = kag.mainConductor.curStorage; } catch(e3) { st = \"?\"; }\n"
             " global.__galbox_tap = (global.__galbox_tap == \"\" ? \"ok\" : global.__galbox_tap)\n"
@@ -3962,6 +4030,10 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._menuErr"
             // M35：快进开关（第 7 段；前 6 段的按位取值不受影响）
             "  + \",\" + kag.mainConductor._fastOn"
+            // M38：自动开关（第 8 段）
+            "  + \",\" + kag.mainConductor._autoOn"
+            "  + \",\" + kag.mainConductor._autoTicks"
+            "  + \",\" + kag.mainConductor._autoDbg"
             // M30：回想（打开/显示行数/总行数/第一行片段）
             "  + \"|hist=\" + kag.mainConductor._histOpen"
             "  + \",\" + kag.mainConductor._histShown"

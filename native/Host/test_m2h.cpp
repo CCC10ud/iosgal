@@ -3773,6 +3773,7 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 extern "C" char *GalBoxTJS2AdvanceTap(void);
 // M26：带坐标点击（负坐标 = 按序号点）与最近一次点击的返回串。
 extern "C" int GalBoxTJS2TapAt(double x, double y);
+extern "C" int GalBoxTJS2AutoTick(void);   // M38：自动模式的一拍
 extern "C" const char *GalBoxTJS2LastTap(void);
 extern "C" void GalBoxTJS2SetRetainEngine(int on);
 
@@ -4566,6 +4567,100 @@ static int RunCaseRealFast(const char *dir) {
     std::printf("[m2h] REALFAST verdict: the menu's fast-forward really drives the "
                 "idle pump (%lld -> %lld in one tap), and turning it off stops it\n",
                 segBefore, segAfter);
+    return 0;
+}
+
+// ---- M38：自动模式（菜单第 5 行 / 负坐标 125） ---------------------------
+// 和快进的区别：快进是「一直跑」，自动是「每句停一会儿、自己走」。
+// 玩家不点屏幕，推进只能来自宿主 idle pump —— 所以这里必须真去跑 pump
+// （ExecScript 一个空脚本），不能靠 TapAt 冒充。
+static std::string MenuField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|menu=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 6; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    if (!cur.empty()) f.push_back(cur);
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+static int RunCaseRealAuto(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALAUTO fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALAUTO fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALAUTO fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALAUTO story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    for (int i = 0; i < 4; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    if (pick(125) != 1)
+        return Fail("REALAUTO: the auto tap never reached TJS", NULL);
+    if (MenuField(GalBoxTJS2LastTap(), 8) != "1")
+        return Fail("REALAUTO: the menu did not report auto as on", NULL);
+    // 基线必须取在 pick 之后 —— 点击 snippet 的「续喂」本身就会让段号 +1，
+    // 取在 pick 之前会把那次续喂算到自动头上来（假绿）。
+    const long long segBefore = SegOf(GalBoxTJS2LastTap());
+
+    // 一拍 = App 每帧调的那个导出函数。不是点击，也不是 ExecScript 收尾的
+    // idle pump —— 后者只在「刚跑完一个脚本」时走一次，不是时钟。
+    // 一帧一拍（真机每帧调一次）。先在若干帧里把手里这句读字走完，
+    // 之后「距上次推进 ≥ gap」那一条才会放行。
+    long long segAfter = segBefore;
+    int tick1 = 0;
+    for (int f = 0; f < 400; ++f) {
+        GalBoxTJS2AutoTick();
+        const long long now = SegOf(GalBoxTJS2LastTap());
+        if (now > segBefore) { segAfter = now; tick1 = 1; break; }
+    }
+    std::printf("[m2h] REALAUTO: seg %lld -> %lld after one auto tick (ticks=%s)\n",
+                segBefore, segAfter, MenuField(GalBoxTJS2LastTap(), 9).c_str());
+    if (tick1 != 1)
+        return Fail("REALAUTO: the auto tick did not fire while auto was on", NULL);
+    if (segAfter <= segBefore) {
+        std::printf("[m2h] REALAUTO frozen tap: %s\n", GalBoxTJS2LastTap());
+        return Fail("REALAUTO: auto advanced nothing — a player who switches auto on "
+                    "would stare at a frozen screen", NULL);
+    }
+
+    if (pick(125) != 1) {
+        std::printf("[m2h] REALAUTO off-tap: %s\n", GalBoxTJS2LastTap());
+        return Fail("REALAUTO: the auto tap never reached TJS (off)", NULL);
+    }
+    if (MenuField(GalBoxTJS2LastTap(), 8) != "0")
+        return Fail("REALAUTO: the menu still reports auto as on", NULL);
+    const long long segQuiet = SegOf(GalBoxTJS2LastTap());
+    int tick2 = 0;
+    for (int f = 0; f < 400; ++f) GalBoxTJS2AutoTick();
+    const long long segStill = SegOf(GalBoxTJS2LastTap());
+    if (tick2 != 0 || segStill != segQuiet)
+        return Fail("REALAUTO: auto kept advancing after it was switched off", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALAUTO verdict: auto really advances without a tap "
+                "(%lld -> %lld) and stops when switched off\n", segBefore, segAfter);
     return 0;
 }
 
@@ -6348,6 +6443,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealHist(wire) != 0) return 3;
         if (RunCaseRealSlot(wire) != 0) return 3;
         if (RunCaseRealFast(wire) != 0) return 3;
+        if (RunCaseRealAuto(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
