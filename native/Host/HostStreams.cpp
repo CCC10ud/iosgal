@@ -537,6 +537,11 @@ std::string GetPlacedPath(const std::string& name) {
     return ResolveStorage(name, false);
 }
 
+// M26：把匿名命名空间里的解码器导出成本 TU 外可见（宿主侧预解析剧本用）。
+std::wstring DecodeText(const std::vector<uint8_t>& d) {
+  return ::DecodeText(d);
+}
+
 const char* LastTextEncoding() { return gLastTextEncoding; }
 
 unsigned int ShiftJisReadCount() { return gShiftJisReads; }

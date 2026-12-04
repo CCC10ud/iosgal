@@ -25,6 +25,7 @@
 #define GALBOX_HOST_INTERFACE_HPP
 
 #include <string>
+#include <vector>
 
 namespace galbox {
 class XP3Archive;
@@ -78,6 +79,10 @@ bool WriteTextStorage(const std::string& name, const std::string& utf8);
 // 语法过关。因此暴露实际采用的编码与 Shift-JIS 命中次数作为硬判据。
 // 取值："none" / "empty" / "utf-8-bom" / "utf-16le" / "utf-8" /
 //       "cp932" / "shift_jis" / "latin1-fallback"（静态字符串，勿 free）。
+// M26：与 Storages 同一套解码（BOM/UTF-8/CP932 判定）的文本入口，
+// 供宿主侧预解析剧本（TJS 侧拿不到 [select] 的无名属性）。
+std::wstring DecodeText(const std::vector<uint8_t>& d);
+
 const char* LastTextEncoding();
 unsigned int ShiftJisReadCount();
 

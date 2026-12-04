@@ -3771,6 +3771,9 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 //               bg 未知标签，且启动链必须读满 16 个脚本。
 // M3m：宿主侧「玩家点击」入口（定义在 HostBridge.cpp 末尾）。
 extern "C" char *GalBoxTJS2AdvanceTap(void);
+// M26：带坐标点击（负坐标 = 按序号点）与最近一次点击的返回串。
+extern "C" int GalBoxTJS2TapAt(double x, double y);
+extern "C" const char *GalBoxTJS2LastTap(void);
 extern "C" void GalBoxTJS2SetRetainEngine(int on);
 
 // 从 {"ok":true,"tap":"ok|1->0|tags=12|st=first.ks"} 这种扁平串里取数字/字段。
@@ -4213,6 +4216,123 @@ static int RunCaseRealScnTap(const char *dir) {
                     "would see the same line twice and then jump back", NULL);
     std::printf("[m2h] REALSCNTAP verdict: 800 taps kept the run stable "
                 "(click pacing itself needs the real event loop)\n");
+    return 0;
+}
+
+// ---- M26：选项菜单（[select]）真跑 -------------------------------------------
+// 真 .scn（scn005）里没有选项节点，所以这条链在真 .ks 上验：宿主用 parseKag
+// 把 .ks 拆成节点表 + 标签表，走的是和 .scn 完全相同的分段播放链。
+// 参数由宿主从剧本原文切（TJS 侧拿不到 [select] 的无名属性）。
+//
+// ⚠️ 两个实测坑（写在此处，省得下次再撞）：
+//   1) 每次 GalBoxTJS2ExecScript 都是新的脚本作用域，跨脚本的 global 拿不到
+//      kag，所以状态一律从「点击返回串」里读，不另开一个状态探针。
+//   2) 启动链跑过之后再 `new KAGParser()` 拿不到剧本（0 个标签），必须走
+//      主 conductor 的 loadScenario + getNextTag + onTag —— 也就是播放器
+//      真正走的那条分发路径。
+static int RunCaseRealSelect(const char *dir) {
+    const std::string selBody =
+        "*start\n"
+        "选项测试\n"
+        "[select \"红茶\" \"*a\" \"咖啡\" \"*b\"]\n"
+        "*a\n"
+        "这是A的结果\n"
+        "[s]\n"
+        "*b\n"
+        "这是B的结果\n"
+        "[s]\n";
+    // 宿主写文件落在进程 CWD，TJS 的 Storages 则走 storageRoot 前缀 ——
+    // 两边各放一份，别让判据变成路径猜谜。
+    { std::ofstream f0("seltest.ks", std::ios::binary); if (f0) f0 << selBody; }
+    {
+        std::ofstream f("first.ks/seltest.ks", std::ios::binary);
+        if (!f) return Fail("REALSELECT: cannot write the select fixture", NULL);
+        f << selBody;
+    }
+    {
+        std::ofstream p("first.ks/sel_probe.tjs", std::ios::binary);
+        if (!p) return Fail("REALSELECT: cannot write the probe", NULL);
+        p << "Scripts.execStorage(\"startup.tjs\");\n"
+             "global.selLoad = 0; global.selTags = 0; global.selErr = \"\";\n"
+             "try {\n"
+             "  var c = kag.mainConductor;\n"
+             "  c.__scLoadEnabled = 1;\n"
+             "  c.__jumpLimit = 6;\n"
+             // 先让宿主把同一本剧本切进节点表（真实 .scn 走的就是这张表），
+             "  // 再把标签分发交给 KAG —— 选完以后宿主按标签拨游标续播。\n"
+             "  global.selNodes = GalBoxVisual.loadKagScriptSeg(\"seltest.ks\");\n"
+             "  global.selLoad = c.loadScenario(\"seltest.ks\");\n"
+             // 真实 .scn 由 sceneplay 把 _scnActive 置 1；这里手工对齐，
+             // 选完以后才能看到「宿主拨游标 + 续播下一段」。
+             "  c._scnActive = 1;\n"
+             "  c._scnSegCalls = 0; c._scnSegEnd = 0; c._scnSegErr = \"\";\n"
+             "  while(true) {\n"
+             "    var t = c.getNextTag();\n"
+             "    if(t === void) break;\n"
+             "    global.selTags++;\n"
+             "    c.onTag(t);\n"
+             "  }\n"
+             "} catch(eT) { global.selErr = \"\" + eT.message;\n"
+             "  try { System.inform(\"SELERR \" + eT.message); } catch(eI) {} }\n";
+    }
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSELECT fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSELECT fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+
+    char *j = GalBoxTJS2ExecScript("sel_probe.tjs",
+                                   "(global.selErr == \"\" ? 1 : 0)"
+                                   " + (global.selLoad != 0 ? 2 : 0)"
+                                   " + (global.selTags > 0 ? 4 : 0)"
+                                   " + (kag.mainConductor.__selectCalls == 1 ? 8 : 0)"
+                                   " + (kag.mainConductor.__selectMenus == 1 ? 16 : 0)"
+                                   " + (kag.mainConductor._selCount == 2 ? 32 : 0)"
+                                   " + (kag.mainConductor._selFirst == \"红茶\" ? 64 : 0)"
+                                   " + (kag.mainConductor._selActive == 1 ? 128 : 0)"
+                                   " + (kag.mainConductor._selErr == \"\" ? 256 : 0)"
+                                   " + (kag.mainConductor.__selectGroups > 0 ? 512 : 0)"
+                                   " + (kag.mainConductor.__selectArgs == 4 ? 1024 : 0)");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALSELECT probe", NULL);
+    }
+    const int bits = IntField(j, "probeValue");
+    GalBoxTJS2Free(j);
+    std::printf("[m2h] REALSELECT menu bits=%d (want 2045)\n", bits);
+    // 1 无异常 / 4 有标签 / 8 select 已分发 / 16 建了菜单 / 32 选项数 2
+    // 64 首个选项文字正确 / 128 菜单激活 / 256 handler 无错
+    // 512 宿主切到了参数组 / 1024 参数字数为 4（两对）
+    // （2 = loadScenario 返回值非 0，实测它就是 0，不作判据）
+    if (bits != 2045)
+        return Fail("REALSELECT: [select] did not build a two-option menu — the "
+                    "args were not parsed, the tag was not dispatched, or no "
+                    "layer was created", NULL);
+
+    // 真点第 0 个选项（负坐标 = 按序号点，不用算像素）。
+    if (GalBoxTJS2TapAt(-101.0, -1.0) != 1)
+        return Fail("REALSELECT: the tap never reached the TJS tap handler", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALSELECT after pick: %s\n", t.c_str());
+        // 已选 1 次、目标 "*a"、跳转返回非负（游标已拨到目标标签）。
+        if (t.find("|sel=1,2,1,*a,") == std::string::npos)
+            return Fail("REALSELECT: picking an option did not seek to its label — "
+                        "the choice does nothing (the story stalls on the menu)", NULL);
+        // 选完之后必须真的续播了一段（不是停在菜单上）。
+        if (t.find("seg=0/0") != std::string::npos)
+            return Fail("REALSELECT: the pick did not resume the story — nothing "
+                        "was fed after the label jump", NULL);
+        if (t.find("|sel=1,2,1,*a,-") != std::string::npos)
+            return Fail("REALSELECT: scnChoose could not find the target label", NULL);
+    }
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALSELECT verdict: [select] parsed two options, drew them, "
+                "and a pick jumped to the target label\n");
     return 0;
 }
 
@@ -5501,6 +5621,7 @@ int main(int argc, char **argv) {
     if (std::strcmp(which, "REALSCN") == 0) {
         if (RunCaseRealScn(wire) != 0) return 3;
         if (RunCaseRealScnTap(wire) != 0) return 3;
+        if (RunCaseRealSelect(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

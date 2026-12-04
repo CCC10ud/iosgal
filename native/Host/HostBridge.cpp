@@ -53,6 +53,7 @@
 #include "HostInterface.hpp"
 #include "XP3Archive.hpp"
 #include "ScnEngine.hpp"
+#include "KagEngine.hpp"
 #include "SpriteLoader.hpp"
 
 #include <chrono>
@@ -285,6 +286,8 @@ long long gScnSegCount = 0;
 long long gScnPlayTextLen = 0;
 long long gScnSaves = 0;
 long long gScnLoads = 0;
+// M26：宿主侧预解析 `.ks` 里的 [select ...]。TJS 侧拿不到这些无名属性
+// （elm.count=0、下标探测返回 void、TJS2 又没有 for-in），只能从原文切。
 // M25：存档槽。槽 0 沿用老文件名（向后兼容），其余用 __scn_save<n>.txt。
 static std::string ScnSlotFile(int slot) {
     if (slot <= 0) return "__scn_save.txt";
@@ -1715,6 +1718,59 @@ void RegisterGalBoxSoundClass(tTJS *engine) {
 }
 
 // M21：解析 .scn 并落盘 + 缓存节点。native 的 loadScnScript 与读档共用这一条。
+static std::map<std::string, std::vector<std::vector<std::string>>> gKselGroups;
+// M26：标签名 → 节点下标。Choice 的目标是 "*标签"，要落到游标上只能查这张表。
+static std::map<std::string, size_t> gScnLabels;
+static long long gScnChooses = 0;
+
+static std::vector<std::string> SplitQuotedArgs(const std::wstring &s) {
+    std::vector<std::string> out;
+    std::wstring cur;
+    bool q = false;
+    for (wchar_t c : s) {
+        if (c == L'"') {
+            if (q) { out.push_back(WideToUtf8(cur.c_str())); cur.clear(); q = false; }
+            else { q = true; cur.clear(); }
+        } else if (q) {
+            cur.push_back(c);
+        }
+    }
+    return out;
+}
+
+// 扫整本文本，收所有 [select ...] 的参数组（引号内不认 ]）。
+static size_t CollectSelectGroups(const std::wstring &w,
+                                  std::vector<std::vector<std::string>> &groups) {
+    size_t i = 0;
+    while (groups.size() < 256) {
+        const size_t at = w.find(L"[select", i);
+        if (at == std::wstring::npos) break;
+        const size_t after = at + 7;
+        // [selects] 之类不算；必须是空白或 ]
+        if (after < w.size()) {
+            const wchar_t nx = w[after];
+            if (nx != L' ' && nx != L'\t' && nx != L']' && nx != L'\r' && nx != L'\n') {
+                i = after;
+                continue;
+            }
+        }
+        size_t j = after;
+        bool q = false;
+        std::wstring body;
+        bool closed = false;
+        for (; j < w.size(); ++j) {
+            const wchar_t c = w[j];
+            if (c == L'"') q = !q;
+            if (!q && c == L']') { ++j; closed = true; break; }
+            if (!q && (c == L'\r' || c == L'\n')) break;   // 单行标签
+            body.push_back(c);
+        }
+        if (closed) groups.push_back(SplitQuotedArgs(body));
+        i = (j > at) ? j : at + 7;
+    }
+    return groups.size();
+}
+
 static bool LoadScnIntoCache(const std::string &storage) {
         std::vector<unsigned char> bytes;
         std::string err;
@@ -1812,6 +1868,8 @@ static bool LoadScnIntoCache(const std::string &storage) {
         // M14：整本留一份（__scn_play.ks 仍是完整的，判据和历史路径都靠它），
         // 同时把节点缓存下来供分段进料用。
         gScnNodes = r.script.nodes;
+        gScnLabels.clear();
+        for (auto &kv : r.script.labels) gScnLabels[kv.first] = (size_t)kv.second;
         gScnCursor = 0;
         gScnSegCount = 0;
         gScnSegEnds = 0;
@@ -2227,6 +2285,64 @@ public:
 
         // M14：取一段（默认 1 句）写到 __scn_seg.ks。返回写出的字节数，
         // 0 = 剧本已经播完，-1 = 还没有解析过剧本。
+        // M26：把一本**普通 KAG 剧本（.ks）**也导进同一条分段播放链。
+        // 选项菜单要在真 .ks 上验（.scn 的选项在场景里，scn005 没有），
+        // 而这条链需要节点表 + 标签表；parseKag 正好给这两样。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadKagScriptSeg)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            ttstr st(*param[0]);
+            const std::string storage = WideToUtf8(st.c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                gScnPlayError = "read:" + err + ":" + storage;
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            if (bytes.empty()) {
+                gScnPlayError = "empty-bytes:" + storage;
+                if (result) *result = tTJSVariant((tjs_int)-4);
+                return TJS_S_OK;
+            }
+            const std::wstring w = galbox::host::DecodeText(bytes);
+            const std::string u8 = WideToUtf8(w.c_str());
+            std::fprintf(stderr, "[host] loadKagScriptSeg %s bytes=%zu\n",
+                         storage.c_str(), bytes.size());
+            galbox::KagScript sc = galbox::parseKag(u8);
+            // parseKag 的属性解析器不认 [select] 的无名参数（实测 options=0），
+            // 所以选项按**文档顺序**用原文切出来的组补回去。
+            if (!sc.nodes.empty()) {
+                std::vector<std::vector<std::string>> groups;
+                CollectSelectGroups(w, groups);
+                size_t gi = 0;
+                for (auto &n : sc.nodes) {
+                    if (n.type != galbox::KagType::Choice) continue;
+                    if (gi >= groups.size()) break;
+                    const auto &g = groups[gi++];
+                    n.options.clear();
+                    for (size_t k = 0; k + 1 < g.size(); k += 2)
+                        n.options.push_back({g[k], g[k + 1]});
+                }
+            }
+            if (sc.nodes.empty()) {
+                gScnPlayError = "parse-empty:" + storage;
+                if (result) *result = tTJSVariant((tjs_int)-2);
+                return TJS_S_OK;
+            }
+            gScnNodes = sc.nodes;
+            gScnLabels.clear();
+            for (auto &kv : sc.labels) gScnLabels[kv.first] = (size_t)kv.second;
+            gScnCursor = 0;
+            gScnSegCount = 0;
+            gScnSegEnds = 0;
+            gScnPlayStorage = storage;
+            gScnPlayError.clear();
+            if (result) *result = tTJSVariant((tjs_int)(long long)sc.nodes.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadKagScriptSeg)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(loadScnScriptSeg)
         {
             const int want = (numparams >= 1) ? (int)(*param[0]) : 1;
@@ -2249,6 +2365,12 @@ public:
                 // Label 只是段首标签，跨段各自定义互不冲突，可以照常切。
                 if (t == galbox::KagType::Jump) {
                     i = gScnNodes.size();
+                    break;
+                }
+                // M26：选项单独成段。菜单要停下来等点击，跟对白混在一段里
+                // 会被同一次 process 一路推过去（选项还没画就被下一句覆盖）。
+                if (t == galbox::KagType::Choice) {
+                    if (i == gScnCursor) ++i;
                     break;
                 }
                 const bool isText = (t == galbox::KagType::Say ||
@@ -2341,6 +2463,92 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(hasScnSave)
+
+        // M26：读一本 .ks，解析出其中所有 [select ...] 的参数组。
+        TJS_BEGIN_NATIVE_METHOD_DECL(loadSelectArgs)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            ttstr st(*param[0]);
+            const std::string storage = WideToUtf8(st.c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            const std::wstring w = galbox::host::DecodeText(bytes);
+            std::vector<std::vector<std::string>> groups;
+            CollectSelectGroups(w, groups);
+            gKselGroups[storage] = groups;
+            if (result) *result = tTJSVariant((tjs_int)(long long)groups.size());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(loadSelectArgs)
+
+        // M26：选项命中后把游标拨到目标标签，下一段从那里继续。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnChoose)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            ttstr tg(*param[0]);
+            std::string label = WideToUtf8(tg.c_str());
+            if (!label.empty() && label[0] == '*') label.erase(0, 1);
+            auto it = gScnLabels.find(label);
+            if (it == gScnLabels.end()) {
+                // 兜底：标签表可能来自「宿主切节点」以外的路径（剧本由 TJS 自己
+                // loadScenario 打开时就没有表）。直接扫缓存节点里的 Label。
+                for (size_t k = 0; k < gScnNodes.size(); ++k) {
+                    if (gScnNodes[k].type == galbox::KagType::Label &&
+                        gScnNodes[k].text == label) {
+                        gScnLabels[label] = k;
+                        it = gScnLabels.find(label);
+                        break;
+                    }
+                }
+            }
+            if (it == gScnLabels.end()) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            gScnCursor = it->second;
+            ++gScnChooses;
+            if (result) *result = tTJSVariant((tjs_int)(long long)gScnCursor);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnChoose)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(selectArgCount)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            ttstr st(*param[0]);
+            const std::string storage = WideToUtf8(st.c_str());
+            const int g = (int)(tjs_int)(*param[1]);
+            auto it = gKselGroups.find(storage);
+            tjs_int n = 0;
+            if (it != gKselGroups.end() && g >= 0 && (size_t)g < it->second.size())
+                n = (tjs_int)it->second[(size_t)g].size();
+            if (result) *result = tTJSVariant(n);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(selectArgCount)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(selectArg)
+        {
+            if (numparams < 3) return TJS_E_BADPARAMCOUNT;
+            ttstr st(*param[0]);
+            const std::string storage = WideToUtf8(st.c_str());
+            const int g = (int)(tjs_int)(*param[1]);
+            const int idx = (int)(tjs_int)(*param[2]);
+            std::string v;
+            auto it = gKselGroups.find(storage);
+            if (it != gKselGroups.end() && g >= 0 && (size_t)g < it->second.size()) {
+                const auto &grp = it->second[(size_t)g];
+                if (idx >= 0 && (size_t)idx < grp.size()) v = grp[(size_t)idx];
+            }
+            const std::wstring wv = Utf8ToWide(v.c_str());
+            if (result) *result = ttstr(wv.c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(selectArg)
 
         // M23：把光标拨到第 n 个节点（存档槽/进度条/快进都要它）。
         TJS_BEGIN_NATIVE_METHOD_DECL(seekScnCursor)
@@ -3380,6 +3588,11 @@ extern "C" void GalBoxTJS2SetRetainEngine(int on) {
 
 extern "C" char *GalBoxTJS2AdvanceTap(void);
 
+// M26：最近一次点击的返回串（测试与诊断用；AdvanceTap / TapAt 都会更新）。
+static std::string gLastTapText;
+
+extern "C" const char *GalBoxTJS2LastTap(void) { return gLastTapText.c_str(); }
+
 // M23：带坐标的一次点击。先让 TJS 判「落在哪个按钮上」，再走同一条推进路径
 // —— 触点语义只在 TJS 里定义一次（矩形常量与画按钮时用的同一组）。
 extern "C" int GalBoxTJS2TapAt(double x, double y) {
@@ -3396,7 +3609,8 @@ extern "C" int GalBoxTJS2TapAt(double x, double y) {
         CaptureCurrentException();
         return 0;
     }
-    GalBoxTJS2AdvanceTap();
+    char *t = GalBoxTJS2AdvanceTap();
+    if (t) { gLastTapText = t; GalBoxTJS2Free(t); }
     return 1;
 }
 
@@ -3413,6 +3627,21 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // M14：剧情分段 —— 点一下就把下一句喂进去（fer 之前 conductor 已经
             // 停在上一句的结尾）。
             // M20：标题页的「开始游戏」按钮 —— 真机第一屏唯一的入口。
+            // M26：选项菜单 —— _tapAt 把「点了第几个」写进 _tapChoice（"sel<i>"），
+            // 这里真选一次：宿主拨游标 + 立刻喂下一段。必须在标题按钮分支
+            // 之前，否则 _tapChoice 会被它清掉。
+            " var selpicked = 0;\n"
+            " try {"
+            "  var _tc2 = kag.mainConductor._tapChoice;"
+            // ⚠️ 空串在 TJS2 里是空指针字符串，对它取 .length 直接 SIGSEGV
+            //（M25 在 title.ks 上撞过一次）。必须先 != "" 再谈长度。
+            "  if(typeof _tc2 == \"String\" && _tc2 != \"\" && _tc2.length > 3"
+            "     && _tc2.substring(0, 3) == \"sel\") {"
+            "   kag.mainConductor._tapChoice = \"\";"
+            "   kag.mainConductor._selectPick(+( _tc2.substring(3, _tc2.length - 3) ));"
+            "   selpicked = 1;"
+            "  }"
+            " } catch(esl) { global.__galbox_tap = \"sel:\" + esl.message; }\n"
             " try {"
             "  if(kag.mainConductor._titleBtnReady == 1"
             "     && kag.mainConductor._titleBtnPressed == 0) {"
@@ -3434,7 +3663,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " } catch(esg0) {}\n"
             " var before = kag.conductor.status;\n"
             " try {\n"
-            "  if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }\n"
+            "  if(selpicked == 1) { /* 选项已经选过并喂了新段，别再推进 */ }\n"
+            "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }\n"
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
@@ -3452,7 +3682,16 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|st=\" + st"
             "  + \"|seg=\" + kag.mainConductor._scnSegCalls"
             "  + \"/\" + kag.mainConductor._scnSegEnd"
-            "  + \":\" + kag.mainConductor._scnSegErr;\n"
+            "  + \":\" + kag.mainConductor._scnSegErr"
+            // M26：选项诊断（菜单数, 选项数, 已选次数, 上次目标, 跳转返回值）
+            "  + \"|sel=\" + kag.mainConductor.__selectMenus"
+            "  + \",\" + kag.mainConductor._selCount"
+            "  + \",\" + kag.mainConductor._selPicks"
+            "  + \",\" + kag.mainConductor._selLastPick"
+            "  + \",\" + kag.mainConductor._selChooseRet"
+            "  + \",\" + kag.mainConductor.__selectCalls"
+            "  + \",\" + kag.mainConductor.__selectErrs"
+            "  + \",\" + kag.mainConductor._selErr;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"
@@ -3487,6 +3726,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
         CaptureCurrentException();
         tap = "tap threw";
     }
+    gLastTapText = tap;
     std::string out = "{\"ok\":true,\"tap\":\"";
     out += JsonEscape(tap.c_str());
     // M4r：单帧排版上限跟着每拍返回 —— 一整句可能在**一次 tap 内**打完又清掉，

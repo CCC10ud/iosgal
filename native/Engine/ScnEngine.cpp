@@ -1125,6 +1125,21 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
         case KagType::Label:
             out += "*" + n.text + "\n";
             break;
+        // M26：选项菜单。以前 Choice 节点在文本转换里**没有任何分支** ——
+        // 整段 switch 里根本没有 `case Choice`，选项被静默丢掉，剧情
+        // 只能按「什么都不选」往下走。这里输出成
+        //     [select "选项文字" "*目标标签" ...]
+        // 选项文字与目标都成对出现，宿主侧只切引号内内容即可还原。
+        case KagType::Choice: {
+            if (n.options.empty()) break;
+            out += "[select";
+            for (const auto &o : n.options) {
+                out += " " + KgQuote(KgEscape(o.text));
+                out += " " + KgQuote(o.target);
+            }
+            out += "]\n";
+            break;
+        }
         case KagType::Bg:
             // .scn 里的背景名是**游戏自己的图鉴名**（「画面_黒」「朝武_自室m」），
             // 和 data.xp3 里的文件名不是一回事 —— 名字映射是下一步（M4z）。

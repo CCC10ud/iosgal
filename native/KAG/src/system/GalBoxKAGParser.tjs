@@ -368,6 +368,32 @@ class KAGParser
 	var __syscurrentCalls = 0;
 	var __initCalls = 0;
 	var __selectCalls = 0;
+	// M26：选项菜单。TJS 侧拿不到 [select] 的无名属性（elm.count 恒 0、
+	// 下标探测返回 void、TJS2 又没有 for-in），所以参数由宿主从剧本原文里
+	// 切出来，这边只按序号取。详见 HostBridge 的 loadSelectArgs。
+	var __selectMenus = 0;
+	var __selectArgs = 0;
+	var __selectGroups = 0;
+	var __selectErrs = 0;
+	// M26 调试：标签轨迹（每次 __scTag 追加名字，供 SELTRACE 观测）。
+	var __tagTrace = "";
+	var _selActive = 0;
+	var _selCount = 0;
+	var _selOrd = 0;
+	var _selStorage = "";
+	var _selTexts = null;
+	var _selTargets = null;
+	var _selLayer = null;
+	var _selPicks = 0;
+	var _selErr = "";
+	var _selFirst = "";
+	var _selLastPick = "";
+	var _selChooseRet = -2;
+	var _selX = 0;
+	var _selY = 0;
+	var _selW = 0;
+	var _selH = 0;
+	var _selGap = 0;
 	var __stopbgmCalls = 0;
 	var __stopvideoCalls = 0;
 	var __videoCalls = 0;
@@ -535,6 +561,8 @@ class KAGParser
 
 	function __scTag(name, args)
 	{
+		if(__tagTrace == "") __tagTrace = name;
+		else if(__tagTrace.length < 200) __tagTrace = __tagTrace + "," + name;
 		var dic = %["tagname" => name, "line" => curLine];
 		var toks = __scSplitArgs(args);
 		var i = 0;
@@ -1180,15 +1208,94 @@ class KAGParser
 
 	// M23：一次带坐标的点击。x/y 为窗口坐标；负坐标表示「按序号点」
 	// （-1 = 继续、-2 = 开始），给测试和键盘走同一条语义。
+	// M26：把选项画成一条竖排层（每个选项一条 drawText，命中区按同一组
+	// 常量算）。布局常量两边共用，避免「画在这儿、点在那儿」。
+	function _selectBuild(n)
+	{
+		try
+		{
+			var bg = this.owner.fore.base;
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			var tw = 420, th = 52, gap = 10;
+			var totalH = n * th + (n - 1) * gap;
+			var top = (bh - totalH) / 2;
+			var bx = (bw - tw) / 2;
+			var bl = new Layer(this.owner, bg);
+			_selLayer = bl;
+			bl.setPos(bx, top, tw, totalH);
+			bl.visible = true;
+			bl.opacity = 255;
+			var i = 0;
+			while(i < n)
+			{
+				bl.drawText(0, i * (th + gap) + 14, _selTexts[i], 0xFFFFFF, 255, 0);
+				i = i + 1;
+			}
+			bl._syncVisual();
+			_selX = bx; _selY = top; _selW = tw; _selH = th; _selGap = gap;
+			return 1;
+		}
+		catch(eB) { _selErr = "build:" + eB.message; return 0; }
+	}
+
+	// M26：选中某个选项 -> 宿主把游标拨到目标标签，接着分段播。
+	function _selectPick(i)
+	{
+		if(_selActive != 1) return 0;
+		if(i < 0 || i >= _selCount) return 0;
+		var tg = "" + _selTargets[i];
+		_selLastPick = tg;
+		_selActive = 0;
+		_selPicks = _selPicks + 1;
+		try
+		{
+			if(_selLayer !== null && _selLayer !== void) _selLayer.visible = false;
+		}
+		catch(eH) {}
+		try { _selChooseRet = GalBoxVisual.scnChoose(tg); }
+		catch(eC) { _selErr = "choose:" + eC.message; _selChooseRet = -1; }
+		if(_selChooseRet >= 0)
+		{
+			_scnSegEnd = 0;
+			_scnSegErr = "";
+			try { _scnSegPlay(); } catch(eP) { _scnSegErr = "pick:" + eP.message; }
+		}
+		return 1;
+	}
+
 	function _tapAt(x, y)
 	{
 		_tapChoice = "";
 		if(x < 0 && y < 0)
 		{
 			var pick = -x - 1;
+			// M26：100+i = 直接点第 i 个选项（自动测试用，不用算坐标）。
+			if(pick >= 100)
+			{
+				_tapChoice = "sel" + (pick - 100);
+				return 1;
+			}
 			if(pick == 1 && _titleBtn2Ready == 1) _tapChoice = "continue";
 			else if(pick == 0) _tapChoice = "begin";
 			return 1;
+		}
+		// M26：选项菜单优先于标题按钮（菜单在剧情里，标题按钮在标题页）。
+		if(_selActive == 1)
+		{
+			var si = 0;
+			while(si < _selCount)
+			{
+				var oy = _selY + si * (_selH + _selGap);
+				if(x >= _selX && x <= _selX + _selW && y >= oy && y <= oy + _selH)
+				{
+					_tapChoice = "sel" + si;
+					return 1;
+				}
+				si = si + 1;
+			}
 		}
 		if(_titleBtn2Ready == 1)
 		{
@@ -2026,14 +2133,53 @@ class KAGParser
 					} incontextof this;
 				else if(nm == "select")
 					h[nm] = function(elm) {
-						// 选择菜单：真实 title 的 *select 分支是「エキストラ」入口。
-						// 只记账 —— 菜单要等消息框与按钮层做出来才有意义。
+						// M26：真选项菜单。参数由宿主从剧本原文切（[select "文字"
+						// "*标签" ...]），这里按序号取、建层、等点击。
 						__compatNoops++;
 						__compatLast = "select";
 						__selectCalls++;
 						__titleTags = (__titleTags == "") ? "select"
 							: (__titleTags + ",select");
-						return 0;
+						try
+						{
+							var cs = curStorage;
+							if(typeof cs != "String") cs = "";
+							if(cs == "") cs = "__scn_seg.ks";
+							// 真 title.ks 第 40 行的 [select] 是「エキストラ」入口。
+							// 它一停表整页就跑不完（M25 实测 REALTITLERUN 从
+							// 11111111 掉到 1），所以标题场景只记账。
+							var isTitle = (cs.indexOf("title") >= 0) ? 1 : 0;
+							var g = GalBoxVisual.loadSelectArgs(cs);
+							__selectGroups = g;
+							// ⚠️ 别用 typeof 判数值：TJS2 的 typeof 对函数值都回
+							// "Object"，对整数也不保证 "Number"。直接比大小。
+							if(g <= 0) return 0;
+							if(cs != _selStorage) { _selStorage = cs; _selOrd = 0; }
+							var gi = _selOrd;
+							_selOrd = _selOrd + 1;
+							var n = GalBoxVisual.selectArgCount(cs, gi);
+							__selectArgs = n;
+							if(n < 2) return 0;
+							var cnt = (n - (n % 2)) / 2;
+							var texts = [];
+							var tgts = [];
+							var i = 0;
+							while(i < cnt)
+							{
+								texts[i] = "" + GalBoxVisual.selectArg(cs, gi, i * 2);
+								tgts[i] = "" + GalBoxVisual.selectArg(cs, gi, i * 2 + 1);
+								i = i + 1;
+							}
+							_selTexts = texts;
+							_selTargets = tgts;
+							_selCount = cnt;
+							_selFirst = texts[0];
+							_selActive = 1;
+							__selectMenus = __selectMenus + 1;
+							if(isTitle == 0) _selectBuild(cnt);
+							return 0;
+						}
+						catch(eSel) { __selectErrs = __selectErrs + 1; _selErr = "" + eSel.message; return 0; }
 					} incontextof this;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"
 					|| nm == "skip" || nm == "endskip" || nm == "cancelskip"
