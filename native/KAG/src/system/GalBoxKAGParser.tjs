@@ -401,7 +401,7 @@ class KAGParser
 	var _menuPanelX = 0;
 	var _menuPanelY = 0;
 	var _menuPanelW = 360;
-	var _menuPanelH = 288;
+	var _menuPanelH = 332;
 	var _menuItemH = 44;
 	// M35：快进。打开时把宿主的 idle pump 拨到「自动推进」档
 	// （global.__galboxAutoAdvance = 1，宿主那侧一次 ExecScript 会跑到
@@ -412,9 +412,19 @@ class KAGParser
 	// 宿主没有自己的时钟节拍，读的是 GalBoxVisual.nowMs()（steady_clock）。
 	var _autoOn = 0;
 	var _autoLastMs = 0;
-	var _autoGap = 1200;
+	var _autoGap = 1500;
 	var _autoTicks = 0;
 	var _autoDbg = "";   // M38 诊断：开关/被挡/距上次毫秒/导体状态
+	// M39：设置面板。原版能调「自动速度」和「字号」，这里也一样。
+	var _setOpen = 0;
+	var _setLayer = null;
+	var _setX = 0;
+	var _setY = 0;
+	var _setW = 420;
+	var _setH = 176;
+	var _setRowH = 44;
+	var _fontSize = 24;
+	var _setGapIdx = 1;              // 0=1.0s 1=1.5s 2=2.5s（默认 1.5 与 _autoGap 对齐）
 	// M30：回想面板（所有已读过的句子，最近 12 行，往上翻）。
 	var _histOpen = 0;
 	var _histLayer = void;
@@ -1318,7 +1328,8 @@ class KAGParser
 			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
 			pl.drawText(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 5, "返回", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 5, "设置", 0xFFFFFF, 255, 0);
+			pl.drawText(16, 12 + _menuItemH * 6, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -1364,6 +1375,11 @@ class KAGParser
 			}
 			return 1;
 		}
+		if(i == 5)
+		{
+			_menuClose();
+			return _setOpenPanel();
+		}
 		if(i == 4)
 		{
 			// M38：自动。和快进互斥 —— 两个都开等于快进，玩家会以为自动坏了。
@@ -1380,6 +1396,90 @@ class KAGParser
 		}
 		_menuClose();
 		return 1;
+	}
+
+	// M39：设置面板。原版能调「自动速度」和「字号」—— 100 小时的对白，
+	// 1.2 秒一句有人嫌快、2.5 秒一句有人嫌慢，字号更是老花眼的第一需求。
+	function _gapText()
+	{
+		if(_setGapIdx == 0) return "1.0 秒";
+		if(_setGapIdx == 2) return "2.5 秒";
+		return "1.5 秒";
+	}
+
+	function _setRender()
+	{
+		try
+		{
+			var l = _setLayer;
+			if(l === void || l === null) return 0;
+			try { l.clearOps(); } catch(eSC) {}
+			l.drawText(16, 8, "设置", 0xFFFFFF, 255, 0);
+			l.drawText(16, 48, "自动间隔：" + _gapText(), 0xE8E8F0, 255, 0);
+			l.drawText(16, 48 + _setRowH, "字号：" + _fontSize, 0xE8E8F0, 255, 0);
+			l.drawText(16, 48 + _setRowH * 2, "返回", 0xE8E8F0, 255, 0);
+			l._syncVisual();
+			_setOpen = 1;
+			return 1;
+		}
+		catch(eSR) { _menuErr = "setrender:" + eSR.message; return 0; }
+	}
+
+	function _setOpenPanel()
+	{
+		if(_setOpen == 1) return _setRender();
+		try
+		{
+			var bg = this.owner.fore.base;
+			var bw = this.owner.width;
+			var bh = this.owner.height;
+			if(bw <= 0) bw = bg.width;
+			if(bh <= 0) bh = bg.height;
+			var l = new Layer(this.owner, bg);
+			_setLayer = l;
+			_setX = (bw - _setW) / 2;
+			_setY = (bh - _setH) / 2;
+			l.setPos(_setX, _setY, _setW, _setH);
+			l.visible = true;
+			l.opacity = 240;
+			_setOpen = 1;
+			return _setRender();
+		}
+		catch(eSO) { _menuErr = "setopen:" + eSO.message; return 0; }
+	}
+
+	function _setClose()
+	{
+		_setOpen = 0;
+		try { if(_setLayer !== null && _setLayer !== void) _setLayer.visible = false; }
+		catch(eSCl) {}
+		return 1;
+	}
+
+	// 点设置里的三行：0=切自动间隔（1.0 / 1.5 / 2.5 秒三档循环）
+	// 1=切字号（22 / 24 / 28）2=返回
+	function _setAct(i)
+	{
+		if(i == 0)
+		{
+			_setGapIdx = _setGapIdx + 1;
+			if(_setGapIdx > 2) _setGapIdx = 0;
+			if(_setGapIdx == 0) _autoGap = 1000;
+			else if(_setGapIdx == 2) _autoGap = 2500;
+			else _autoGap = 1500;
+			return _setRender();
+		}
+		if(i == 1)
+		{
+			if(_fontSize == 22) _fontSize = 24;
+			else if(_fontSize == 24) _fontSize = 28;
+			else _fontSize = 22;
+			// 直接改 KAG 消息层的字号 —— 下一次 drawText 就按新字号重新排版。
+			// 类方法里 `global.kag` 读不到（M27 的坑），走自己的 owner。
+			try { this.owner.fore.messages[0].fontSize = _fontSize; } catch(eSF) {}
+			return _setRender();
+		}
+		return _setClose();
 	}
 
 	// M30：回想。数据源是**玩家真读过的字**（宿主 drawText 逐字攒的行），
@@ -1591,6 +1691,7 @@ class KAGParser
 		if(tag == "histclose") return _histClose();
 		if(tag == "histup") return _histScrollBy(1);
 		if(tag == "histdown") return _histScrollBy(-1);
+		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -1665,6 +1766,18 @@ class KAGParser
 			// M27：110=存档 111=读档 112=返回 113=开/关菜单
 			// M30：114=打开历史 115=关闭历史
 			// M31：116..118 = 存到槽 0/1/2，119..121 = 从槽 0/1/2 读
+			// M39：127/128/129 = 设置面板的三行（间隔/字号/返回）
+			if(pick >= 127 && pick <= 129)
+			{
+				_tapChoice = "set" + (pick - 127);
+				return 1;
+			}
+			// M39：126 = 打开设置（等价于点菜单第 6 行）
+			if(pick == 126)
+			{
+				_tapChoice = "mnu5";
+				return 1;
+			}
 			// M38：125 = 自动开关（等价于点菜单第 5 行）
 			if(pick == 125)
 			{

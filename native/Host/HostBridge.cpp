@@ -3899,7 +3899,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  var _tm = kag.mainConductor._tapChoice;"
             "  if(typeof _tm == \"String\" && _tm != \"\" && _tm.length > 3"
             "     && (_tm.substring(0, 3) == \"mnu\" || _tm.substring(0, 4) == \"hist\""
-            "         || _tm.substring(0, 4) == \"slot\")) {"
+            "         || _tm.substring(0, 4) == \"slot\" || _tm.substring(0, 3) == \"set\")) {"
             "   kag.mainConductor._tapChoice = \"\";"
             "   kag.mainConductor._menuTap(_tm);"
             "   menupicked = 1;"
@@ -4048,7 +4048,12 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._menuErr"
             // M37：三槽时间戳（; 拼）与「有摘要」位掩码
             "  + \",\" + kag.mainConductor._slotStamps"
-            "  + \",\" + kag.mainConductor._slotLineMask;\n"
+            "  + \",\" + kag.mainConductor._slotLineMask"
+            // M39：设置（面板开/间隔档/字号）
+            "  + \"|set=\" + kag.mainConductor._setOpen"
+            "  + \",\" + kag.mainConductor._setGapIdx"
+            "  + \",\" + kag.mainConductor._fontSize"
+            "  + \",\" + kag.mainConductor._autoGap;\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"

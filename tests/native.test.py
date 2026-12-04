@@ -4293,6 +4293,18 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M39：设置面板（自动间隔 / 字号） --------------------------------
+ok("function _setOpenPanel" in kagparser_shim and "function _setAct" in kagparser_shim,
+   "M39：设置面板有开/动作/重画（_setOpenPanel / _setAct / _setRender）")
+ok("this.owner.fore.messages[0].fontSize" in kagparser_shim,
+   "M39：字号真的写进 KAG 消息层（类方法里 global.kag 读不到）")
+ok("pick == 126" in kagparser_shim and "pick >= 127 && pick <= 129" in kagparser_shim,
+   "M39：负坐标 126 开设置、127..129 点三行")
+ok("|set=" in _h11 and "_setGapIdx" in _h11,
+   "M39：|set= 诊断带出面板状态/间隔档/字号/毫秒")
+ok("RunCaseRealSet" in _i9_cpp and "REALSET" in _i9_cpp,
+   "M39：判据 REALSET 证明字号与间隔都真的生效")
+
 # ---- M38：自动模式 ----------------------------------------------------
 ok("TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)" in _h11,
    "M38：宿主开了一个单调时钟出口（steady_clock 毫秒）")

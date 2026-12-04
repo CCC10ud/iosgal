@@ -4664,6 +4664,102 @@ static int RunCaseRealAuto(const char *dir) {
     return 0;
 }
 
+// ---- M39：设置面板（自动间隔 / 字号） -----------------------------------
+static std::string SetField(const char *t, int idx) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|set=");
+    if (!p) return std::string();
+    std::vector<std::string> f;
+    std::string cur;
+    for (const char *q = p + 5; *q; ++q) {
+        if (*q == ',' || *q == '|') {
+            f.push_back(cur);
+            cur.clear();
+            if (*q == '|') break;
+        } else {
+            cur.push_back(*q);
+        }
+    }
+    if (!cur.empty()) f.push_back(cur);
+    return (idx >= 0 && (size_t)idx < f.size()) ? f[idx] : std::string();
+}
+
+// 文字层字号（|iw= 段里的 fs）
+static std::string FontSizeOf(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, ",fs=");
+    if (!p) return std::string();
+    p += 4;
+    std::string out;
+    while (*p && *p != ',' && *p != '|') out.push_back(*p++);
+    return out;
+}
+
+static int RunCaseRealSet(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALSET fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALSET fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALSET fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALSET story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    for (int i = 0; i < 4; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    if (pick(126) != 1) return Fail("REALSET: the settings tap never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALSET open: gap=%s size=%s ms=%s fs=%s\n",
+                    SetField(t.c_str(), 1).c_str(), SetField(t.c_str(), 2).c_str(),
+                    SetField(t.c_str(), 3).c_str(), FontSizeOf(t.c_str()).c_str());
+        if (SetField(t.c_str(), 0) != "1")
+            return Fail("REALSET: the settings panel did not open", NULL);
+        if (SetField(t.c_str(), 2) != "24")
+            return Fail("REALSET: the default font size is not the KAG default", NULL);
+    }
+    // 切字号：22 -> 28（默认 24，第一次切就是 28）
+    if (pick(128) != 1) return Fail("REALSET: the font-size row never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALSET font: size=%s fs=%s\n",
+                    SetField(t.c_str(), 2).c_str(), FontSizeOf(t.c_str()).c_str());
+        if (SetField(t.c_str(), 2) != "28")
+            return Fail("REALSET: tapping the font row did not change the font size", NULL);
+        if (FontSizeOf(t.c_str()) != "28")
+            return Fail("REALSET: the font size never reached the KAG message layer — "
+                        "the player would see nothing change", NULL);
+    }
+    // 切间隔：1.5s -> 2.5s
+    if (pick(127) != 1) return Fail("REALSET: the auto-gap row never reached TJS", NULL);
+    {
+        const std::string t = GalBoxTJS2LastTap();
+        std::printf("[m2h] REALSET gap: idx=%s ms=%s\n",
+                    SetField(t.c_str(), 1).c_str(), SetField(t.c_str(), 3).c_str());
+        if (SetField(t.c_str(), 3) != "2500")
+            return Fail("REALSET: the auto interval did not move to 2.5 s", NULL);
+    }
+    if (pick(129) != 1) return Fail("REALSET: could not leave the settings panel", NULL);
+    if (SetField(GalBoxTJS2LastTap(), 0) != "0")
+        return Fail("REALSET: the settings panel stayed open", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALSET verdict: settings really reach the KAG message layer "
+                "(font 24 -> 28) and the auto interval (1500 -> 2500 ms)\n");
+    return 0;
+}
+
 // ---- M30：对话历史（回想） ------------------------------------------------
 // 玩家读错行/想回看时，原版有「历史」面板。这里的数据源必须是**真读过的
 // 字**（宿主 drawText 逐字攒的），所以判据同时看「行数」和「首行内容」。
@@ -6444,6 +6540,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealSlot(wire) != 0) return 3;
         if (RunCaseRealFast(wire) != 0) return 3;
         if (RunCaseRealAuto(wire) != 0) return 3;
+        if (RunCaseRealSet(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
