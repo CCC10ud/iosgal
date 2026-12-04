@@ -272,6 +272,11 @@ class KAGParser
 	var _scnSegEnd = 0;
 	var _scnSegErr = "";
 	var _fgLayer2 = void;
+	// M47：每层现在站着谁（角色键）。`.scn` 的 [fg] 不带 layer 属性，
+	// 全靠这个表把「换表情」和「换人」区分开。
+	var _fgKeys = void;
+	var _fgTwoHits = 0;
+	var _fgSlotUsed = 0;
 	var _fgLayer3 = void;
 	var __fgLoads = 0;
 	var __fgCalls2 = 0;
@@ -1731,6 +1736,48 @@ class KAGParser
 	// M42：读档只恢复游标，画面得等下一句 [bg] 才回来 —— 中间是一块黑。
 	// 这里把「最近一次真正画上去的背景」重新走一遍官方 bg handler：
 	// 参数、层名、缩放全部一致，不是另写一套画法。
+	// M47：给一张立绘挑层。同角色复用原层（换表情），新角色占空层
+	// （同屏多人），三层都占满就覆盖最早的。
+	// M47：合成判据。伪 elm 只带 storage（+dress/face），走的是真 handler。
+	function _fgSynth(kind)
+	{
+		var st = "";
+		if(kind == 0) st = "fgimage/合成甲/a";
+		else if(kind == 1) st = "fgimage/合成甲/b";   // 同一角色换表情
+		else if(kind == 2) st = "fgimage/合成乙/a";   // 第三个角色
+		var elm = %[];
+		elm.storage = st;
+		elm.page = "fore";
+		elm.layer = "fg";
+		// 合成 elm 是判据用的假人，不能污染「存档要恢复哪张立绘」那条记录：
+		// 真 handler 会 noteFgShown，这里前后各存一次再写回去。
+		var oSt = "", oD = "", oF = "";
+		try { oSt = this._lastFgShown; oD = this._lastFgDress; oF = this._lastFgFace; } catch(eSn0) {}
+		try { this.handlers["fg"](elm); } catch(eSyn) { return 0; }
+		try { this._lastFgShown = oSt; this._lastFgDress = oD; this._lastFgFace = oF; } catch(eSn1) {}
+		try { GalBoxVisual.noteFgShown(oSt, oD, oF); } catch(eSn2) {}
+		return 1;
+	}
+
+	function _pickFgSlot(key)
+	{
+		if(_fgKeys === void) _fgKeys = ["", "", ""];
+		var i = 0;
+		while(i < 3)
+		{
+			if(_fgKeys[i] == key && key != "") return i;
+			i = i + 1;
+		}
+		i = 0;
+		while(i < 3)
+		{
+			if(_fgKeys[i] == "") { _fgKeys[i] = key; return i; }
+			i = i + 1;
+		}
+		_fgKeys[0] = key;
+		return 0;
+	}
+
 	function _restoreVisual(slot)
 	{
 		// 恢复的是「存档那一刻」的背景，不是「现在屏幕上」的 —— 读档前屏幕
@@ -1835,6 +1882,9 @@ class KAGParser
 			var hn = +tag.substring(4, tag.length - 4);
 			if(hn >= 0 && hn < 12) return _histAct(hn);
 		}
+		// M47：fgsyn0/1/2 = 合成「第二人 / 第二人换表情 / 第三人」。
+		if(tag.length >= 5 && tag.substring(0, 5) == "fgsyn")
+			return _fgSynth(+tag.substring(5, tag.length - 5));
 		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
 		// M41：测试用 —— 把整本标成已读（模拟二周目）。不弹面板、不动游标。
 		if(tag == "mnuall") { try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {} return 1; }
@@ -1930,6 +1980,16 @@ class KAGParser
 			if(pick >= 140 && pick <= 151)
 			{
 				_tapChoice = "hist" + (pick - 140);
+				return 1;
+			}
+			// M47：135..137 = 多人同屏的合成判据。真实剧本一时找不到两人
+			// 同时在场的那一段，就自己造 elm 走**真 handler**：
+			//   135 = 第二个人进来（应占 slot 1）
+			//   136 = 第二个人换表情（应复用 slot 1，不新占层）
+			//   137 = 第三个人进来（应占 slot 2）
+			if(pick >= 135 && pick <= 137)
+			{
+				_tapChoice = "fgsyn" + (pick - 135);
 				return 1;
 			}
 			// M46：134 = 清空已读（判据隔离用）
@@ -2568,8 +2628,18 @@ class KAGParser
 							// "fg2"/"fg3" 返回同一个层（MainWindow 层表里没这两个名字，落到缺省层）
 							// → 三张图互相覆盖，只剩最后一张。改自建层，并长期引用（Layer.finalize()
 							// 一 GC 就把层删了）。
+							// M47：按角色挑层 —— 同一个人换表情留在原层，
+							// 另一个人进来占下一层，两人同屏才画得出来。
+							var _fk = st;
+							try { _fk = "" + GalBoxVisual.fgCharKey(st); } catch(eFK) {}
+							var _slot = this._pickFgSlot(_fk);
 							if (_fgLayer === void) _fgLayer = new Layer(this.owner, null);
+							if (_fgLayer2 === void) _fgLayer2 = new Layer(this.owner, null);
+							if (_fgLayer3 === void) _fgLayer3 = new Layer(this.owner, null);
 							var layer = _fgLayer;
+							if(_slot == 1) layer = _fgLayer2;
+							else if(_slot == 2) layer = _fgLayer3;
+							_fgSlotUsed = _slot;
 							// ⚠️ 这里**不能再**写 var layer = this.owner.getLayerFromElm(e2);
 							// —— 那会把自建层覆盖回缺省层（M4u 踩过一次）。
 							// M4u：立绘坐标由剧本给（left/top），真实 [fg] 也这么写；

@@ -3496,8 +3496,21 @@ ok("layer.forceVisible(1)" in _fgb and "layer.visible = true;" not in _fgb,
    "M4t：[fg] 用 forceVisible 点亮（直赋 visible 会被只读 property 挡掉）")
 # --- M4u：三个人同时站着（三张不同的图、三套坐标、三个层） -----------------
 ok("var _fgLayer2 = void;" in _p3 and "var _fgLayer3 = void;" in _p3 and
-   _p3.count("new Layer(this.owner, null)") == 3,
+   _p3.count("new Layer(this.owner, null)") >= 3,
    "M4u：fg/fg2/fg3 各建各的层（getLayerFromElm 对 fg2/fg3 会落到同一个缺省层）")
+# --- M47：多人同屏 —— [fg] 不带 layer，所以按角色键挑层 --------------------
+ok("function _pickFgSlot(key)" in _p3 and "_fgKeys[i] == key" in _p3,
+   "M47：同角色复用原层（换表情不开新层），新角色占空层")
+ok("if(_slot == 1) layer = _fgLayer2;" in _p3 and
+   "else if(_slot == 2) layer = _fgLayer3;" in _p3,
+   "M47：挑出来的槽真的落到三个自建层上")
+ok("fgimage/合成甲/b" in _p3 and "fgimage/合成乙/a" in _p3 and
+   "function _fgSynth(kind)" in _p3,
+   "M47：合成判据（第二人 / 同角色换表情 / 第三人）走真 handler")
+ok("M47：多人同屏" in read("native/Host/test_m2h.cpp") and
+   "RunCaseRealFgMulti" in read("native/Host/test_m2h.cpp") and
+   '\\"|fgl=\\"' in read("native/Host/HostBridge.cpp"),
+   "M47：REALFGMULTI 判据 + |fgl= 诊断（三层各站着谁）")
 _fg2b = _p3.split('nm == "fg2"')[1].split('nm == "fg3"')[0]
 ok("var layer = _fgLayer2;" in _fg2b and
    "getLayerFromElm(e2)" not in _fg2b,

@@ -4327,6 +4327,124 @@ static int RunCaseRealScnSel(const char *dir) {
     return 0;
 }
 
+// ---- M47：多人同屏立绘 ---------------------------------------------------
+// `.scn` 的 [fg] 不带 layer 属性，所以真实剧本每句都进同一层、后画的把人
+// 盖掉。改成「按角色键分三层」以后，判据要能证明三件事：
+//   ① 第二个人进来占新层（不是覆盖第一个人）
+//   ② 第二个人换表情复用原层（不新开层，否则换三次表情屏幕上三张脸）
+//   ③ 第三个人占第三层
+// 真实剧本一时找不到两人同时在场的那一段（scn001 前 108 段只有 3ムラサメ），
+// 所以用合成 elm 走**真 handler**，只跳过图源。
+struct FglInfo {
+    std::vector<std::string> keys;
+    int slot = -1;
+    bool ok = false;
+};
+
+static FglInfo FglField(const char *t) {
+    FglInfo r;
+    if (!t) return r;
+    const char *p = std::strstr(t, "|fgl=");
+    if (!p) return r;
+    std::string body;
+    for (const char *q = p + 5; *q; ++q) {
+        if (*q == '|' || *q == '"') break;
+        body.push_back(*q);
+    }
+    const size_t c = body.find(",slot=");
+    std::string keys = c == std::string::npos ? body : body.substr(0, c);
+    if (c != std::string::npos) r.slot = std::atoi(body.c_str() + c + 6);
+    std::string cur;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i] == ';') {
+            r.keys.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(keys[i]);
+        }
+    }
+    r.keys.push_back(cur);
+    r.ok = r.keys.size() >= 3;
+    return r;
+}
+
+static int CountFgKeys(const FglInfo &f) {
+    int n = 0;
+    for (size_t i = 0; i < f.keys.size(); ++i)
+        if (!f.keys[i].empty()) ++n;
+    return n;
+}
+
+// ---- M47 判据：多人同屏 ---------------------------------------------------
+static int RunCaseRealFgMulti(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALFGMULTI fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALFGMULTI fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALFGMULTI fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALFGMULTI scenario probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+
+    // 播几段，让第一个人站上来。
+    for (int i = 0; i < 6; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    FglInfo base = FglField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI base: %s\n", GalBoxTJS2LastTap());
+    if (!base.ok) return Fail("REALFGMULTI: no |fgl= in the diagnostic string", NULL);
+    const int baseN = CountFgKeys(base);
+    if (baseN != 1)
+        return Fail("REALFGMULTI: after opening the scenario exactly one sprite "
+                    "should stand on screen",
+                    NULL);
+
+    // ① 第二个人进来
+    GalBoxTJS2TapAt(-136.0, -1.0);  // pick=135 → fgsyn0
+    FglInfo two = FglField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI after second: %s\n", GalBoxTJS2LastTap());
+    if (CountFgKeys(two) != 2)
+        return Fail("REALFGMULTI: the second character did not take a new layer "
+                    "(the first one got overwritten)",
+                    NULL);
+    if (two.slot != 1)
+        return Fail("REALFGMULTI: the second character was not placed on slot 1",
+                    NULL);
+
+    // ② 第二个人换表情 —— 必须复用同一层
+    GalBoxTJS2TapAt(-137.0, -1.0);  // pick=136 → fgsyn1（合成甲/b，同角色换表情）
+    FglInfo face = FglField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI after face change: %s\n",
+                GalBoxTJS2LastTap());
+    if (CountFgKeys(face) != 2)
+        return Fail("REALFGMULTI: changing the second character's expression "
+                    "opened another layer",
+                    NULL);
+    if (face.slot != 1)
+        return Fail("REALFGMULTI: the expression change did not reuse slot 1", NULL);
+
+    // ③ 第三个人
+    GalBoxTJS2TapAt(-138.0, -1.0);  // pick=137 → fgsyn2（合成乙/a，第三个角色）
+    FglInfo three = FglField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALFGMULTI after third: %s\n", GalBoxTJS2LastTap());
+    if (CountFgKeys(three) != 3)
+        return Fail("REALFGMULTI: the third character did not take slot 2", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALFGMULTI verdict: three roles -> three layers, "
+                "expression change reused its own layer\n");
+    return 0;
+}
+
 // ---- M31：剧情菜单里的三个存档槽 ------------------------------------------
 // M25 的槽 1/2 只在标题页可达。这里按玩家顺序操作：
 //   存槽 1 → 往下播 → 存槽 2 → 再播 → 读槽 2 → 读槽 1
@@ -7015,6 +7133,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealRestore(wire) != 0) return 3;
         if (RunCaseRealHistJump(wire) != 0) return 3;
         if (RunCaseRealVisited(wire) != 0) return 3;
+        if (RunCaseRealFgMulti(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;

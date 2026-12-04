@@ -2965,6 +2965,23 @@ public:
         TJS_END_NATIVE_METHOD_DECL(restoreBgmName)
 
         // M44：立绘同样「存档那一刻是谁站在那」。
+        // M47：多人同屏要知道「这张立绘属于谁」。`fgimage/３ムラサメ/ムラサメa`
+        // 的角色键是 `fgimage/３ムラサメ` —— 同一角色的换表情必须复用同一层，
+        // 否则每句换表情都会开一层，屏幕上最后剩三张脸。
+        TJS_BEGIN_NATIVE_METHOD_DECL(fgCharKey)
+        {
+            std::string out;
+            if (numparams >= 1) {
+                ttstr v(*param[0]);
+                const std::string st = WideToUtf8(v.c_str());
+                const size_t p = st.rfind('/');
+                out = (p == std::string::npos) ? st : st.substr(0, p);
+            }
+            if (result) *result = tTJSVariant(Utf8ToWide(out.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(fgCharKey)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(noteFgShown)
         {
             if (numparams >= 1) {
@@ -4250,7 +4267,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  var _tm = kag.mainConductor._tapChoice;"
             "  if(typeof _tm == \"String\" && _tm != \"\" && _tm.length > 3"
             "     && (_tm.substring(0, 3) == \"mnu\" || _tm.substring(0, 4) == \"hist\""
-            "         || _tm.substring(0, 4) == \"slot\" || _tm.substring(0, 3) == \"set\")) {"
+            "         || _tm.substring(0, 4) == \"slot\" || _tm.substring(0, 3) == \"set\""
+            "         || _tm.substring(0, 5) == \"fgsyn\")) {"
             "   kag.mainConductor._tapChoice = \"\";"
             "   kag.mainConductor._menuTap(_tm);"
             "   menupicked = 1;"
@@ -4427,6 +4445,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " catch(ebgm) { global.__galbox_tap += \"|bgms=?\"; }\n"
             " try { global.__galbox_tap += \"|fgs=\" + kag.mainConductor._lastFgShown; }"
             " catch(efgs) { global.__galbox_tap += \"|fgs=?\"; }\n"
+            // M47：三层各站着谁（空=没人）。多人同屏的判据就看这里有两个不同值。
+            " try {\n"
+            "  var _fk = kag.mainConductor._fgKeys;\n"
+            "  if(_fk === void) global.__galbox_tap += \"|fgl=\";\n"
+            "  else global.__galbox_tap += \"|fgl=\" + _fk[0] + \";\" + _fk[1] + \";\" + _fk[2]\n"
+            "   + \",slot=\" + kag.mainConductor._fgSlotUsed;\n"
+            " } catch(efgl) { global.__galbox_tap += \"|fgl=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"
