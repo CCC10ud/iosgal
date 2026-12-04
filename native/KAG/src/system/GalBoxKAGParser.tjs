@@ -425,6 +425,8 @@ class KAGParser
 	var _setRowH = 44;
 	var _fontSize = 24;
 	var _setGapIdx = 1;
+	// M41：快进被「未读剧情」拦下的次数
+	var _fastStopped = 0;
 	// M40：快速存读档（专用槽 9）。只记次数与光标，不弹面板。
 	var _quickSaves = 0;
 	var _quickLoads = 0;
@@ -1724,6 +1726,8 @@ class KAGParser
 		if(tag == "histup") return _histScrollBy(1);
 		if(tag == "histdown") return _histScrollBy(-1);
 		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
+		// M41：测试用 —— 把整本标成已读（模拟二周目）。不弹面板、不动游标。
+		if(tag == "mnuall") { try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {} return 1; }
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -1808,6 +1812,12 @@ class KAGParser
 			if(pick == 126)
 			{
 				_tapChoice = "mnu7";
+				return 1;
+			}
+			// M41：132 = 标记整本已读（测试/二周目模拟）
+			if(pick == 132)
+			{
+				_tapChoice = "mnuall";
 				return 1;
 			}
 			// M40：130 = 快速存档，131 = 快速读档（菜单第 6/7 行）
@@ -3102,12 +3112,32 @@ class KAGParser
 	function _scnSegPlay()
 	{
 		if(_scnActive != 1) return 0;
+		// M41：快进只跳过读过的部分。原版 Ctrl 遇到新剧情会自己停 ——
+		// 否则一路按下去整本剧本就被吞了，玩家根本不知道自己错过了什么。
+		if(_fastOn == 1)
+		{
+			var nu = -1;
+			try { nu = GalBoxVisual.nextUnreadNode(); }
+			catch(eNU) { _scnSegErr = "nu:" + eNU.message; nu = -1; }
+			if(nu >= 0)
+			{
+				_fastOn = 0;
+				_fastStopped++;
+				try { global.__galboxAutoAdvance = 0; } catch(eNU2) {}
+				return 0;
+			}
+		}
 		var n = -1;
 		try { n = GalBoxVisual.loadScnScriptSeg(1); }
 		catch(eSeg) { _scnSegErr = "" + eSeg.message; return -1; }
 		if(n > 0)
 		{
 			_scnSegCalls++;
+			if(_fastOn != 1)
+			{
+				try { GalBoxVisual.markVisitedTo(GalBoxVisual.scnSegCursor()); }
+				catch(eMK) {}
+			}
 			try { kag.process("__scn_seg.ks"); }
 			catch(eSeg2) { _scnSegErr = "" + eSeg2.message; return -1; }
 		}

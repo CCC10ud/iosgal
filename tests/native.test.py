@@ -4293,6 +4293,16 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M41：快进只跳已读（原版 Ctrl 语义） ----------------------------
+ok("nextUnreadNode" in _h11 and "markVisitedTo" in _h11,
+   "M41：宿主记录已读并按节点下标回答「游标之后第一句没读过的对白」")
+ok("_fastOn != 1) break" in _h11,
+   "M41：快进循环每轮重读 _fastOn —— 否则分段撞到未读关了标志、外层还在吞")
+ok("_fastStopped" in kagparser_shim and "GalBoxVisual.nextUnreadNode()" in kagparser_shim,
+   "M41：分段播放前先问未读，撞上就自己停快进")
+ok("RunCaseRealUnread" in _i9_cpp and "REALUNREAD" in _i9_cpp,
+   "M41：判据 REALUNREAD 证明快进跳过已读、停在新剧情")
+
 # ---- M40：快速存/读档 ------------------------------------------------
 ok('"快速存档"' in kagparser_shim and '"快速读档"' in kagparser_shim,
    "M40：菜单里有「快速存档 / 快速读档」两行")

@@ -277,6 +277,9 @@ unsigned int gPimgBlocksUsed = 0;
 unsigned int gBgPimgTries = 0;
 unsigned int gBgPimgHits = 0;
 std::string gLastBgPimg;
+// M41：已读记录（按节点下标）。原版 Ctrl 只跳过读过的部分 —— 这条是
+// 「快进不再替玩家吞新剧情」的唯一依据。只在本次会话内有效（不落盘）。
+static std::vector<bool> gScnVisited;
 std::string gLastImageError;
 // M4y：剧情入口。`[sceneplay]` 把一份 .scn 交给 C++ 翻成 KAG 文本，
 // 落成 __scn_play.ks 再由 KAG 自己执行；这几个是它的观测面。
@@ -1944,6 +1947,7 @@ static bool LoadScnIntoCache(const std::string &storage) {
         // M14：整本留一份（__scn_play.ks 仍是完整的，判据和历史路径都靠它），
         // 同时把节点缓存下来供分段进料用。
         gScnNodes = r.script.nodes;
+        gScnVisited.assign(gScnNodes.size(), false);
         gScnLabels.clear();
         for (auto &kv : r.script.labels) gScnLabels[kv.first] = (size_t)kv.second;
         gScnCursor = 0;
@@ -2501,6 +2505,7 @@ public:
                 return TJS_S_OK;
             }
             gScnNodes = sc.nodes;
+            gScnVisited.assign(gScnNodes.size(), false);
             gScnLabels.clear();
             for (auto &kv : sc.labels) gScnLabels[kv.first] = (size_t)kv.second;
             gScnCursor = 0;
@@ -2692,6 +2697,38 @@ public:
 
         // M38：自动模式的节拍。宿主没有自己的时钟，用 steady_clock 的毫秒，
         // 单调递增、不受玩家改系统时间影响。
+        // M41：游标之后第一句对白是不是没读过。快进用它决定「该不该停」。
+        TJS_BEGIN_NATIVE_METHOD_DECL(nextUnreadNode)
+        {
+            long long out = -1;
+            for (size_t i = (size_t)(gScnCursor < 0 ? 0 : gScnCursor);
+                 i < gScnNodes.size(); ++i) {
+                if (!gScnIsLine(gScnNodes[i])) continue;
+                if (i < gScnVisited.size() && gScnVisited[i]) continue;
+                out = (long long)i;
+                break;
+            }
+            if (result) *result = tTJSVariant((tjs_int64)out);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(nextUnreadNode)
+
+        // M41：把「读到这里为止」记下来。快进时**不**调用 —— 跳过去的
+        // 不能算读过，否则下一次 Ctrl 会一路吞到底。
+        TJS_BEGIN_NATIVE_METHOD_DECL(markVisitedTo)
+        {
+            int upto = (int)(tjs_int)gScnCursor;
+            if (numparams >= 1) upto = (int)(tjs_int)(*param[0]);
+            if (gScnVisited.size() < gScnNodes.size())
+                gScnVisited.resize(gScnNodes.size(), false);
+            const size_t lim = (size_t)(upto < 0 ? 0 : upto);
+            for (size_t i = 0; i < lim && i < gScnVisited.size(); ++i)
+                gScnVisited[i] = true;
+            if (result) *result = tTJSVariant((tjs_int)((long long)lim));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(markVisitedTo)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)
         {
             const long long ms = (long long)std::chrono::duration_cast<
@@ -3856,6 +3893,21 @@ extern "C" int GalBoxTJS2TapAt(double x, double y) {
 // 「玩家不点，剧情也往前走」这件事不能靠 ExecScript 收尾的 idle pump:
 // 那条路只在「刚跑完一个脚本」时走一次，不是时钟。
 // 返回 1 表示这一拍真的推进了一句。
+// M41：宿主游标之后第一句「没读过」的对白所在节点（-1 = 都读过）。
+// 判据用它比对快进停下的位置；走 TapAt 同一条引擎，不重开上下文。
+extern "C" long long GalBoxTJS2NextUnreadNode(void) {
+    if (!gRetainedEngine) return -1;
+    tTJSVariant r;
+    try {
+        gRetainedEngine->EvalExpression(TJS_W("GalBoxVisual.nextUnreadNode()"), &r, NULL,
+                                        TJS_W("m41-next-unread"), 0);
+    } catch (...) {
+        CaptureCurrentException();
+        return -1;
+    }
+    return (long long)(tjs_int64)r;
+}
+
 extern "C" int GalBoxTJS2AutoTick(void) {
     if (!gRetainedEngine) return 0;
     // 自动拍 = 一次「虚拟点击」：先竖一个 pulse 让点击 snippet 知道这次不是
@@ -3957,6 +4009,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " var fast = (kag.mainConductor._fastOn == 1) ? 1 : 0;\n"
             " var rounds = 0;\n"
             " while(rounds < (fast == 1 ? 1600 : 1)) {\n"
+            // M41：分段那边撞到未读剧情会把 _fastOn 清回 0。这里的 fast 是
+            // 循环外算的常量，不重读就会「玩家已看见停下、剧情还在自己跑」。
+            "  if(fast == 1 && kag.mainConductor._fastOn != 1) break;\n"
             "  var b = 0;\n"
             "  while(b < (fast == 1 ? 2000 : 8) && kag.conductor.status != 0) {\n"
             "   try { kag.conductor.timerCallback(); }\n"

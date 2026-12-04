@@ -3773,7 +3773,8 @@ static int RunCaseMacro(const char *dir, const char *storage) {
 extern "C" char *GalBoxTJS2AdvanceTap(void);
 // M26：带坐标点击（负坐标 = 按序号点）与最近一次点击的返回串。
 extern "C" int GalBoxTJS2TapAt(double x, double y);
-extern "C" int GalBoxTJS2AutoTick(void);   // M38：自动模式的一拍
+extern "C" int GalBoxTJS2AutoTick(void);
+extern "C" long long GalBoxTJS2NextUnreadNode(void);   // M38：自动模式的一拍
 extern "C" const char *GalBoxTJS2LastTap(void);
 extern "C" void GalBoxTJS2SetRetainEngine(int on);
 
@@ -4526,6 +4527,10 @@ static int RunCaseRealFast(const char *dir) {
     auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
 
     for (int i = 0; i < 4; ++i) tap1();
+    // M41 起快进只跳「读过的」部分，所以先标成全部已读，模拟二周目玩家。
+    // 不能走 GalBoxTJS2ExecScript —— 那会 ReleaseRetainedEngine()，把后面
+    // 的 TapAt 全打回 0（实测 pick(122) -> 0）。走点击同一条上下文。
+    if (pick(132) != 1) return Fail("REALFAST: negative tap 132 (mark all read) failed", NULL);
     const long long segBefore = SegOf(GalBoxTJS2LastTap());
     std::printf("[m2h] REALFAST seg before fast-forward = %lld\n", segBefore);
 
@@ -4835,6 +4840,80 @@ static int RunCaseRealQuickSave(const char *dir) {
     arc.close();
     std::printf("[m2h] REALQSAVE verdict: quick save/load round-trips in one tap (%s)\n",
                 savedAt.c_str());
+    return 0;
+}
+
+// ---- M41：快进只跳已读（原版 Ctrl 语义） --------------------------------
+static int RunCaseRealUnread(const char *dir) {
+    if (!Exists(std::string(dir) + "/scn_tap_probe.tjs"))
+        return Fail("REALUNREAD fixture missing scn_tap_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the REALUNREAD fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, "first.ks", ""))
+        return Fail("cannot install the REALUNREAD fixture", NULL);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("scn_tap_probe.tjs", "1");
+    if (!j) {
+        GalBoxTJS2Uninstall();
+        arc.close();
+        return Fail("cannot run the REALUNREAD story probe", NULL);
+    }
+    GalBoxTJS2Free(j);
+    auto tap = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+    };
+    auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
+
+    // 位置的唯一可靠坐标是宿主游标（节点下标），不是 seg= —— 那是「段调用
+    // 累计次数」，快进跑一轮就能到 139，用它判位置必然误判。
+    tap(4);
+    if (pick(130) != 1) return Fail("REALUNREAD: quick save failed", NULL);
+    const long long atNode = atoll(QsField(GalBoxTJS2LastTap(), 2).c_str());
+    // 再往下读 10 段，把这一段变成「已读」
+    tap(10);
+    if (pick(130) != 1) return Fail("REALUNREAD: second quick save failed", NULL);
+    const long long readNode = atoll(QsField(GalBoxTJS2LastTap(), 2).c_str());
+    std::printf("[m2h] REALUNREAD read %lld -> %lld (nodes)\n", atNode, readNode);
+    if (readNode <= atNode)
+        return Fail("REALUNREAD: the ten taps did not move the cursor at all", NULL);
+
+    // 快读回到 atNode，再点一次「快进」——已读的部分应该被跳过，
+    // 但到 readNode 之后就是没看过的剧情，必须停下。
+    if (pick(131) != 1) return Fail("REALUNREAD: quick load failed", NULL);
+    // 快进前先问宿主：游标之后第一句「没读过」的对白在哪个节点。
+    // 快进该停在这个 node 所在的段里 —— 停早了说明它没跳过已读部分，
+    // 停晚了说明它把新剧情也吞了。
+    const long long unread = GalBoxTJS2NextUnreadNode();
+    std::printf("[m2h] REALUNREAD first unread line at node %lld\n", unread);
+    if (unread < 0)
+        return Fail("REALUNREAD: the host reports no unread line at all — the "
+                    "visited tracker is empty", NULL);
+    if (pick(122) != 1) return Fail("REALUNREAD: could not arm fast-forward", NULL);
+    const std::string fastAfter = FastFlagOf(GalBoxTJS2LastTap());
+    if (fastAfter != "0")
+        return Fail("REALUNREAD: fast-forward ran straight through unread text — "
+                    "a player holding Ctrl would swallow the whole scenario", NULL);
+
+    // 只为读当前位置，再快存一次（本 case 跑完就结束，槽 9 无所谓）。
+    if (pick(130) != 1) return Fail("REALUNREAD: probe save failed", NULL);
+    const long long nodeAfter = atoll(QsField(GalBoxTJS2LastTap(), 2).c_str());
+    std::printf("[m2h] REALUNREAD after arming+one tap: node=%lld fast=%s\n",
+                nodeAfter, fastAfter.c_str());
+    if (nodeAfter <= atNode)
+        return Fail("REALUNREAD: fast-forward did not even leave the saved point", NULL);
+    if (nodeAfter > unread + 40)
+        return Fail("REALUNREAD: fast-forward overshot the first unread line — it should "
+                    "halt on it, not run past it", NULL);
+
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    std::printf("[m2h] REALUNREAD verdict: fast-forward skips re-read text and stops "
+                "at the first unread line (%lld -> %lld, read to %lld)\n",
+                atNode, nodeAfter, readNode);
     return 0;
 }
 
@@ -6620,6 +6699,7 @@ int main(int argc, char **argv) {
         if (RunCaseRealAuto(wire) != 0) return 3;
         if (RunCaseRealSet(wire) != 0) return 3;
         if (RunCaseRealQuickSave(wire) != 0) return 3;
+        if (RunCaseRealUnread(wire) != 0) return 3;
         if (RunCaseRealScnSel(wire) != 0) return 3;
         if (RunCaseRealScnB(wire) != 0) return 3;
         if (RunCaseRealScnC(wire) != 0) return 3;
