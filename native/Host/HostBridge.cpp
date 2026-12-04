@@ -4637,3 +4637,87 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
     out += "}";
     return DupString(out.c_str());
 }
+
+// ---- M51：把引擎报错翻成人话 -------------------------------------------
+// 启动器最常见的失败不是「跑不动」，而是「跑不动但不知道为什么」。玩家导
+// 入一个包，看到 `Member "MenuItem" does not exist` 只会卸载。这里把它归
+// 成有限的几类，每类给一句中文结论 + 一句下一步该干嘛。
+//
+// 输入只取 error（必给）与 where/fatalBlock（可空，脚本位置）。输出是给
+// UI 直接显示的 JSON，不含内部实现细节 —— 玩家看得懂，我们也能据此统计
+// 「哪个包卡在哪一类」。
+extern "C" char *GalBoxTJS2Diagnose(const char *error, const char *where) {
+    const std::string err = error ? error : "";
+    const std::string loc = where ? where : "";
+    std::string code = "ok";
+    std::string friendly = "没有错误";
+    std::string hint;
+
+    auto Has = [](const std::string &s, const char *k) {
+        return s.find(k) != std::string::npos;
+    };
+
+    if (err.empty()) {
+        // 保持 ok
+    } else if (Has(err, "Member \"") && Has(err, "does not exist")) {
+        // 只认第一种写法：Member "X" does not exist
+        std::string name;
+        const std::string key = "Member \"";
+        const std::size_t p = err.find(key);
+        if (p != std::string::npos) {
+            const std::size_t b = p + key.size();
+            const std::size_t q = err.find('"', b);
+            if (q != std::string::npos) name = err.substr(b, q - b);
+        }
+        code = "missing-native-class";
+        friendly = name.empty()
+                       ? "这个游戏用到了我们还没实现的吉里吉里内部功能"
+                       : "这个游戏用到了我们还没实现的功能：" + name;
+        hint = loc.empty() ? "可以换个包先玩；我们按出现频次补。"
+                           : ("出问题的脚本：" + loc);
+    } else if (Has(err, "cannot open entry script")) {
+        code = "no-entry";
+        friendly = "包里找不到启动脚本";
+        hint = "正常的吉里吉里包根目录应该有 startup.tjs，请确认导入的是完整的游戏本体。";
+    } else if (Has(err, "script not found") || Has(err, "cannot find") ||
+               Has(err, "storage not found") || Has(err, "not found")) {
+        code = "missing-script";
+        friendly = "包里缺一个脚本文件";
+        hint = loc.empty() ? "包可能不完整，或只导出了一部分资源。"
+                           : ("缺的是：" + loc);
+    } else if (Has(err, "construction threw @") || Has(err, "tTJS construction threw")) {
+        code = "engine-init";
+        friendly = "引擎没起来（初始化阶段就失败了）";
+        hint = "换一个包对照一下：如果所有包都这样，是播放器的问题；只有这个包，是包的问题。";
+    } else if (Has(err, "syntax error") || Has(err, "Syntax error") ||
+               Has(err, "parse error")) {
+        code = "script-syntax";
+        friendly = "脚本语法解析失败";
+        hint = "这个包可能被改坏了，或者用的不是标准吉里吉里脚本。";
+    } else if (Has(err, "cannot open") || Has(err, "cannot read")) {
+        code = "missing-resource";
+        friendly = "包里缺一个资源文件";
+        hint = loc.empty() ? "资源可能被删减过。" : ("缺的是：" + loc);
+    } else if (Has(err, "Runtime error") && Has(err, "Null")) {
+        code = "null-reference";
+        friendly = "脚本用到了空对象";
+        hint = "多见于这个包依赖的系统脚本没跑起来。";
+    } else {
+        code = "unknown";
+        friendly = "这个包没能跑起来";
+        hint = "把这句话下面那行原文反馈给我们，可以加快定位。";
+    }
+
+    std::string out = "{\"ok\":true,\"code\":\"";
+    out += JsonEscape(code.c_str());
+    out += "\",\"friendly\":\"";
+    out += JsonEscape(friendly.c_str());
+    out += "\",\"hint\":\"";
+    out += JsonEscape(hint.c_str());
+    out += "\",\"where\":\"";
+    out += JsonEscape(loc.c_str());
+    out += "\",\"raw\":\"";
+    out += JsonEscape(err.c_str());
+    out += "\"}";
+    return DupString(out.c_str());
+}

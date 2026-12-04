@@ -4639,6 +4639,60 @@ static int RunCaseRealGame3(const char *base) {
     return 0;
 }
 
+// ---- M51 判据：报错翻人话 ---------------------------------------------
+// 纯函数，不需要引擎。重点是**分类不能串**：缺原生类和缺文件是两种病，
+// 玩家看到的下一步也不同；空错误必须回 ok，否则正常包也会弹提示。
+extern "C" char *GalBoxTJS2Diagnose(const char *error, const char *where);
+
+static int DiagCode(const char *err, const char *where, std::string *friendly,
+                    std::string *code) {
+    char *j = GalBoxTJS2Diagnose(err, where);
+    if (!j) return 1;
+    *code = StrField(j, "code");
+    if (friendly) *friendly = StrField(j, "friendly");
+    GalBoxTJS2Free(j);
+    return 0;
+}
+
+static int RunCaseDiag(void) {
+    std::string code, friendly;
+
+    if (DiagCode(NULL, NULL, &friendly, &code)) return Fail("DIAG returned null", NULL);
+    if (code != "ok") return Fail("DIAG: clean run must be ok", NULL);
+
+    if (DiagCode("Member \"MenuItem\" does not exist",
+                 "system_polyfill/MenuItem_stub.tjs:29", &friendly, &code))
+        return Fail("DIAG returned null", NULL);
+    std::printf("[m2h] DIAG class: %s / %s\n", code.c_str(), friendly.c_str());
+    if (code != "missing-native-class")
+        return Fail("DIAG: missing native class was not classified", NULL);
+    if (friendly.find("MenuItem") == std::string::npos)
+        return Fail("DIAG: the class name never reached the player", NULL);
+
+    if (DiagCode("cannot open entry script", NULL, &friendly, &code))
+        return Fail("DIAG returned null", NULL);
+    if (code != "no-entry")
+        return Fail("DIAG: missing startup.tjs was not classified", NULL);
+
+    if (DiagCode("script not found: system/Initialize.tjs", NULL, &friendly, &code))
+        return Fail("DIAG returned null", NULL);
+    if (code != "missing-script")
+        return Fail("DIAG: missing script was not classified", NULL);
+
+    if (DiagCode("tTJS construction threw @register", NULL, &friendly, &code))
+        return Fail("DIAG returned null", NULL);
+    if (code != "engine-init")
+        return Fail("DIAG: engine init failure was not classified", NULL);
+
+    if (DiagCode("something nobody has seen before", NULL, &friendly, &code))
+        return Fail("DIAG returned null", NULL);
+    if (code != "unknown")
+        return Fail("DIAG: unknown error must stay unknown (never silently ok)", NULL);
+
+    std::printf("[m2h] DIAG verdict: 5 kinds classified, clean run stays ok\n");
+    return 0;
+}
+
 // ---- 启动器：跑任意第三方 Kirikiri 工程 -------------------------------
 // 这一条不属于任何里程碑，它是「能不能跑别人家游戏」的直接探针：
 // 指一个游戏目录（或解包后的 xp3 目录），装上、跑 startup.tjs，
@@ -7448,6 +7502,11 @@ int main(int argc, char **argv) {
         if (RunCaseRealScnC(wire) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
+    }
+    if (std::strcmp(which, "DIAG") == 0) {
+        const int rc = RunCaseDiag();
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
     }
     if (std::strcmp(which, "REALGAME3") == 0) {
         const int rc = RunCaseRealGame3(storage);

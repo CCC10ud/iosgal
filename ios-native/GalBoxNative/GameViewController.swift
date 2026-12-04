@@ -429,6 +429,12 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
                 var why = r["fatalException"] as? String ?? ""
                 if why.isEmpty { why = r["fatal"] as? String ?? "" }
                 if why.isEmpty { why = r["lastScriptError"] as? String ?? "" }
+                // M51：失败先说人话，原文只用作兜底。
+                if let diag = r["diagnosis"] as? [String: Any],
+                   let friendly = diag["friendly"] as? String,
+                   !friendly.isEmpty {
+                    why = friendly
+                }
                 if why.count > 34 { why = String(why.prefix(34)) + "…" }
                 var msg = "KAG 初始化：autoPath \(paths) · 脚本 \(scripts) · notice \(notices) · tick \(ticks)"
                 if locked { msg += " · 正则✓" }

@@ -117,6 +117,12 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
     if (!GalBoxTJS2Install(&gArchive, [storage UTF8String], [bundle UTF8String])) {
         // 宿主装不上不影响旧的 .ks 路径，但要在 UI 可查。
         SetError("TJS2 宿主安装失败（.ks 路径仍可用）");
+    } else {
+        // M50：启动器口径 —— 一套运行时跑所有包。游戏自带的 system/、
+        // system_polyfill/、startup.tjs 一侓不参与（它们依赖吉里吉里原生
+        // 类面，逐类补齐是无底洞），剧本/图片/音频/根目录 Config.tjs 仍是
+        // 游戏自己的。见 native/Host/HostStreams.cpp 的 IsSystemPath。
+        GalBoxTJS2SetIgnoreGameSystem(1);
     }
 #endif
     // Now that the archive answers read(), arm the mixer against it.
@@ -559,6 +565,43 @@ static std::string lowerAscii(std::string s) {
 #endif
 }
 
+// M51：把引擎的原始报错翻成玩家看得懂的一句话。失败时 UI 只显示 friendly，
+// 原文收进详情（点开才看），不要一上来糊一屏 TJS 堆栈。
++ (NSDictionary<NSString *, id> *)diagnoseError:(nullable NSString *)error
+                                          where:(nullable NSString *)where {
+#if defined(GALBOX_HAS_TJS2)
+    char *json = GalBoxTJS2Diagnose(error.UTF8String, where.UTF8String);
+    if (!json) return @{@"code": @"unknown", @"friendly": @"这个包没能跑起来"};
+    NSString *text = [NSString stringWithUTF8String:json] ?: @"";
+    GalBoxTJS2Free(json);
+    id parsed = [NSJSONSerialization JSONObjectWithData:
+                     [text dataUsingEncoding:NSUTF8StringEncoding]
+                                                 options:0
+                                                   error:nil];
+    return [parsed isKindOfClass:[NSDictionary class]]
+               ? parsed
+               : @{@"code": @"unknown", @"friendly": text};
+#else
+    return @{@"code": @"unknown", @"friendly": @"本包未链接 TJS2"};
+#endif
+}
+
+// M50：兼容模式开关。默认开（启动器口径），留一个口子给「跑原生 system/」
+// 的调试场景——关掉就能看到游戏自己的 polyfill 在缺哪个原生类上炸。
++ (void)tjs2SetIgnoreGameSystem:(BOOL)on {
+#if defined(GALBOX_HAS_TJS2)
+    GalBoxTJS2SetIgnoreGameSystem(on ? 1 : 0);
+#endif
+}
+
++ (BOOL)tjs2IgnoreGameSystem {
+#if defined(GALBOX_HAS_TJS2)
+    return GalBoxTJS2IgnoreGameSystem() ? YES : NO;
+#else
+    return NO;
+#endif
+}
+
 + (void)tjs2SetRetainEngine:(BOOL)on {
 #if defined(GALBOX_HAS_TJS2)
     GalBoxTJS2SetRetainEngine(on ? 1 : 0);
@@ -619,6 +662,11 @@ static std::string lowerAscii(std::string s) {
     }
     NSMutableDictionary *out = [NSMutableDictionary dictionaryWithDictionary:parsed];
     out[@"entryFile"] = entry;
+    // M51：失败就当场翻人话，免得 UI 层各自解释一遍。
+    if (![parsed[@"ok"] boolValue]) {
+        out[@"diagnosis"] = [self diagnoseError:parsed[@"error"]
+                                         where:parsed[@"fatalBlock"]];
+    }
     return out;
 #else
     return @{@"ok": @NO, @"reason": @"本包未链接 iOS TJS2（GALBOX_HAS_TJS2 未定义）"};

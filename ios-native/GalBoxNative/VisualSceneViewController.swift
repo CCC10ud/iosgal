@@ -129,7 +129,15 @@ final class VisualSceneViewController: UIViewController {
 
     private func applyKAG(_ result: [String: Any], prefix: String) {
         if (result["ok"] as? Bool) != true {
-            status.text = "KAG \(prefix)失败：\((result["reason"] as? String) ?? (result["error"] as? String) ?? "未知")"
+            // M51：优先显示人话（「这个游戏用到了我们还没实现的功能：X」），
+            // 原始报错留在详情里，不再直接糊给玩家。
+            var friendly = ""
+            if let diag = result["diagnosis"] as? [String: Any],
+               let f = diag["friendly"] as? String {
+                friendly = f
+            }
+            let raw = (result["reason"] as? String) ?? (result["error"] as? String) ?? "未知"
+            status.text = "KAG \(prefix)失败：\(friendly.isEmpty ? raw : friendly)"
         }
         if let live = GBEngineBridge.visualSnapshotJSON(),
            let scene = VisualScene.decode(live) {

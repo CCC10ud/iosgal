@@ -97,6 +97,17 @@ NS_ASSUME_NONNULL_BEGIN
 // M3m: keep the TJS2 engine alive after tjs2ExecStartup so the player can
 // advance the scenario with taps. Must be turned off (or the engine is
 // released) before the package is closed; the engine is per-process state.
+// M50：一套运行时跑所有包。默认开——游戏自带的 system/ 与 startup.tjs
+// 不参与，剧本/资源仍读游戏包。关掉只在排查「它崩在哪个原生类上」时用。
+// M51：error/where → {code, friendly, hint, where, raw}。code 是稳定枚举
+// （missing-native-class / no-entry / missing-script / engine-init /
+// script-syntax / missing-resource / null-reference / unknown / ok），
+// UI 按 code 决定给不给「换个包」的建议，别按 friendly 文案匹配。
++ (NSDictionary<NSString *, id> *)diagnoseError:(nullable NSString *)error
+                                          where:(nullable NSString *)where
+    NS_SWIFT_NAME(diagnose(error:where:));
++ (void)tjs2SetIgnoreGameSystem:(BOOL)on NS_SWIFT_NAME(tjs2SetIgnoreGameSystem(_:));
++ (BOOL)tjs2IgnoreGameSystem NS_SWIFT_NAME(tjs2IgnoreGameSystem());
 + (void)tjs2SetRetainEngine:(BOOL)on NS_SWIFT_NAME(tjs2SetRetainEngine(_:));
 
 // M3m: one player tap on the KAG playback path. Advances the same retained
