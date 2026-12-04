@@ -4293,6 +4293,14 @@ ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_sh
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
 
+# ---- M43：读档后把 BGM 也接回来 ------------------------------------
+ok("noteBgmShown" in _h11 and "restoreBgmName" in _h11 and "ScnSlotMetaLine" in _h11,
+   "M43：meta 扩展到第 5 行（BGM），旧档取不到就返回空串")
+ok("_restoreBgmAppl" in kagparser_shim and "_lastBgmShown" in kagparser_shim,
+   "M43：bgm/stopbgm 都记账，读档按存档那首重新 play")
+ok("bgm at save time" in _i9_cpp,
+   "M43：REALRESTORE 追加断言 —— 存档时在放歌、读档不能静音")
+
 # ---- M42：读档后把背景重新支起来 ------------------------------------
 ok("noteBgShown" in _h11 and "restoreBgName" in _h11 and "ScnSlotMetaBg" in _h11,
    "M42：存档写「那一刻的背景」，读档再问回来")

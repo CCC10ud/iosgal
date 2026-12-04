@@ -4856,6 +4856,18 @@ static std::string BgsField(const char *t) {
     return cur;
 }
 
+static std::string BgmsField(const char *t) {
+    if (!t) return std::string();
+    const char *p = std::strstr(t, "|bgms=");
+    if (!p) return std::string();
+    std::string cur;
+    for (const char *q = p + 6; *q; ++q) {
+        if (*q == '|' || *q == '"') break;
+        cur.push_back(*q);
+    }
+    return cur;
+}
+
 static std::string RsField(const char *t, int idx) {
     if (!t) return std::string();
     const char *p = std::strstr(t, "|rs=");
@@ -4907,6 +4919,9 @@ static int RunCaseRealRestore(const char *dir) {
         return Fail("REALRESTORE: the story never put a background on screen", NULL);
     std::printf("[m2h] REALRESTORE background at save time = %s\n", bgA.c_str());
 
+    const std::string bgmAtSave = BgmsField(GalBoxTJS2LastTap());
+    std::printf("[m2h] REALRESTORE bgm at save time = %s\n",
+                bgmAtSave.empty() ? "(silent)" : bgmAtSave.c_str());
     if (pick(130) != 1) return Fail("REALRESTORE: quick save failed", NULL);
     // 往后读，等背景换掉 —— 这样「读档回来」才和「留在原地」有区别
     std::string bgB = bgA;
@@ -4927,6 +4942,18 @@ static int RunCaseRealRestore(const char *dir) {
         return Fail("REALRESTORE: loading a save never re-applied the background — "
                     "the player stares at a black screen until the next [bg]", NULL);
     // 恢复的必须是「存档那一刻」那张（bgA），不是读档前屏幕上那张（bgB）。
+    // M43：存档时在放 BGM 的话，读档后必须重新放起来。
+    if (!bgmAtSave.empty()) {
+        const std::string bgmAppl = RsField(GalBoxTJS2LastTap(), 2);
+        const std::string bgmRestored = RsField(GalBoxTJS2LastTap(), 3);
+        std::printf("[m2h] REALRESTORE bgm after load: applied=%s restored=%s\n",
+                    bgmAppl.c_str(), bgmRestored.c_str());
+        if (atoll(bgmAppl.c_str()) < 1)
+            return Fail("REALRESTORE: the save was made while music was playing but loading "
+                        "left the game silent", NULL);
+        if (bgmRestored != bgmAtSave)
+            return Fail("REALRESTORE: loading restarted the wrong track", NULL);
+    }
     if (rsStorage != bgA)
         return Fail("REALRESTORE: loading repainted the wrong background — it used the "
                     "one that happened to be on screen before the load, not the saved one",

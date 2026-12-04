@@ -332,6 +332,7 @@ std::string gLastSlotMeta;            // M37：最近一次写 meta 的「时间
 // M42：屏幕上现在这张背景的 storage。存档时写进 meta，读档时再画回去 ——
 // 否则读档后玩家盯着一块黑，直到剧本下一次 [bg]。
 std::string gBgShown;
+std::string gBgmShown;
 std::string gRestoreBgName;
 long long gTransReports = 0;   // M22：下发给平台的转场次数
 int gBackdropGid = -1;                // M24：对话框底板层的 gid（一次性建立）
@@ -1483,14 +1484,15 @@ static std::string gScnPlayedLine(int want) {
 static bool ReadStorageBytes(const std::string &storage,
                              std::vector<unsigned char> &out,
                              std::string &err);
-static std::string ScnSlotMetaBg(int slot) {
+// M42/M43：meta 第 idx 行（0 起）。旧档只有 3 行，取不到就返回空串。
+static std::string ScnSlotMetaLine(int slot, int idx) {
     std::vector<unsigned char> raw;
     std::string err;
     if (!ReadStorageBytes(ScnSlotMetaFile(slot), raw, err) || raw.empty())
         return std::string();
     const std::string text(raw.begin(), raw.end());
     size_t pos = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < idx; ++i) {
         pos = text.find('\n', pos);
         if (pos == std::string::npos) return std::string();
         ++pos;
@@ -1499,6 +1501,9 @@ static std::string ScnSlotMetaBg(int slot) {
     if (e == std::string::npos) return text.substr(pos);
     return text.substr(pos, e - pos);
 }
+
+static std::string ScnSlotMetaBg(int slot) { return ScnSlotMetaLine(slot, 3); }
+static std::string ScnSlotMetaBgm(int slot) { return ScnSlotMetaLine(slot, 4); }
 
 static void ScnSlotMetaParts(int slot, std::string &stamp, std::string &line) {
     stamp.clear();
@@ -2646,7 +2651,7 @@ public:
                 if (lines > 0) tail = gScnPlayedLine(lines - 1);
                 const std::string meta = ScnNowStamp() + "\n" + tail + "\n" +
                                          std::to_string((long long)gScnCursor) + "\n" +
-                                         gBgShown + "\n";
+                                         gBgShown + "\n" + gBgmShown + "\n";
                 galbox::host::WriteTextStorage(ScnSlotMetaFile(slot), meta);
                 gLastSlotMeta = ScnNowStamp() + "|" + tail;
             }
@@ -2774,6 +2779,28 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(restoreBgName)
+
+        // M43：BGM 同样「存档那一刻在放哪首」。
+        TJS_BEGIN_NATIVE_METHOD_DECL(noteBgmShown)
+        {
+            if (numparams >= 1) {
+                ttstr v(*param[0]);
+                gBgmShown = WideToUtf8(v.c_str());
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(noteBgmShown)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(restoreBgmName)
+        {
+            int slot = 0;
+            if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            if (result)
+                *result = tTJSVariant(Utf8ToWide(ScnSlotMetaBgm(slot).c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(restoreBgmName)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(nowMs)
         {
@@ -4158,12 +4185,16 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // M40：快速存读档（次数/次数/光标）
             "  + \"|rs=\" + kag.mainConductor._restoreBgAppl"
             "  + \",\" + kag.mainConductor._restoreBgStorage"
+            "  + \",\" + kag.mainConductor._restoreBgmAppl"
+            "  + \",\" + kag.mainConductor._restoreBgmStorage"
             "  + \"|qs=\" + kag.mainConductor._quickSaves"
             "  + \",\" + kag.mainConductor._quickLoads"
             "  + \",\" + kag.mainConductor._quickCursor;\n"
             // M42：当前真正画在屏幕上的背景（读档判据要拿它比对）
             " try { global.__galbox_tap += \"|bgs=\" + kag.mainConductor._lastBgShown; }"
             " catch(ebgs) { global.__galbox_tap += \"|bgs=?\"; }\n"
+            " try { global.__galbox_tap += \"|bgms=\" + kag.mainConductor._lastBgmShown; }"
+            " catch(ebgm) { global.__galbox_tap += \"|bgms=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"
             "  var _ml = kag.fore.messages[0];\n"
