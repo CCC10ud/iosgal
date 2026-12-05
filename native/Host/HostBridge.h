@@ -72,6 +72,29 @@ void GalBoxTJS2Free(char *p);
 /* 供 UI 判断本包是否真的链接了 TJS2（无库时降级出包会返回 0）。 */
 int  GalBoxTJS2Available(void);
 
+/* ---- M50 / M51 / M53 / M55 / M57 ----------------------------------------
+   这一组是「启动器」形态才需要的能力，之前只在本文件对应的 .cpp 里定义，
+   没有出口声明 —— ObjC++ 侧要用就只能靠局部 extern，漏一个就编不过。
+   macOS runner 恢复后第一次真编 iOS 时就是这么炸的（9 个 undeclared
+   identifier）。统一在这里声明，别再散落到各调用方。 */
+
+/* M50：兼容模式 —— 游戏的 system/ 与 startup.tjs 是否让开、改用内置骨架。 */
+void GalBoxTJS2SetIgnoreGameSystem(int v);
+int  GalBoxTJS2IgnoreGameSystem(void);
+
+/* M53：per-game 隔离的目录 key（存档/已读/设置各自独立）。 */
+void GalBoxTJS2SetGameKey(const char *key);
+const char *GalBoxTJS2GameKey(void);
+
+/* M55/M57：保活引擎（不保活就无法连续点击推进）、推进一拍、自动模式一拍。
+   AdvanceTap 返回 UTF-8 JSON（malloc，调用方 Free）。 */
+void GalBoxTJS2SetRetainEngine(int on);
+char *GalBoxTJS2AdvanceTap(void);
+int  GalBoxTJS2AutoTick(void);
+
+/* M51：把裸错误正文翻成人话（8 类）。返回 UTF-8 JSON（malloc）。 */
+char *GalBoxTJS2Diagnose(const char *error, const char *where);
+
 #ifdef __cplusplus
 }
 #endif
