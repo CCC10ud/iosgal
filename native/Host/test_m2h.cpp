@@ -5099,7 +5099,9 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // 只会编译源码的话这些文件一律报语法错，整包的系统层直接缺席。
     // 夹具用的就是真包里的 bc_min.tjs（352 B，k2compat\k2compat_touchmouse.tjs）。
     if (requireByteCode) {
-        if (last.find("字节码OK") == std::string::npos)
+        const bool chainOk = last.find("链式OK") != std::string::npos;
+        const bool singleOk = last.find("字节码OK") != std::string::npos;
+        if (!chainOk && !singleOk)
             return Fail("TJS2100 bytecode script could not be executed "
                         "(fell back to source compilation and threw)", NULL);
         if (byteCodeLoads < 1)
@@ -7924,6 +7926,17 @@ int main(int argc, char **argv) {
     if (std::strcmp(which, "BC") == 0) {
         const std::string d = std::string(storage) + "/ksbc";
         if (!Exists(d)) return Fail("BC: <storage>/ksbc 不存在", NULL);
+        const int rc = RunCaseFullPlay(d.c_str(), false, false, false, false, false, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // BCCHAIN：字节码里再 execStorage 别的脚本。
+    // 真包的系统层就是这么长出来的：入口是字节码，它 exec 出来的下一个
+    // （sysscn/*.tjs）还是字节码或文本源码。只认一层字节码不够用，这条链
+    // 断在哪一层，游戏的 system 就停在哪一层。
+    if (std::strcmp(which, "BCCHAIN") == 0) {
+        const std::string d = std::string(storage) + "/ksbc2";
+        if (!Exists(d)) return Fail("BCCHAIN: <storage>/ksbc2 不存在", NULL);
         const int rc = RunCaseFullPlay(d.c_str(), false, false, false, false, false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;

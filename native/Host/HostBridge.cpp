@@ -728,6 +728,14 @@ public:
                                 bs, result, NULL, name.c_str());
                         } catch (...) {
                             isByteCode = false;
+                            // 先清掉上一次（源码编译失败）留下的诊断，否则
+                            // CaptureCurrentException 会因为「不覆盖已有的」
+                            // 把真正的字节码错误藏起来。
+                            gFatalMessage.clear();
+                            gFatalBlock.clear();
+                            gFatalLine = -1;
+                            gFatalException.clear();
+                            CaptureCurrentException();
                         }
                         // tTJSBinaryStream 是虚析构，没有文本流那套 Destruct()。
                         try { delete bs; } catch (...) {}

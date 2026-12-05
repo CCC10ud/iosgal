@@ -126,7 +126,19 @@ void tTJSByteCodeLoader::ReadDataArea( const tjs_uint8* buff, int offset, size_t
 				ch[j] = read2byte( &(buff[offset]) );
 				offset += 2;
 			}
-			StringArray.push_back( TJSMapGlobalStringMap( (const tjs_char *)&(ch[0]) ) );
+			// 字节码里的字符串是 UTF-16LE。原版（Windows）里 tjs_char 就是
+			// 2 字节的 wchar_t，所以直接把缓冲区当 tjs_char* 用是对的；但在
+			// POSIX 下 tjs_char 是 4 字节，同一个强转等于把 UTF-16 当
+			// UTF-32 读 —— 每个字符错位、还会读过缓冲区末尾。
+			//
+			// 后果不是「显示乱码」这么轻：字节码里的**成员名**也来自这张
+			// 字符串表，名字一乱，global 上就找不到对应成员，脚本一进去就是
+			// "Member ... does not exist"。这条路上所有非 ASCII 名字的
+			// 字节码都跑不了（真包里遍地都是）。
+			std::basic_string<tjs_char> widened;
+			widened.reserve(len);
+			for( int j = 0; j < len; j++ ) widened.push_back( (tjs_char)ch[j] );
+			StringArray.push_back( TJSMapGlobalStringMap( ttstr(widened.c_str()) ) );
 			offset += (len & 1) << 1;
 		}
 	}
