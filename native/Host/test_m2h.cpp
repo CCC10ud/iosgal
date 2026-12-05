@@ -4954,7 +4954,8 @@ static int RunCaseKsPlay(const char *base) {
 // 用户从「文件」App 导入的就是 .xp3 —— 等于发出去的路径没测过。
 static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
                               bool requirePicture = false,
-                              bool requireTrans = false) {
+                              bool requireTrans = false,
+                              bool requireReg = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5004,6 +5005,28 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
         // "malloc(): unaligned tcache chunk"，重跑同样的包却能过）。
         // 判定只看「有没有出句」，不看「空转多久」，所以这里收工不影响判据。
         if (lines > 0 && (taps - lastLineTap) > 300) break;
+    }
+    // 游戏自己注册标签：真包的系统层就是靠 `kag.tagHandlers["名字"] = function`
+    // 把 dialog / syspage 这类装进来的。这条通路不通，游戏自带的那 47% 标签
+    // 全部白搭。
+    //
+    // 不用宿主探针：GalBoxTJS2ExecScript 每次是一个**新引擎**，读不到剧情
+    // 上下文里的 global（实测报 Member "__reg" does not exist，那是探针本身
+    // 的问题，不是标签没注册上）。判据改在剧本里做：注册的 handler 会把
+    // global.__reg 改成 7，紧接着的 [eval] 发现不是 7 就去 execStorage 一个
+    // 不存在的脚本 → 抛 → 后面那句台词根本出不来。
+    if (requireReg) {
+        // 判据落在台词本身：剧本用 [if exp="global.__reg == 7"] 分支输出
+        // 「登録OK」或「登録NG」。注册没生效 → 走 NG 分支，这里读得到 NG。
+        // （不用宿主探针：GalBoxTJS2ExecScript 每次是新引擎，读不到剧情
+        // 上下文里的 global；也不用 [eval] 抛错 —— 实测 eval 抛了剧本照样
+        // 往下走，什么都证明不了。）
+        if (last.find("登録OK") == std::string::npos)
+            return Fail("tag registered inline (iscript) via kag.tagHandlers was "
+                        "not dispatched (scenario printed the NG branch)", NULL);
+        if (last.find("外部OK") == std::string::npos)
+            return Fail("tag registered from an external storage script "
+                        "(main/sys.tjs) via kag.tagHandlers was not dispatched", NULL);
     }
     std::printf("[fullplay] dir=%s taps=%d lines=%d\n", dir, taps, lines);
     std::printf("[fullplay] last=<%s>\n", last.c_str());
@@ -7868,6 +7891,14 @@ int main(int argc, char **argv) {
         const std::string p = std::string(storage) + "/demo-game.xp3";
         if (!Exists(p)) return Fail("XP3DEMO: <storage>/demo-game.xp3 不存在", NULL);
         const int rc = RunCaseFullPlay(p.c_str(), true, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // REG：专测「游戏自己注册标签」这条通路。
+    if (std::strcmp(which, "REG") == 0) {
+        const std::string p = std::string(storage) + "/ksreg.xp3";
+        if (!Exists(p)) return Fail("REG: <storage>/ksreg.xp3 不存在", NULL);
+        const int rc = RunCaseFullPlay(p.c_str(), true, false, false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }
