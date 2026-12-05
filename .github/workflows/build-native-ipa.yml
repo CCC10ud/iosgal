@@ -63,7 +63,11 @@ jobs:
 
   build:
     name: 在 macOS runner 上编译原生 arm64 App 并打 ipa
-    runs-on: macos-14
+    # ⚠️ 不要钉具体版本：macos-14 在 2026 年已退役，钉死会让 job 一直等不到
+    # runner（表现为 cancelled / steps=0 / runner_name 为空，看起来像代码失败，
+    # 实际是标签不存在）。用 macos-latest 跟着镜像走，版本差异交给下面的
+    # xcode-select / xcrun 自适应。
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       WANTED_XCODE: ${{ inputs.xcode }}
