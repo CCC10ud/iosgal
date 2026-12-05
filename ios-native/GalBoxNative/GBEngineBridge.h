@@ -118,6 +118,15 @@ NS_ASSUME_NONNULL_BEGIN
 // Returns {"ok":bool,"tap":"ok|1->0|tags=26|st=scenario/title.ks"}.
 + (nullable NSDictionary<NSString *, id> *)tjs2AdvanceTap NS_SWIFT_NAME(tjs2AdvanceTap());
 
+// M38：自动模式的一拍。TJS 侧自己按闸门判断要不要真的推进（不抢玩家点击），
+// 这边只负责按帧喂拍。
+// ⚠️ 实现早就在 .mm 里（M38 那一节），但一直没写进这个头文件 —— Swift 看不见，
+// VisualSceneViewController.swift:117 报
+//   type 'GBEngineBridge' has no member 'tjs2AutoTick'
+// 这是整个工程唯一的编译错误，也是 macOS runner 恢复后第一次真编上代码才
+// 暴露出来的：在此之前所有 Swift 改动都没被编译器看过。
++ (int)tjs2AutoTick NS_SWIFT_NAME(tjs2AutoTick());
+
 // Milestone 1b: run the built-in demo script (pure GalBoxVisual calls, no KAG
 // skeleton) and return {"ok":bool,"snapshot":json,"reason":string}. Works even
 // when no package is open, so the renderer has real data to draw.
