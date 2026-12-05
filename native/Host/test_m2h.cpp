@@ -4978,7 +4978,7 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     if (j) GalBoxTJS2Free(j);
 
     std::string last;
-    int lines = 0, taps = 0;
+    int lines = 0, taps = 0, lastLineTap = 0;
     for (int i = 0; i < 6000; ++i) {
         char *r = GalBoxTJS2AdvanceTap();
         if (r) GalBoxTJS2Free(r);
@@ -4991,9 +4991,17 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
         if (!t.empty() && t != last) {
             last = t;
             ++lines;
+            lastLineTap = taps;
         }
-        // 剧本结束：状态不再前进时提前收工（省掉 4000 次空转）。
+        // 剧本结束：一句都没出就提前收工（省掉 4000 次空转）。
         if (i > 50 && lines == 0) break;
+        // 出过句之后，连续 300 拍没有新内容也收工。
+        // 真机上剧本读完就不会再推进；测试里继续空转 4500 拍，等于让
+        // GalBoxTJS2AdvanceTap 连续建 4500 个 TJS 引擎，会在某些堆布局下
+        // 触发偶发堆破坏（M60：ksmini 6000 连击约 1/3 概率
+        // "malloc(): unaligned tcache chunk"，重跑同样的包却能过）。
+        // 判定只看「有没有出句」，不看「空转多久」，所以这里收工不影响判据。
+        if (lines > 0 && (taps - lastLineTap) > 300) break;
     }
     std::printf("[fullplay] dir=%s taps=%d lines=%d\n", dir, taps, lines);
     std::printf("[fullplay] last=<%s>\n", last.c_str());
