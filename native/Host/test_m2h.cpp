@@ -5009,9 +5009,12 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     // 都没解码，玩家看到的是黑底白字。把最后一次点击的画面状态也报出来。
     // M62 之后 LastTap 返回新分配的串，Free 是安全的（之前它返回的是
     // std::string 内部缓冲，Free 一下就砸堆）。
-    if (char *jt = GalBoxTJS2LastTap()) {
+    // 声明是 const char*（借用 → 拥有只改了语义，签名没动），所以这里用
+    // const 接、再 const_cast 交给 Free。Linux 的 g++ 会拦 char* 初始化，
+    // macOS 的 clang 不会 —— 本地绿不等于 CI 绿，这个差异已经吃过一次。
+    if (const char *jt = GalBoxTJS2LastTap()) {
         std::printf("[fullplay] endtap=<%s>\n", jt);
-        GalBoxTJS2Free(jt);
+        GalBoxTJS2Free(const_cast<char *>(jt));
     }
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
