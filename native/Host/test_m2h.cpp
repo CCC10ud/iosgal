@@ -4953,7 +4953,8 @@ static int RunCaseKsPlay(const char *base) {
 // buildResourceIndex），**从未被任何用例跑过**。而 ipa 装到 iPhone 上，
 // 用户从「文件」App 导入的就是 .xp3 —— 等于发出去的路径没测过。
 static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
-                              bool requirePicture = false) {
+                              bool requirePicture = false,
+                              bool requireTrans = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5015,9 +5016,11 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // 这里直接数场景图：多少个图层、多少个 image op、多少 fillRect。
     // 文字出 1035 句但 imageOps=0，就是「看得见字、看不见画」的铁证。
     int pictured = 0;
+    int transReports = 0;
     if (char *js = GalBoxTJS2VisualSnapshot()) {
         const std::string sv(js);
         pictured = (int)IntField(js, "picturedLayers");
+        transReports = (int)IntField(js, "transReports");
         auto countOf = [&sv](const char *k) {
             int c = 0;
             for (std::size_t p = sv.find(k); p != std::string::npos;
@@ -5049,6 +5052,11 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // 这是「装上第一眼」的质量线，不是锦上添花。
     if (requirePicture && pictured < 1)
         return Fail("dialogue came out but no picture (picturedLayers=0)", NULL);
+    // 一次 @trans 都没走到平台，说明这个包里的过渡全被吞了。真包开场就是
+    // [begintrans]->[syspage]->[endtrans]，吞掉的后果不是「少个动画」，
+    // 而是 transCount 永远回不去、[wt] 永久阻塞，标题画面刷不出来。
+    if (requireTrans && transReports < 1)
+        return Fail("no transition reached the host (transReports=0)", NULL);
     return 0;
 }
 
@@ -7860,6 +7868,16 @@ int main(int argc, char **argv) {
         const std::string p = std::string(storage) + "/demo-game.xp3";
         if (!Exists(p)) return Fail("XP3DEMO: <storage>/demo-game.xp3 不存在", NULL);
         const int rc = RunCaseFullPlay(p.c_str(), true, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // TRANS：专测 @trans 这条以前断掉的链。夹具 kstrans.xp3 只有
+    // [trans] + [wt] + 一句台词 —— 如果 transCount 没被补齐，[wt] 会永久
+    // 挂起，那句台词根本出不来；同时 transReports 必须 >= 1。
+    if (std::strcmp(which, "TRANS") == 0) {
+        const std::string p = std::string(storage) + "/kstrans.xp3";
+        if (!Exists(p)) return Fail("TRANS: <storage>/kstrans.xp3 不存在", NULL);
+        const int rc = RunCaseFullPlay(p.c_str(), true, false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }

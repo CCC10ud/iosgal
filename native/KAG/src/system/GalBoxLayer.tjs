@@ -575,6 +575,64 @@ class Layer
 	function clickskip(elm) { return 0; }
 	// M2E56_END
 
-	function beginTransition(method, withchildren, src, elm) {}
+	// M66_BEGIN --- @trans 以前是空函数，可 KAG 那边已经把计数加上去了
+	//
+	// 调用链：MainWindow.tjs:5485 `getLayerPageFromElm(elm,false).beginTransition(elm)`
+	//   -> GraphicLayer.tjs:120 `comp.stopTransition(); super.beginTransition(elm, comp)`
+	//   -> KAGLayer.tjs:189 记 transExchange / time / withchildren，然后
+	//      `inTransition = true; window.transCount++;` 再 super 下来
+	//   -> 本文件，原来只有一个 `{}`。
+	//
+	// 于是每次 @trans 都把 transCount 加了 1 却永远回不去。`[wt]`
+	//（MainWindow.tjs:3234 waitTransition）看到 transCount != 0 就挂起等
+	// conductor 的 'trans' 事件，而那个事件只在 onTransitionCompleted 里发 ——
+	// 永远不会来。真包的 `*title_reload` 正是
+	// `[begintrans] -> [syspage uiload page=back] -> [endtrans]`
+	//（endtrans 展开后带 [wt]），所以标题画面直接卡死。
+	//
+	// 我们是单页模型：没有真正的背面页可交换，也没有时间轴（M22 的约定是
+	// 宿主只收过渡参数、不做动画）。那么过渡在这里就是「瞬时完成」——
+	// 参数照样上报给平台，同时把 KAG 那边的计数补齐。
+	//
+	// 有意不调 onTransitionCompleted：那条路会进 GraphicLayer.atEndOfTransition，
+	// 里面要 assign(src) / window.exchangeForeBack() / callExchangeInfo() 这些
+	// 前后页专用方法。单页模型里它们没有意义，我们的 Window 骨架里也没有，
+	// 抛出来只会把整条脚本打断。
+	property comp
+	{
+		// 没有独立的背面页，指回自己：让 GraphicLayer.beginTransition 里那句
+		// `comp.stopTransition()` 不抛，也不会真的换掉什么。
+		getter { return this; }
+	}
+
+	function stopTransition() {}
+
+	function beginTransition(method, withchildren, src, elm)
+	{
+		try
+		{
+			var ms = 0;
+			if(elm !== void && elm.time !== void) ms = +elm.time;
+			var m = "";
+			if(method !== void) m = "" + method;
+			GalBoxVisual.setLayerTransition(_gid, ms, m);
+		}
+		catch(eT1) {}
+		try
+		{
+			this.inTransition = false;
+			if(window !== void)
+			{
+				var n = window.transCount;
+				// KAGLayer 刚做过 ++，transCount 没初始化时这里已经是 NaN
+				if(n != n) window.transCount = 0;
+				else if(n > 0) window.transCount = n - 1;
+				else window.transCount = 0;
+			}
+		}
+		catch(eT2) {}
+	}
+	// M66_END
+
 	function onTransitionCompleted(dest, src) {}
 }

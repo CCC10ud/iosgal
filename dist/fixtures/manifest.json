@@ -5,6 +5,7 @@
       "indexCompressed": false,
       "indexContinue": false,
       "count": 3,
+      "indexChains": 1,
       "entries": [
         {
           "name": "startup.tjs",
@@ -55,6 +56,7 @@
       "indexCompressed": true,
       "indexContinue": false,
       "count": 3,
+      "indexChains": 1,
       "entries": [
         {
           "name": "中文/剧本.ks",
@@ -107,6 +109,7 @@
       "indexCompressed": false,
       "indexContinue": false,
       "count": 2,
+      "indexChains": 1,
       "entries": [
         {
           "name": "data.xp3.inner",
@@ -143,6 +146,7 @@
       "indexCompressed": true,
       "indexContinue": false,
       "count": 4,
+      "indexChains": 1,
       "entries": [
         {
           "name": "startup.tjs",
@@ -174,31 +178,31 @@
         },
         {
           "name": "bg/room.png",
-          "orgSize": 2056,
-          "arcSize": 2056,
+          "orgSize": 2943,
+          "arcSize": 2943,
           "flags": 0,
-          "hash": 1021874632,
+          "hash": 4056434909,
           "parts": [
             true
           ],
-          "dataLen": 2056,
-          "adler": 1021874632,
-          "head": "89504e470d0a1a0a5252525252525252",
-          "sha256": "2fece0f64d0301ae"
+          "dataLen": 2943,
+          "adler": 4056434909,
+          "head": "89504e470d0a1a0a0000000d49484452",
+          "sha256": "84cd85e9704536c4"
         },
         {
           "name": "fg/sakura.png",
-          "orgSize": 1032,
-          "arcSize": 1032,
+          "orgSize": 4005,
+          "arcSize": 4005,
           "flags": 0,
-          "hash": 2140687801,
+          "hash": 3142341657,
           "parts": [
             true
           ],
-          "dataLen": 1032,
-          "adler": 2140687801,
-          "head": "89504e470d0a1a0a5353535353535353",
-          "sha256": "40fcbe9cdb320af9"
+          "dataLen": 4005,
+          "adler": 3142341657,
+          "head": "89504e470d0a1a0a0000000d49484452",
+          "sha256": "e75b1be413c3318e"
         }
       ]
     },
@@ -207,6 +211,7 @@
       "indexCompressed": false,
       "indexContinue": false,
       "count": 2,
+      "indexChains": 1,
       "entries": [
         {
           "name": "secret.ks",
