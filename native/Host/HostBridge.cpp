@@ -2641,6 +2641,17 @@ public:
 
         // M4v：把任意一份 WebP storage 直接铺到某个层上（真实立绘的每一层
         // 就是一张 WebP —— 见上面的 WebpCanvasSize 注释）。
+        // M57：兼容模式（启动器统一运行时）开关，供 TJS 骨架判断要不要打开
+        // 真剧本解析。放在 GalBoxVisual 上是因为骨架在构造期就能读到它，
+        // 不需要额外的全局变量握手。
+        TJS_BEGIN_NATIVE_METHOD_DECL(ignoreGameSystem)
+        {
+            if (result)
+                *result = tTJSVariant((tjs_int)(galbox::host::IgnoreGameSystem() ? 1 : 0));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(ignoreGameSystem)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(loadScnScript)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
@@ -4347,9 +4358,19 @@ extern "C" const char *GalBoxTJS2LastText(void) {
     s.clear();
     auto it = gVisual.layers.find(gLastTextGid);
     if (it == gVisual.layers.end()) return s.c_str();
-    for (const auto &op : it->second.ops) {
-        if (op.kind == 1 && !op.text.empty()) s = op.text;
+    // 拼接整层：KAG 的打字机是**一个字一次 drawText**，只取最后一条会得到
+    // "に" 这种半句。整层按绘制顺序连起来才是屏幕上那句话。
+    //
+    // 但整层里存着**前面几句**的 op（KAG 的换句清屏是「全幅透明 fillRect」，
+    // 见 MessageLayer.tjs 的 initLineLayer，宿主的 ops 是累积流）。所以从尾部
+    // 倒着扫，碰到透明清屏 op 就停 —— 那之后才是当前这一句。
+    std::vector<std::string> parts;
+    for (auto it2 = it->second.ops.rbegin(); it2 != it->second.ops.rend(); ++it2) {
+        const VisualOp &op = *it2;
+        if (op.kind == 0 && op.color == 0) break;   // 清屏分隔
+        if (op.kind == 1 && !op.text.empty()) parts.push_back(op.text);
     }
+    for (auto it2 = parts.rbegin(); it2 != parts.rend(); ++it2) s += *it2;
     return s.c_str();
 }
 

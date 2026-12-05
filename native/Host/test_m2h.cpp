@@ -4607,14 +4607,23 @@ static int RunCaseRealGame3(const char *base) {
             return Fail("cannot reinstall the REALGAME3 fixture", NULL);
         }
         GalBoxTJS2SetIgnoreGameSystem(1);
+        GalBoxTJS2SetRetainEngine(1);  // 让 tap 能在同一次执行后继续驱动剧情
         char *j = GalBoxTJS2ExecScript("startup.tjs", kProbe);
         const std::string err = StrField(j, "error");
         const long long mark = IntField(j, "probeValue");
-        const long long textOps = IntField(j, "textOps");
+        const long long textOps = IntField(j, "textOps");  // 仅打印，不参与判定
         const long long ap = IntField(j, "autoPathCount");
         const std::string trace = StrField(j, "scriptTrace");
+        // 真机靠点击推进：headless 下补几拍，等价于玩家连点。
+        for (int i = 0; i < 8; ++i) {
+            char *r = GalBoxTJS2AdvanceTap();
+            if (r) GalBoxTJS2Free(r);
+        }
+        const std::string gotText = GalBoxTJS2LastText() ? GalBoxTJS2LastText() : "";
         std::printf("[m2h] REALGAME3 compat: error=%s mark=%lld textOps=%lld autoPath=%lld\n",
                     err.c_str(), mark, textOps, ap);
+        std::printf("[m2h] REALGAME3 text=<%s>\n", gotText.c_str());
+
         std::printf("[m2h] REALGAME3 trace: %s\n", trace.c_str());
         if (j) GalBoxTJS2Free(j);
 
@@ -4622,8 +4631,16 @@ static int RunCaseRealGame3(const char *base) {
         if (!err.empty()) rc = Fail("REALGAME3: compat mode still failed", NULL);
         else if (mark == 41)
             rc = Fail("REALGAME3: compat mode still ran the game's own system/", NULL);
-        else if (textOps < 1)
-            rc = Fail("REALGAME3: the third-party scenario produced no text", NULL);
+        // M57：判据从「drawText 跑过几次」换成「屏幕上那句话是什么」。
+        // 原因：textOps 是 ExecScript 收尾时的快照，而打字机是**一拍一个字**，
+        // 真机语义下文字由点击驱动 —— 快照恒为 0，拿它判会把能正常播的包判死。
+        // 现在按玩家看到的东西判：整层拼起来必须是一句完整的话。
+        else if (gotText.empty())
+            rc = Fail("REALGAME3: nothing reached the message layer", NULL);
+        else if (gotText == "A")
+            rc = Fail("REALGAME3: the only text on screen is the M2e-45 stub", NULL);
+        else if (gotText.size() < 2)
+            rc = Fail("REALGAME3: only one glyph reached the message layer", NULL);
         else if (ap < 5)
             rc = Fail("REALGAME3: the bundled Initialize.tjs never finished addAutoPath",
                       NULL);
@@ -4869,7 +4886,11 @@ static int RunCaseExtGame(const char *dir) {
     GalBoxTJS2SetIgnoreGameSystem(compat ? 1 : 0);
     std::printf("[extgame] bundle=%s compat=%d\n", bundle ? bundle : "(none)",
                 compat ? 1 : 0);
-    char *j = GalBoxTJS2ExecScript("startup.tjs", "(kag ? 1 : 0)");
+    char *j = GalBoxTJS2ExecScript(
+        "startup.tjs",
+        "(kag ? 1 : 0)"
+        " + (kag.mainConductor.status * 10)"
+        " + ((global.__gbOpenLog === void) ? 0 : 1000 + global.__gbOpenLog.length)");
     std::printf("[extgame] startup: %s\n", j ? j : "(null)");
     if (j) GalBoxTJS2Free(j);
     // 推进几拍：真游戏的第一句通常是 [wait] + [cm] + 文字

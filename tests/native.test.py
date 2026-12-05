@@ -2696,10 +2696,11 @@ ok('code != 105103LL' in m2h_test,
    "M2e-60：SCNWIRE 用精确整数判据（curStorage 正确 + 5 标签 + 3 ch）")
 ok('function loadScenario(storage)' in kagparser_shim and
    'this.open(storage)' in kagparser_shim and
-   'if(__scLoadEnabled != 1 && auto != 1) return void;' in kagparser_shim,
-   "M2e-60：骨架 loadScenario 接到 open，但默认 gate 关闭（M3 再翻默认值）")
-ok('if(__scLoadEnabled != 1 && auto != 1) return void;' in kagparser_shim,
-   "M2e-60：loadScenario 支持 global AutoLoad 逃生口（REALPLAY 用）")
+   'if(__scLoadEnabled != 1 && auto != 1 && compat != 1) return void;' in kagparser_shim,
+   "M2e-60/M57：骨架 loadScenario 接到 open，默认 gate 仍关，只有驱动探针打开")
+ok('if(__scLoadEnabled != 1 && auto != 1 && compat != 1) return void;' in kagparser_shim
+   and 'GalBoxVisual.ignoreGameSystem() == 1' in kagparser_shim,
+   "M57：兼容模式（第三方包）自动放行 loadScenario，走宿主开关不动默认值")
 ok('if(str == "") return out;' in kagparser_shim,
    "M2e-59：解析器入口拦掉空串实参（TJS2 对空串参数取 length 会 SIGSEGV）")
 ok('TJS_BEGIN_NATIVE_METHOD_DECL(readText)' in bridge_cpp and

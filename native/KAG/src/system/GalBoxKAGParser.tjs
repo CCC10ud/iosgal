@@ -80,7 +80,15 @@ class KAGParser
 	{
 		var auto = 0;
 		try { if(global.__galboxAutoLoad == 1) auto = 1; } catch(e) { auto = 0; }
-		if(__scLoadEnabled != 1 && auto != 1) return void;
+		// M57：兼容模式（启动器统一运行时）下**必须**打开真解析。
+		// M2e-60 当时默认关闭是对的：那 62 个判据全靠「固定队列」，一开就红。
+		// 但那是我们自己的夹具；第三方游戏的剧本只有真解析才有内容 ——
+		// 不开的话 getNextTag 会一直发 gp45 那条 `ch text="A"` 的桩，
+		// 屏幕上永远是 A（M56 就是这么发现 M50 假通过的）。
+		// 用宿主开关而不是全局改默认值：非兼容模式的既有判据一个都不动。
+		var compat = 0;
+		try { if(GalBoxVisual.ignoreGameSystem() == 1) compat = 1; } catch(e) { compat = 0; }
+		if(__scLoadEnabled != 1 && auto != 1 && compat != 1) return void;
 		if(typeof storage == "String" && storage != "")
 			this.open(storage);
 		return void;
@@ -602,6 +610,15 @@ class KAGParser
 		{
 			__scText = void;
 		}
+		// M57 诊断：open() 到底被调了没有、读到了多少内容。
+		// 累进 global.__gbOpenLog（TJS2 里 global. 前缀才写得进），
+		// 判据/探针读它的长度就能区分「没 open」与「open 了但读空」。
+		try
+		{
+			global.__gbOpenLog = ((global.__gbOpenLog === void) ? "" : global.__gbOpenLog)
+				+ "|" + st + ":" + (__scText === void ? (-1) : __scText.length);
+		}
+		catch(eLog) {}
 		return 1;
 	}
 
