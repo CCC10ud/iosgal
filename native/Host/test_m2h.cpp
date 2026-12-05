@@ -109,17 +109,20 @@ static bool Exists(const std::string &path) {
     return f.good();
 }
 
-static int OpenDir(const char *dir, galbox::XP3Archive &arc) {
+static int OpenDir(const char *dir, galbox::XP3Archive &arc,
+                   bool allowArchive = false) {
     std::string err;
     if (!arc.open(dir, &err)) {
         std::printf("[m2h] open folder failed: %s (%s)\n", dir, err.c_str());
         return 0;
     }
-    if (!arc.isDirectoryMode()) {
+    if (!arc.isDirectoryMode() && !allowArchive) {
+        // 历史原因：全部场景都钉在「目录模式」，见 XP3PLAY 的注释。
         std::printf("[m2h] %s is not a directory-mode archive\n", dir);
         return 0;
     }
-    std::printf("[m2h] opened %s: entries=%zu dirMode=1\n", dir, arc.count());
+    std::printf("[m2h] opened %s: entries=%zu dirMode=%d\n", dir, arc.count(),
+                arc.isDirectoryMode() ? 1 : 0);
     return 1;
 }
 
@@ -4944,11 +4947,20 @@ static int RunCaseKsPlay(const char *base) {
 
 // ---- 启动器探针：把一个第三方包一路点到底 ---------------------------------
 // 目的不是判据，是「这个包能播多少」。玩家能玩多久，就是这里的句数。
-static int RunCaseFullPlay(const char *dir) {
+// ---- XP3PLAY 判据：真 .xp3 归档能不能跑 ------------------------------
+// 这一条补的是整个项目最大的空洞：所有自测场景的 OpenDir 都要求
+// isDirectoryMode()，而真 .xp3 走的是归档分支（locateBase / loadIndexChain /
+// buildResourceIndex），**从未被任何用例跑过**。而 ipa 装到 iPhone 上，
+// 用户从「文件」App 导入的就是 .xp3 —— 等于发出去的路径没测过。
+static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     galbox::XP3Archive arc;
-    if (!OpenDir(dir, arc)) {
+    if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
         return 2;
+    }
+    if (mustArchive && arc.isDirectoryMode()) {
+        arc.close();
+        return Fail("XP3PLAY got a directory instead of an .xp3", NULL);
     }
     const char *bundle = std::getenv("GALBOX_BUNDLE");
     if (!GalBoxTJS2Install(&arc, "startup.tjs", bundle ? bundle : "")) {
@@ -4988,6 +5000,10 @@ static int RunCaseFullPlay(const char *dir) {
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();
+    // 「装上了但一句都没出」必须算失败。之前这个用例只要 install 成功就返回 0，
+    // 等于「包能打开」冒充「包能玩」—— 正是 M50 假通过那类问题。
+    if (lines < 1)
+        return Fail("no dialogue came out (archive opened, script stayed silent)", NULL);
     return 0;
 }
 
@@ -7790,6 +7806,19 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "FULLPLAY") == 0) {
         const int rc = RunCaseFullPlay(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // XP3PLAY：必须是真 .xp3 归档，一包点到底。
+    // storage 通常是构建目录（CI 约定：夹具在 <storage>/ksmini.xp3）；
+    // 手工跑时允许直接给一个 .xp3 绝对路径。
+    if (std::strcmp(which, "XP3PLAY") == 0) {
+        std::string p = storage;
+        if (p.size() < 5 || p.compare(p.size() - 4, 4, ".xp3") != 0)
+            p = std::string(storage) + "/ksmini.xp3";
+        if (p.size() < 5 || p.compare(p.size() - 4, 4, ".xp3") != 0)
+            return Fail("XP3PLAY needs a real .xp3 path", NULL);
+        const int rc = RunCaseFullPlay(p.c_str(), true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }
