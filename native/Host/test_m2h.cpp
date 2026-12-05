@@ -5005,6 +5005,14 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     }
     std::printf("[fullplay] dir=%s taps=%d lines=%d\n", dir, taps, lines);
     std::printf("[fullplay] last=<%s>\n", last.c_str());
+    // 文字出来不等于画面出来：pudemo 里有 @bg / @fg / 雪粒子，图片若一张
+    // 都没解码，玩家看到的是黑底白字。把最后一次点击的画面状态也报出来。
+    // M62 之后 LastTap 返回新分配的串，Free 是安全的（之前它返回的是
+    // std::string 内部缓冲，Free 一下就砸堆）。
+    if (char *jt = GalBoxTJS2LastTap()) {
+        std::printf("[fullplay] endtap=<%s>\n", jt);
+        GalBoxTJS2Free(jt);
+    }
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
     arc.close();

@@ -4358,16 +4358,23 @@ extern "C" char *GalBoxTJS2AdvanceTap(void);
 // M26：最近一次点击的返回串（测试与诊断用；AdvanceTap / TapAt 都会更新）。
 static std::string gLastTapText;
 
-extern "C" const char *GalBoxTJS2LastTap(void) { return gLastTapText.c_str(); }
+// ⚠️ 返回值是**新分配的**（与 AdvanceTap 同一个约定），调用方必须 Free。
+// 以前这里直接 return gLastTapText.c_str()，返回的是 std::string 的内部缓冲；
+// 调用方按惯例 GalBoxTJS2Free() 一下就 free 了别人的堆块 —— 症状是随机的
+// "malloc(): unaligned tcache chunk detected"，而且只在特定剧本跑过之后出现
+// （M61 在 ksimini 上 1/3 概率复现）。这类「返回借用指针但接口长得像返回
+// 拥有指针」的错配，代码读起来完全正常，只能靠约定兜住。
+extern "C" const char *GalBoxTJS2LastTap(void) { return DupString(gLastTapText); }
 
 // M55：最近一次真正落到消息层上的**文字内容**。
 // textOps 只是「画了几次字」，证明不了画的是剧本里那句话 —— 打印一行
 // 空串也能让 textOps=1。判「能跑别人的包」必须看到原文。
+// 返回值同样是新分配的，调用方 Free（理由见 LastTap）。
 extern "C" const char *GalBoxTJS2LastText(void) {
     static std::string s;
     s.clear();
     auto it = gVisual.layers.find(gLastTextGid);
-    if (it == gVisual.layers.end()) return s.c_str();
+    if (it == gVisual.layers.end()) return DupString(s);
     // 拼接整层：KAG 的打字机是**一个字一次 drawText**，只取最后一条会得到
     // "に" 这种半句。整层按绘制顺序连起来才是屏幕上那句话。
     //
@@ -4381,7 +4388,7 @@ extern "C" const char *GalBoxTJS2LastText(void) {
         if (op.kind == 1 && !op.text.empty()) parts.push_back(op.text);
     }
     for (auto it2 = parts.rbegin(); it2 != parts.rend(); ++it2) s += *it2;
-    return s.c_str();
+    return DupString(s);
 }
 
 // M23：带坐标的一次点击。先让 TJS 判「落在哪个按钮上」，再走同一条推进路径
