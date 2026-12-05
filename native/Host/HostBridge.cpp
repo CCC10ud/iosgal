@@ -187,6 +187,11 @@ struct SystemState {
     std::string lastInform;
     std::string lastArgument;
     std::string appLockKey;   // createAppLock 收到的键值（M2d：由脚本侧正则算出）
+    // M73：真包 system/Initialize.tjs 一进来就碰这三个。
+    // 缺了它们不是「少个字段」，而是脚本在这个对象上第一个成员访问就抛，
+    // 整个 Initialize 链直接断在第二行 —— 也就是说真包的系统层从来没起来过。
+    std::string convertMode;      // 官方："Planet" 等，控制字符变换模式
+    bool debugWindowEnabled;      // 官方：是否开调试窗口（iOS 上没有窗口，纯记录）
     bool eventDisabled;
     bool exitRequested;
     bool appLockGranted;
@@ -198,7 +203,8 @@ struct SystemState {
     tTJSVariant exceptionHandler;   // 脚本赋进来的函数对象，由 tTJSVariant 管引用计数
 
     SystemState()
-        : eventDisabled(false), exitRequested(false), appLockGranted(false),
+        : debugWindowEnabled(false), eventDisabled(false), exitRequested(false),
+          appLockGranted(false),
           exceptionHandlerSet(false), tickCalls(0), informCalls(0),
           continuousHandlers(0), getKeyStateCalls(0) {}
 };
@@ -1313,6 +1319,68 @@ public:
         // System.dataPath;`（MainWindow.tjs:38）—— 也就是说**实例化** KAGWindow
         // 的那一刻就会读它。M2c 建的 System 没有这个成员，于是它会挡住整条
         // 启动链。官方语义是「数据（栞）保存目录」，这里给出宿主真实的上报目录。
+        // M73：真包 Initialize.tjs 头几行就读写这三个。
+        // convertMode / debugWindowEnabled 官方是可读可写，inXP3archivePacked
+        // 是只读（表示「脚本自己是不是待在 xp3 里」）。做成只读的那个如果
+        // 被脚本写，会得到 "Invalid operation for Read-only or Write-only
+        // property" —— 真包里就有这么干的，所以这里干脆给个可写口袋，
+        // 记下来但不当真。
+        TJS_BEGIN_NATIVE_PROP_DECL(convertMode)
+        {
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                *result = ttstr(Utf8ToWide(gSys.convertMode.c_str()).c_str());
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            TJS_BEGIN_NATIVE_PROP_SETTER
+            {
+                gSys.convertMode = WideToUtf8(ttstr(*param).c_str());
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_SETTER
+        }
+        TJS_END_NATIVE_STATIC_PROP_DECL(convertMode)
+
+        TJS_BEGIN_NATIVE_PROP_DECL(debugWindowEnabled)
+        {
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                *result = static_cast<tjs_int>(gSys.debugWindowEnabled ? 1 : 0);
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            TJS_BEGIN_NATIVE_PROP_SETTER
+            {
+                gSys.debugWindowEnabled = (static_cast<tjs_int>(*param) != 0);
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_SETTER
+        }
+        TJS_END_NATIVE_STATIC_PROP_DECL(debugWindowEnabled)
+
+        TJS_BEGIN_NATIVE_PROP_DECL(inXP3archivePacked)
+        {
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                // 真值取决于当前归档是不是 .xp3：目录模式下脚本就在裸目录里，
+                // 说 true 会让它把存档往包里写，写不进去。
+                std::string root = galbox::host::StorageRootPath();
+                bool packed = root.size() > 4 &&
+                              root.compare(root.size() - 4, 4, ".xp3") == 0;
+                *result = static_cast<tjs_int>(packed ? 1 : 0);
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            // 可写：真包里有脚本直接赋值，只读会抛。
+            TJS_BEGIN_NATIVE_PROP_SETTER
+            {
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_SETTER
+        }
+        TJS_END_NATIVE_STATIC_PROP_DECL(inXP3archivePacked)
+
         TJS_BEGIN_NATIVE_PROP_DECL(dataPath)
         {
             TJS_BEGIN_NATIVE_PROP_GETTER

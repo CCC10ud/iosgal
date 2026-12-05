@@ -4957,7 +4957,8 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
                               bool requireTrans = false,
                               bool requireReg = false,
                               bool requireSysHook = false,
-                              bool requireByteCode = false) {
+                              bool requireByteCode = false,
+                              bool requireByteCodeEntry = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5098,6 +5099,18 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // M71：TJS2100 字节码。真包里 193/220 个 .tjs 是编译过的字节码，
     // 只会编译源码的话这些文件一律报语法错，整包的系统层直接缺席。
     // 夹具用的就是真包里的 bc_min.tjs（352 B，k2compat\k2compat_touchmouse.tjs）。
+    // M73：游戏自带的系统脚本是字节码。
+    // 启动器把 startup.tjs 与 system/ 接管了（统一运行时），所以入口不是
+    // 字节码；但 main/ 下面是游戏自己的，真包里几乎全是编译过的字节码。
+    // M70 会在解析器第一次取标签时自动加载 main/custom.tjs —— 这条链走
+    // 的正是 execStorage，所以字节码支持不到位，这里就 byteCodeLoads==0。
+    if (requireByteCodeEntry) {
+        if (byteCodeLoads < 1)
+            return Fail("entry script was not taken as bytecode "
+                        "(byteCodeLoads == 0)", NULL);
+        if (last.empty())
+            return Fail("entry bytecode started but nothing reached the screen", NULL);
+    }
     if (requireByteCode) {
         const bool chainOk = last.find("链式OK") != std::string::npos;
         const bool singleOk = last.find("字节码OK") != std::string::npos;
@@ -7927,6 +7940,15 @@ int main(int argc, char **argv) {
         const std::string d = std::string(storage) + "/ksbc";
         if (!Exists(d)) return Fail("BC: <storage>/ksbc 不存在", NULL);
         const int rc = RunCaseFullPlay(d.c_str(), false, false, false, false, false, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // BCENTRY：启动脚本自己就是字节码。
+    if (std::strcmp(which, "BCENTRY") == 0) {
+        const std::string d = std::string(storage) + "/ksbc5";
+        if (!Exists(d)) return Fail("BCENTRY: <storage>/ksbc5 不存在", NULL);
+        const int rc = RunCaseFullPlay(d.c_str(), false, false, false, false, false,
+                                       false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }
