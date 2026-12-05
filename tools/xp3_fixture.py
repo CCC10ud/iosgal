@@ -256,6 +256,53 @@ def parse_xp3(data, collect_data=False):
             "indexChains": chain, "entries": entries}
 
 
+def _demo_png(w, h, painter):
+    """生成一张真正能被解码的 PNG。
+
+    以前这里写的是 PNG 签名后面跟一串重复字节 —— 没有 IHDR，任何解码器
+    都会在第一个 chunk 上失败。设备上「内置演示」用的就是 demo-game.xp3，
+    于是装好 ipa 第一次点进去看到的是黑底白字：五句话都在，一张图都没有。
+    图得是真的，这条线不能靠「文件存在」糊过去。
+    """
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            raw += bytes(painter(x, y, w, h))
+
+    def ch(tag, payload):
+        body = tag + payload
+        return (struct.pack(">I", len(payload)) + body +
+                struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF))
+
+    return (b"\x89PNG\r\n\x1a\n" +
+            ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            ch(b"IDAT", zlib.compress(bytes(raw), 9)) +
+            ch(b"IEND", b""))
+
+
+def _room_px(x, y, w, h):
+    if 80 <= y <= 300 and 380 <= x <= 620:          # 窗
+        if x < 92 or x > 608 or y < 92:
+            return (58, 42, 32)                     # 窗框
+        t = (y - 92) / 208.0
+        return (int(120 + 90 * (1 - t)), int(170 + 60 * (1 - t)), 220)
+    if y > 470:                                     # 地板
+        v = int(70 + 26 * ((y - 470) / float(h - 470)))
+        return (v, int(v * 0.72), int(v * 0.55))
+    t = y / float(h)
+    return (int(58 + 62 * (1 - t)), int(44 + 48 * (1 - t)), int(38 + 40 * (1 - t)))
+
+
+def _sakura_px(x, y, w, h):
+    cx, cy, r = w / 2.0, h / 2.0, min(w, h) * 0.42
+    d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+    if d < r:
+        k = 1.0 - d / r
+        return (246, int(168 + 60 * k), int(196 + 50 * k))
+    return (0, 0, 0)
+
+
 def fixture_defs():
     return [
         {
@@ -300,9 +347,9 @@ def fixture_defs():
                     "*yes\n【小樱】那就一起走吧。[l][s]\n"
                     "*no\n【小樱】也好，再坐一会儿。[l][s]\n"
                 ).encode("utf-8")},
-                {"name": "bg/room.png", "data": b"\x89PNG\r\n\x1a\n" + b"R" * 2048,
+                {"name": "bg/room.png", "data": _demo_png(640, 360, _room_px),
                  "parts": [True]},
-                {"name": "fg/sakura.png", "data": b"\x89PNG\r\n\x1a\n" + b"S" * 1024,
+                {"name": "fg/sakura.png", "data": _demo_png(160, 160, _sakura_px),
                  "parts": [True]},
             ],
         },
@@ -428,6 +475,17 @@ def main(argv=None):
     with open(os.path.join(FIXTURES, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump({"fixtures": manifest, "broken": broken,
                    "kagScript": "first.ks"}, f, ensure_ascii=False, indent=2)
+    # 设备上看的那份（ios-native/GalBoxNative/demo-game.xp3）由这里统一生成，
+    # 不再手工打 —— 两份必须逐字节一致，否则 native.test.py 会红，而更糟的是
+    # 「自测的包」和「装到手机上的包」悄悄变成两样东西。
+    dev_pack = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "ios-native", "GalBoxNative", "demo-game.xp3")
+    if os.path.isdir(os.path.dirname(dev_pack)):
+        with open(os.path.join(FIXTURES, "demo-game.xp3"), "rb") as f:
+            blob = f.read()
+        with open(dev_pack, "wb") as f:
+            f.write(blob)
+        print("demo-game.xp3 ->", dev_pack, len(blob), "bytes")
     print("\nbroken archives:", json.dumps(broken, ensure_ascii=False))
     return 0
 
