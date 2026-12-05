@@ -23,6 +23,9 @@ final class VisualSceneViewController: UIViewController {
     private var autoTimer: Timer?
     private var autoOn = false
     private var autoBusy = false
+    // M74：最近一次运行期失败的完整正文。status 只有一行、12pt 灰字，
+    // 真跑起来卡住时玩家根本看不到重点；这里留住原文，点状态栏弹全文。
+    private var lastFailureDetail = ""
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -36,6 +39,9 @@ final class VisualSceneViewController: UIViewController {
         status.textColor = UIColor(white: 1, alpha: 0.7)
         status.font = .systemFont(ofSize: 12)
         status.translatesAutoresizingMaskIntoConstraints = false
+        status.isUserInteractionEnabled = true
+        status.addGestureRecognizer(UITapGestureRecognizer(target: self,
+                                                          action: #selector(showFailureDetail)))
         view.addSubview(status)
 
         NSLayoutConstraint.activate([
@@ -128,27 +134,88 @@ final class VisualSceneViewController: UIViewController {
     }
 
     private func applyKAG(_ result: [String: Any], prefix: String) {
-        if (result["ok"] as? Bool) != true {
-            // M51：优先显示人话（「这个游戏用到了我们还没实现的功能：X」），
-            // 原始报错留在详情里，不再直接糊给玩家。
-            var friendly = ""
-            if let diag = result["diagnosis"] as? [String: Any],
-               let f = diag["friendly"] as? String {
-                friendly = f
-            }
-            let raw = (result["reason"] as? String) ?? (result["error"] as? String) ?? "未知"
-            status.text = "KAG \(prefix)失败：\(friendly.isEmpty ? raw : friendly)"
+        // M74：运行期失败的三种来源，按「越具体越优先」取一条全文。
+        // 以前这些只在 status 里截 60 字，玩家看到的是一句被切断的噪音。
+        var detail = ""
+        let block = (result["fatalBlock"] as? String) ?? ""
+        let line = (result["fatalLine"] as? Int) ?? -1
+        var why = (result["fatalException"] as? String) ?? ""
+        if why.isEmpty { why = (result["fatal"] as? String) ?? "" }
+        if why.isEmpty { why = (result["lastScriptError"] as? String) ?? "" }
+        let reason = (result["reason"] as? String) ?? ""
+        let diagnosticError = (result["error"] as? String) ?? ""
+        if !why.isEmpty {
+            detail = why
+            if !block.isEmpty { detail += "\n\n位置：\(block):\(line)" }
+        } else if !reason.isEmpty {
+            detail = reason
+        } else if !diagnosticError.isEmpty {
+            detail = diagnosticError
         }
+        // M51：优先显示人话（「这个游戏用到了我们还没实现的功能：X」）。
+        var friendly = ""
+        if let diag = result["diagnosis"] as? [String: Any],
+           let f = diag["friendly"] as? String {
+            friendly = f
+        }
+
+        if (result["ok"] as? Bool) != true {
+            let shown = friendly.isEmpty ? (detail.isEmpty ? "未知" : detail) : friendly
+            showFailure(shown, detail: detail.isEmpty ? shown : detail,
+                        prefix: prefix)
+            if let live = GBEngineBridge.visualSnapshotJSON(),
+               let scene = VisualScene.decode(live) {
+                _ = sceneView.load(scene)
+            } else {
+                _ = sceneView.load(nil)
+            }
+            return
+        }
+
         if let live = GBEngineBridge.visualSnapshotJSON(),
            let scene = VisualScene.decode(live) {
             let count = sceneView.load(scene)
-            let fatal = (result["fatal"] as? String) ?? ""
-            status.text = fatal.isEmpty
-                ? "KAG \(prefix) · \(count) 层 · 点画面继续"
-                : "KAG \(prefix) · \(count) 层 · \(fatal.prefix(60))"
+            if detail.isEmpty {
+                clearFailure()
+                status.text = "KAG \(prefix) · \(count) 层 · 点画面继续"
+            } else {
+                // 还能画，但脚本里已经抛过 —— 这最常见（一句坏标签不该让
+                // 整个游戏停），所以只提示、不遮挡画面。
+                showFailure("还有一层能画，但脚本报错：\(detail)", detail: detail,
+                            prefix: prefix)
+            }
         } else if (result["ok"] as? Bool) != true {
             _ = sceneView.load(nil)
         }
+    }
+
+    /// M74：把失败写得看得见。红色 + 加粗，最多 4 行，点一下看全文。
+    private func showFailure(_ short: String, detail: String, prefix: String) {
+        lastFailureDetail = "KAG \(prefix)\n\n\(detail)"
+        status.textColor = UIColor(red: 1, green: 0.45, blue: 0.42, alpha: 1)
+        status.font = .systemFont(ofSize: 13, weight: .semibold)
+        // 底栏只有 4 行左右的余量，长报错在这里必须截断，全文进弹窗。
+        let brief = short.count > 90 ? String(short.prefix(90)) + "…" : short
+        status.text = "⚠︎ " + brief + "\n（点这里看完整报错）"
+    }
+
+    private func clearFailure() {
+        if lastFailureDetail.isEmpty { return }
+        lastFailureDetail = ""
+        status.textColor = UIColor(white: 1, alpha: 0.7)
+        status.font = .systemFont(ofSize: 12)
+    }
+
+    @objc private func showFailureDetail() {
+        guard !lastFailureDetail.isEmpty else { return }
+        let alert = UIAlertController(title: "运行期报错",
+                                      message: lastFailureDetail,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "复制", style: .default) { _ in
+            UIPasteboard.general.string = self.lastFailureDetail
+        })
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        present(alert, animated: true)
     }
 
     @objc private func dismissSelf() {

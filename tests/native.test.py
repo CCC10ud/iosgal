@@ -4095,6 +4095,21 @@ ok('if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }' in _m4_vc,
 ok('onKAGPlay' in _m4_gvc and 'playsKAG = true' in _m4_gvc,
    "M4a：游戏页有 KAG 真跑入口")
 
+# ---- M74：运行期失败必须上屏，而且点得开 --------------------------------
+# 以前 fatal 只在 status 里截 60 字、12pt 灰字，真跑起来卡住时玩家看到的
+# 是一句被切断的噪音，也没法把报错交回来。判据压成「短提示 + 全文 + 可复制」
+# 三件事都在：
+ok('private var lastFailureDetail = ""' in _m4_vc and
+   'private func showFailure(' in _m4_vc and
+   'private func clearFailure()' in _m4_vc,
+   "M74：预览页留住失败全文，能显示也能复位")
+ok('@objc private func showFailureDetail()' in _m4_vc and
+   'UIPasteboard.general.string = self.lastFailureDetail' in _m4_vc and
+   'UIAlertController(title: "运行期报错"' in _m4_vc,
+   "M74：点状态栏弹全文，可复制回传")
+ok('fatalBlock' in _m4_vc and 'fatalLine' in _m4_vc and 'lastScriptError' in _m4_vc,
+   "M74：全文里带位置（块名:行号），不只是一句引擎消息")
+
 
 # ---- M4b：真实包的 UTF-16 剧本真读 ----------------------------------------
 _m4b_build = open("tools/build_tjs2_test.sh", encoding="utf-8").read()
