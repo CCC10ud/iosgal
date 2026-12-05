@@ -4956,7 +4956,8 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
                               bool requirePicture = false,
                               bool requireTrans = false,
                               bool requireReg = false,
-                              bool requireSysHook = false) {
+                              bool requireSysHook = false,
+                              bool requireByteCode = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5051,10 +5052,12 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // 文字出 1035 句但 imageOps=0，就是「看得见字、看不见画」的铁证。
     int pictured = 0;
     int transReports = 0;
+    int byteCodeLoads = 0;
     if (char *js = GalBoxTJS2VisualSnapshot()) {
         const std::string sv(js);
         pictured = (int)IntField(js, "picturedLayers");
         transReports = (int)IntField(js, "transReports");
+        byteCodeLoads = (int)IntField(js, "byteCodeLoads");
         auto countOf = [&sv](const char *k) {
             int c = 0;
             for (std::size_t p = sv.find(k); p != std::string::npos;
@@ -5091,6 +5094,18 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
     // 而是 transCount 永远回不去、[wt] 永久阻塞，标题画面刷不出来。
     if (requireTrans && transReports < 1)
         return Fail("no transition reached the host (transReports=0)", NULL);
+
+    // M71：TJS2100 字节码。真包里 193/220 个 .tjs 是编译过的字节码，
+    // 只会编译源码的话这些文件一律报语法错，整包的系统层直接缺席。
+    // 夹具用的就是真包里的 bc_min.tjs（352 B，k2compat\k2compat_touchmouse.tjs）。
+    if (requireByteCode) {
+        if (last.find("字节码OK") == std::string::npos)
+            return Fail("TJS2100 bytecode script could not be executed "
+                        "(fell back to source compilation and threw)", NULL);
+        if (byteCodeLoads < 1)
+            return Fail("byteCodeLoads == 0: execStorage never took the "
+                        "LoadByteCode branch", NULL);
+    }
     return 0;
 }
 
@@ -7902,6 +7917,14 @@ int main(int argc, char **argv) {
         const std::string p = std::string(storage) + "/demo-game.xp3";
         if (!Exists(p)) return Fail("XP3DEMO: <storage>/demo-game.xp3 不存在", NULL);
         const int rc = RunCaseFullPlay(p.c_str(), true, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // BC：TJS2100 字节码能不能被 execStorage 认出来并执行。
+    if (std::strcmp(which, "BC") == 0) {
+        const std::string d = std::string(storage) + "/ksbc";
+        if (!Exists(d)) return Fail("BC: <storage>/ksbc 不存在", NULL);
+        const int rc = RunCaseFullPlay(d.c_str(), false, false, false, false, false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }

@@ -234,6 +234,8 @@ std::string gLastScriptError;
 // Calls = 内层脚本成功跑完。必须分开 —— 只有 Calls 的话，
 // 「调用了但内层抛异常」与「压根没调用」无法区分（run #24 踩过）。
 unsigned gExecStorageAttempts = 0;
+// M71：TJS2100 字节码加载成功的次数（真包系统层几乎全是字节码）。
+unsigned gByteCodeLoads = 0;
 
 // M2e-32：Scripts.evalStorage 的注册开关与调用计数。声明在 MakeExecResult
 // 之前 —— 诊断 JSON（MakeExecResult）要读它们，定义处在本文件下方 Scripts
@@ -506,6 +508,7 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"hostReadDelta\":" + std::to_string(readDelta);
     s += ",\"execStorageCalls\":" + std::to_string(execCalls);
     s += ",\"execStorageAttempts\":" + std::to_string(gExecStorageAttempts);
+    s += ",\"byteCodeLoads\":" + std::to_string(gByteCodeLoads);
     // M2e-32：evalStorage 是否被注册 + 成功求值次数。负向对照关掉注册后
     // enabled=false；正常路径 enabled=true 且 calls>=1（存档文件存在时）。
     s += ",\"evalStorageEnabled\":"
@@ -690,6 +693,7 @@ public:
                 gLastScriptError = "no active TJS2 engine";
                 return TJS_E_FAIL;
             }
+
             // 到这里文件已确实存在、流已打开、正文已读入（含 CP932 解码）。
             // 此后 ExecScript 抛异常属于「脚本内容的问题」，不再是「缺文件」。
             if (!gScriptTrace.empty()) gScriptTrace += ",";
@@ -705,6 +709,44 @@ public:
                 // （脚本名/行号/Exception 正文）永久丢掉 —— Initialize.tjs 的
                 // 失败点正是靠这些字段才能定位。
                 CaptureCurrentException();
+
+                // M71：TJS2100 字节码。
+                // 真包里 220 个 .tjs 有 193 个是编译过的字节码（文件头
+                // "TJS2100\0"），当源码编译必然是一句 Syntax error。
+                //
+                // 为什么放在**失败之后**才试：提前开流嗅探会让 hostReadDelta
+                // 加一，而 M2a 那批老用例全是按读取次数断言的 —— 试过一次就
+                // 把 M2a 打红了。这里只有真编译失败（也就是字节码文件）才会
+                // 多读一次，正常脚本的计数一点不变。
+                {
+                    tTJSBinaryStream *bs =
+                        TJS::TJSCreateBinaryStreamForRead(name, ttstr());
+                    if (bs) {
+                        bool isByteCode = false;
+                        try {
+                            isByteCode = gActiveEngine->LoadByteCode(
+                                bs, result, NULL, name.c_str());
+                        } catch (...) {
+                            isByteCode = false;
+                        }
+                        // tTJSBinaryStream 是虚析构，没有文本流那套 Destruct()。
+                        try { delete bs; } catch (...) {}
+                        if (isByteCode) {
+                            ++gExecStorageCalls;
+                            ++gByteCodeLoads;
+                            // 刚才那次源码编译失败留下的诊断要清掉，
+                            // 否则一个「其实跑成功了」的字节码脚本会在快照里
+                            // 顶着 fatal=Syntax error。
+                            gFatalMessage.clear();
+                            gFatalBlock.clear();
+                            gFatalLine = -1;
+                            gFatalException.clear();
+                            gLastScriptError.clear();
+                            return TJS_S_OK;
+                        }
+                    }
+                }
+
                 // 同样按「不覆盖更具体信息」处理：最内层（真正的根因）先写，
                 // 外层 execStorage 只补空。否则 upstream 一层层回卷时，
                 // 「哪个文件没找到」会被覆盖成一句 "exception in execStorage(...)"。
@@ -3802,6 +3844,9 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        // M16：剧情分段观测面 —— 段数就是「已经喂给 KAG 的句子数」。
        << ",\"scnSegs\":" << gScnSegCount
        << ",\"transReports\":" << gTransReports
+       // M71：字节码加载次数随快照一起报出来，判据才能区分
+       // 「真走了 LoadByteCode」和「刚好没抛」。
+       << ",\"byteCodeLoads\":" << gByteCodeLoads
        << ",\"windowFills\":" << gWindowFills
        << ",\"lastTextLayer\":\"" << JsonEscape(gLastTextLayerSize) << "\""
        << ",\"picturedLayers\":" << pictured
