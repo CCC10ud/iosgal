@@ -58,6 +58,11 @@ class GalBoxSystemHook
 		if(n == "" || _tbl === void) return 0;
 		_tbl[n] = fn;
 		_adds++;
+		// 同时写一份到 kag.sysHooks。`global` 在不同上下文里指向的是**不同的**
+		// 对象（宿主在启动期 exec 的 main/custom.tjs 与系统脚本不在同一条
+		// 上下文链上），所以只写 _tbl 的话，宿主侧加载的注册表剧本那头看不见。
+		// kag 是真全局，REG 那轮已经验证过跨上下文可见。
+		try { kag.sysHooks[n] = fn; } catch(eK) {}
 		return 0;
 	}
 	function remove(nm)
@@ -438,6 +443,11 @@ class KAGParser
 	// 扩展，注册方式未知；所以这里先做到「查表 + 命中就调 / 未命中就记账」，
 	// 把「哪些 hook 没人注册」变成可读的清单（M4d 的实际产出）。
 	var __syshookCalls = 0;
+	// M70：游戏自带系统层 main/custom.tjs 的加载状态（0=没试过）。
+	var __gameSystemLoaded = 0;
+	var __gameSystemTried = 0;
+	var __gameSystemOk = 0;
+	var __gameSystemErr = "";
 	var __syshookHits = 0;
 	var __syshookMiss = 0;
 	var __syshookErrs = 0;
@@ -3507,6 +3517,32 @@ class KAGParser
 	{
 		// M2E61T —— 与 M2E61 同生共死（负向对照按同标记删除）
 		__installCompatTags();
+		// M70：游戏自带系统层 main/custom.tjs —— 在这里加载，不放在宿主里。
+		// 原因是 TJS2 的上下文：宿主在启动期直接 ExecScript 是在**顶层上下文**
+		// 里跑的，那里 `kag` 是 undefined（实测 typeof kag == "undefined"），
+		// 而真包 custom.tjs 里满是 Dialog.add / SystemHook.add / kag.xxx，
+		// 一进去就抛。这里由解析器自己触发，Scripts.execStorage 继承的是
+		// conductor 的上下文，kag 可见，和真包里「游戏自己的 system 脚本
+		// 去 exec 它」是同一层。
+		// 失败不致命：它用到的原生面远比我们实现的多。
+		if(__gameSystemLoaded == 0)
+		{
+			__gameSystemLoaded = 1;
+			try
+			{
+				if(Storages.isExistentStorage("main/custom.tjs"))
+				{
+					__gameSystemTried = 1;
+					Scripts.execStorage("main/custom.tjs");
+					__gameSystemOk = 1;
+				}
+				else __gameSystemTried = 0;
+			}
+			catch(eGS)
+			{
+				try { __gameSystemErr = "" + eGS.message; } catch(eGS2) {}
+			}
+		}
 		// M2E59T_BEGIN
 		if(__scText !== void)
 		{

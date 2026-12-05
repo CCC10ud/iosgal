@@ -2759,10 +2759,9 @@ with open(os.path.join(_hk, 'main', 'custom.tjs'), 'wb') as f:
             .encode('utf-16-le'))
 with open(os.path.join(_hk, 'scenario', 'first.ks'), 'w',
           encoding='utf-8', newline='') as f:
+    # M70：不再由剧本自己 exec —— 走宿主的自动加载（真包就是这条：
+    # 游戏自带系统层在启动时挂上去，剧本碰都碰不到它）。
     f.write('*start\n'
-            '@iscript\n'
-            'Scripts.execStorage("main/custom.tjs");\n'
-            '@endscript\n'
             '[syshook name="title.demo"]\n'
             '[if exp="global.__hookFired == 1"]\n'
             '钩子OK。\n'
