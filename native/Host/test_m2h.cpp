@@ -4909,6 +4909,88 @@ static int RunCaseExtGame(const char *dir) {
     return 0;
 }
 
+// ---- M58 判据：iscript 内嵌脚本 + call/return 子脚本 ------------------------
+// 真实包里这三件事几乎绑在一起（pudemo 第 1 行就 @call snow.ks，snow.ks 里
+// 两个 @iscript 块 + 一个 @return）。只判「解析出节点」证明不了它们能跑。
+static int RunCaseKsPlay(const char *base) {
+    const std::string dir = std::string(base) + "/ksmini";
+    if (!Exists(dir + "/scenario/sub.ks"))
+        return Fail("KSPLAY fixture missing scenario/sub.ks", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir.c_str(), arc)) return Fail("cannot open the KSPLAY fixture", NULL);
+    // 与 REALGAME3 同一条路径：入口 startup.tjs 与 KAG 骨架都来自内置 bundle，
+    // 剧本/散文件来自夹具目录。没有 bundle 就没有 Initialize，压根起不来。
+    const std::string bundle = std::string(base) + "/m2h_game";
+    if (!GalBoxTJS2Install(&arc, "first.ks", bundle.c_str()))
+        return Fail("cannot install the KSPLAY fixture", NULL);
+    GalBoxTJS2SetIgnoreGameSystem(1);
+    GalBoxTJS2SetRetainEngine(1);
+    char *j = GalBoxTJS2ExecScript("startup.tjs", "1");
+    if (j) GalBoxTJS2Free(j);
+    for (int i = 0; i < 24; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+    }
+    const std::string text = GalBoxTJS2LastText() ? GalBoxTJS2LastText() : "";
+    std::printf("[m2h] KSPLAY text=<%s>\n", text.c_str());
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+
+    if (text.find("こんにちは") == std::string::npos)
+        return Fail("KSPLAY: the line after the @call never reached the screen", NULL);
+    return 0;
+}
+
+// ---- 启动器探针：把一个第三方包一路点到底 ---------------------------------
+// 目的不是判据，是「这个包能播多少」。玩家能玩多久，就是这里的句数。
+static int RunCaseFullPlay(const char *dir) {
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) {
+        std::printf("[fullplay] cannot open %s\n", dir);
+        return 2;
+    }
+    const char *bundle = std::getenv("GALBOX_BUNDLE");
+    if (!GalBoxTJS2Install(&arc, "startup.tjs", bundle ? bundle : "")) {
+        std::printf("[fullplay] install failed\n");
+        arc.close();
+        return 2;
+    }
+    GalBoxTJS2SetIgnoreGameSystem(1);
+    GalBoxTJS2SetRetainEngine(1);
+    std::printf("[fullplay] installed\n");
+    std::fflush(stdout);
+    char *j = GalBoxTJS2ExecScript("startup.tjs", "(kag ? 1 : 0)");
+    std::printf("[fullplay] executed: %s\n", j ? j : "(null)");
+    std::fflush(stdout);
+    if (j) GalBoxTJS2Free(j);
+
+    std::string last;
+    int lines = 0, taps = 0;
+    for (int i = 0; i < 6000; ++i) {
+        char *r = GalBoxTJS2AdvanceTap();
+        if (r) GalBoxTJS2Free(r);
+        ++taps;
+        if (taps % 500 == 0) {
+            std::printf("[fullplay] tap=%d lines=%d\n", taps, lines);
+            std::fflush(stdout);
+        }
+        std::string t = GalBoxTJS2LastText() ? GalBoxTJS2LastText() : "";
+        if (!t.empty() && t != last) {
+            last = t;
+            ++lines;
+        }
+        // 剧本结束：状态不再前进时提前收工（省掉 4000 次空转）。
+        if (i > 50 && lines == 0) break;
+    }
+    std::printf("[fullplay] dir=%s taps=%d lines=%d\n", dir, taps, lines);
+    std::printf("[fullplay] last=<%s>\n", last.c_str());
+    GalBoxTJS2SetRetainEngine(0);
+    GalBoxTJS2Uninstall();
+    arc.close();
+    return 0;
+}
+
 // ---- M49 判据：章节回览 ---------------------------------------------------
 static int RunCaseRealChapter(const char *dir) {
     if (!Exists(std::string(dir) + "/scn_d_probe.tjs"))
@@ -7701,6 +7783,16 @@ int main(int argc, char **argv) {
         return rc;
     }
     // 启动器探针：不属于任何里程碑，指哪跑哪。
+    if (std::strcmp(which, "KSPLAY") == 0) {
+        const int rc = RunCaseKsPlay(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    if (std::strcmp(which, "FULLPLAY") == 0) {
+        const int rc = RunCaseFullPlay(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
     if (std::strcmp(which, "EXTGAME") == 0) {
         const int rc = RunCaseExtGame(storage);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");

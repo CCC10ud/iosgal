@@ -2331,9 +2331,12 @@ public:
             gLastTextLayerSize = std::to_string(id) + ":" +
                                  std::to_string(it->second.imgW) + "x" +
                                  std::to_string(it->second.imgH);
-            if (std::getenv("GALBOX_TRACE_TEXT"))
-                std::fprintf(stderr, "[text] layer=%d <%s>\n", id,
-                             op.text.c_str());
+            if (std::getenv("GALBOX_TRACE_TEXT")) {
+                std::fprintf(stderr, "[text] layer=%d x=%.0f y=%.0f size=%.0f <%s> hex=",
+                             id, op.x, op.y, op.size, op.text.c_str());
+                for (unsigned char ch : op.text) std::fprintf(stderr, "%02X ", ch);
+                std::fprintf(stderr, "\n");
+            }
             ++gTextOps;   // M4n：对白上屏的最硬指标
             gLastTextGid = id;
             // M4r：当场量这一帧的字数与行数（ops 顺序即绘制顺序）。

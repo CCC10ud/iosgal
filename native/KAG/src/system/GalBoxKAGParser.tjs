@@ -648,6 +648,42 @@ class KAGParser
 		return line;
 	}
 
+	// M58：`@iscript` / `[iscript]` 是 KAG 的内嵌 TJS 块 —— 真实包里到处都是
+	//（krkrsdl2-kag3-demo 的 snow.ks 第 4 行就是它，整段插件代码写在里面）。
+	// 块内是**纯 TJS 源码**，不按标签解析；一直读到 endscript 为止。
+	// 原样执行，不塞给 Conductor（官方 handler 表里没有 iscript，
+	// 交出去只会得到「タグ/マクロ "iscript" は存在しません」）。
+	function __scScriptBlock()
+	{
+		var startLine = curLine;
+		var body = "";
+		while(true)
+		{
+			if(__scPos >= __scText.length) break;
+			var l2 = __scToEol();
+			var t = l2;
+			// 去行首空白再判终止符；块内正文保持原样（JS 对缩进敏感的是格式，不是语义）
+			while(t != "" && (t.substring(0, 1) == " " || t.substring(0, 1) == "\t"))
+				t = t.substring(1, t.length - 1);
+			if(t == "@endscript" || t == "[endscript]" || t == "endscript") break;
+			if(body != "") body += "\n";
+			body += l2;
+			// 逐行推进 curLine 由 __scToEol 负责
+		}
+		if(body == "") return void;
+		try
+		{
+			Scripts.exec(body, curStorage, startLine);
+		}
+		catch(eis)
+		{
+			// 插件出错不该让整个剧本停死：记下来，继续播。
+			try { global.__galbox_iscript_err = curStorage + ":" + startLine + " " + eis.message; }
+			catch(eis2) {}
+		}
+		return void;
+	}
+
 	// 按空白切参数，引号内不切（`text="a b"` 是一个 token）。
 	// ⚠️ TJS2 雷（M2e-59 实测 SIGSEGV）：把空串字面量 `""` 当实参传进函数后，
 	// 函数里对形参取 `str.length` 会崩在 GetStringProperty（不是抛异常，是
@@ -741,6 +777,12 @@ class KAGParser
 				var ln = __scToEol();
 				if(ln == "") continue;
 				var sp = ln.indexOf(" ");
+				// M58：`@iscript` 开块（此块只在无空格时出现，有参数的 iscript 罕见）
+				if(sp < 0 && ln == "iscript")
+				{
+					__scScriptBlock();
+					continue;
+				}
 				if(sp < 0)
 				{
 					var t0 = __scMacroAware(ln, "");
@@ -764,6 +806,11 @@ class KAGParser
 				}
 				if(body == "") continue;
 				var sp2 = body.indexOf(" ");
+				if(sp2 < 0 && body == "iscript")
+				{
+					__scScriptBlock();
+					continue;
+				}
 				if(sp2 < 0)
 				{
 					var t2 = __scMacroAware(body, "");
@@ -900,7 +947,10 @@ class KAGParser
 				else { __callErrs++; __callErrMsg = "no-storage"; }
 				continue;
 			}
-			if(nm == "ret")
+			// M58：官方写法是 `[return]`（kag3 的 @call/@return 成对出现），
+			// 骨架原来只认 `ret` —— 真实包里 return 一律报
+			// 「タグ/マクロ "return" は存在しません」，整条调用链断在这里。
+			if(nm == "ret" || nm == "return")
 			{
 				__retCalls++;
 				if(this.__scPopCall() == 0) return void;   // 栈空 = 整条调用链结束
