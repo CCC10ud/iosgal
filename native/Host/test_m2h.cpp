@@ -4955,7 +4955,8 @@ static int RunCaseKsPlay(const char *base) {
 static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
                               bool requirePicture = false,
                               bool requireTrans = false,
-                              bool requireReg = false) {
+                              bool requireReg = false,
+                              bool requireSysHook = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5027,6 +5028,16 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
         if (last.find("外部OK") == std::string::npos)
             return Fail("tag registered from an external storage script "
                         "(main/sys.tjs) via kag.tagHandlers was not dispatched", NULL);
+    }
+
+    // M68：SystemHook。真包 main/custom.tjs 用
+    // `SystemHook.add("title.xxx", function(){...})` 注册系统钩子，而真实
+    // sysscn/title.ks 通篇只有 `[syshook name="title.xxx"]` —— 钩子跑不起来
+    // 就是标题页全黑。这一条验「另一个 storage 上下文注册 → 剧本里派发」。
+    if (requireSysHook) {
+        if (last.find("钩子OK") == std::string::npos)
+            return Fail("SystemHook.add registered hook was not dispatched "
+                        "by [syshook] (scenario printed the NG branch)", NULL);
     }
     std::printf("[fullplay] dir=%s taps=%d lines=%d\n", dir, taps, lines);
     std::printf("[fullplay] last=<%s>\n", last.c_str());
@@ -7891,6 +7902,14 @@ int main(int argc, char **argv) {
         const std::string p = std::string(storage) + "/demo-game.xp3";
         if (!Exists(p)) return Fail("XP3DEMO: <storage>/demo-game.xp3 不存在", NULL);
         const int rc = RunCaseFullPlay(p.c_str(), true, true);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // SYSHOOK：专测 SystemHook.add 注册的系统钩子能不能被 [syshook] 派发。
+    if (std::strcmp(which, "SYSHOOK") == 0) {
+        const std::string p = std::string(storage) + "/kshook.xp3";
+        if (!Exists(p)) return Fail("SYSHOOK: <storage>/kshook.xp3 不存在", NULL);
+        const int rc = RunCaseFullPlay(p.c_str(), true, false, false, false, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }

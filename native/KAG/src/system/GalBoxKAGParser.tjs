@@ -20,6 +20,74 @@
 // ⚠️ TJS2 语法雷（M2e-3 踩过）：方法定义不要用 `...` 变参；`...` 只出现在
 // **调用方**（官方 super.xxx(...) 是转发实参），骨架这边用普通形参即可。
 
+
+// ---------------------------------------------------------------------------
+// M68：SystemHook —— 游戏自带系统层的注册口
+//
+// 真包 `main/custom.tjs` 是这么干的（普查时在 千恋＊万花 的包里读到）：
+//     SystemHook.add("title.logo", function(){ ...画 logo... });
+//     SystemHook.add("title.start", function(){ ...进游戏... });
+// 而真实 sysscn/title.ks 通篇只有 `[syshook name="title.xxx"]`，标签本身
+// 不画任何东西 —— 画面全在这些钩子里。以前 `[syshook]` 查的 `kag.sysHooks`
+// 没有任何人填充，145 个钩子全落进「未注册」分支，标题页只能靠兜底背景。
+//
+// 这里给一个真注册口：SystemHook.add 把函数塞进 global.__sysHooks，
+// `[syshook]` 优先查这张表。表放 global 上是因为游戏脚本在**另一个
+// storage 上下文**里执行（main/custom.tjs），只能靠真全局串起来。
+//
+// ⚠️ 写法受限：TJS2 里在类方法内读写 `global.xxx` 必须带 global. 前缀，
+// 不带会静默失败（M27 踩过）；而 `SystemHook` 这个对象本身要在**顶层**
+// 赋值，不能在 KAGParser 的类体里赋 —— 那会变成实例成员。
+// ---------------------------------------------------------------------------
+class GalBoxSystemHook
+{
+	// 方法体里别碰 global —— 类方法里读写 global 会静默失败（M27/M68 都踩过，
+	// try/catch 全吞，表现就是「调了 add 但表里什么都没有」）。字典在构造时
+	// 由顶层代码递进来，方法只动这个成员引用。
+	var _tbl = void;
+	var _adds = 0;
+
+	function init(tbl)
+	{
+		_tbl = tbl;
+		return 0;
+	}
+	function add(nm, fn)
+	{
+		var n = (nm === void) ? "" : ("" + nm);
+		if(n == "" || _tbl === void) return 0;
+		_tbl[n] = fn;
+		_adds++;
+		return 0;
+	}
+	function remove(nm)
+	{
+		var n = (nm === void) ? "" : ("" + nm);
+		if(n != "" && _tbl !== void) _tbl[n] = void;
+		return 0;
+	}
+	function exists(nm)
+	{
+		var n = (nm === void) ? "" : ("" + nm);
+		if(n != "" && _tbl !== void && _tbl[n] !== void) return 1;
+		return 0;
+	}
+	function count() { return _adds; }
+}
+
+try
+{
+	// ⚠️ 不能写 `if(global.__sysHooks === void)` —— 我们的 TJS2 里读一个
+	// **不存在**的成员会直接抛（REG 那轮探针报 Member "__reg" does not exist
+	// 就是它），不是返回 void。所以这里无条件建表再赋值，读侧一律包 try。
+	var __hookTbl = %[];
+	try { global.__sysHooks = __hookTbl; } catch(eHB) {}
+	var __sh = new GalBoxSystemHook();
+	__sh.init(__hookTbl);
+	try { global.SystemHook = __sh; } catch(eHC) {}
+}
+catch(eSH) {}
+
 class KAGParser
 {
 	// M2E13_BEGIN
@@ -3098,19 +3166,34 @@ class KAGParser
 						var hit = 0;
 						try
 						{
-							// 官方 core 没有这张表；游戏若要接管必须自己挂上来。
-							var tbl = kag.sysHooks;
+							// M68：先查 SystemHook.add 注册进来的表（游戏
+							// main/custom.tjs 走这条），再退回 kag.sysHooks。
+							var tbl = global.__sysHooks;
 							if(typeof tbl == "Object" && tbl[hn] !== void) hit = 1;
 						}
 						catch(e4) { hit = 0; }
-						if(hit == 1)
+						if(hit == 0)
+						{
+							try
+							{
+								var tbl2 = kag.sysHooks;
+								if(typeof tbl2 == "Object" && tbl2[hn] !== void) hit = 2;
+							}
+							catch(e4b) { hit = 0; }
+						}
+						if(hit != 0)
 						{
 							__syshookHits++;
-							try { kag.sysHooks[hn](); }
+							try
+							{
+								if(hit == 1) global.__sysHooks[hn]();
+								else kag.sysHooks[hn]();
+							}
 							catch(e5)
 							{
 								__syshookErrs++;
-								__syshookErrMsg = "" + e5.message;
+								try { __syshookErrMsg = "" + e5.message; }
+								catch(e5b) { __syshookErrMsg = "?"; }
 							}
 						}
 						else if(hn != "")
