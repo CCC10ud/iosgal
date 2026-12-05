@@ -4952,7 +4952,8 @@ static int RunCaseKsPlay(const char *base) {
 // isDirectoryMode()，而真 .xp3 走的是归档分支（locateBase / loadIndexChain /
 // buildResourceIndex），**从未被任何用例跑过**。而 ipa 装到 iPhone 上，
 // 用户从「文件」App 导入的就是 .xp3 —— 等于发出去的路径没测过。
-static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
+static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
+                              bool requirePicture = false) {
     galbox::XP3Archive arc;
     if (!OpenDir(dir, arc, true)) {
         std::printf("[fullplay] cannot open %s\n", dir);
@@ -5009,6 +5010,27 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     // 都没解码，玩家看到的是黑底白字。把最后一次点击的画面状态也报出来。
     // M62 之后 LastTap 返回新分配的串，Free 是安全的（之前它返回的是
     // std::string 内部缓冲，Free 一下就砸堆）。
+    // 画面到底出没出，LastTap 的串里看不出来（它只报 bgs/fgs 名字，
+    // 而 pudemo 这类包把图贴到 base 层再 @trans 过渡，根本不进 bgs）。
+    // 这里直接数场景图：多少个图层、多少个 image op、多少 fillRect。
+    // 文字出 1035 句但 imageOps=0，就是「看得见字、看不见画」的铁证。
+    int pictured = 0;
+    if (char *js = GalBoxTJS2VisualSnapshot()) {
+        const std::string sv(js);
+        pictured = (int)IntField(js, "picturedLayers");
+        auto countOf = [&sv](const char *k) {
+            int c = 0;
+            for (std::size_t p = sv.find(k); p != std::string::npos;
+                 p = sv.find(k, p + 1)) ++c;
+            return c;
+        };
+        std::printf("[fullplay] visual bytes=%zu layers=%d imageOps=%d "
+                    "rectOps=%d textOps=%d\n",
+                    sv.size(), countOf("\"gid\""), countOf("\"kind\":2"),
+                    countOf("\"kind\":0"), countOf("\"kind\":1"));
+        std::printf("[fullplay] visual json=<%s>\n", sv.c_str());
+        GalBoxTJS2Free(js);
+    }
     // 声明是 const char*（借用 → 拥有只改了语义，签名没动），所以这里用
     // const 接、再 const_cast 交给 Free。Linux 的 g++ 会拦 char* 初始化，
     // macOS 的 clang 不会 —— 本地绿不等于 CI 绿，这个差异已经吃过一次。
@@ -5023,6 +5045,10 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false) {
     // 等于「包能打开」冒充「包能玩」—— 正是 M50 假通过那类问题。
     if (lines < 1)
         return Fail("no dialogue came out (archive opened, script stayed silent)", NULL);
+    // 有字没图，玩家看到的就是黑底白字。内置演示包必须两者都有 ——
+    // 这是「装上第一眼」的质量线，不是锦上添花。
+    if (requirePicture && pictured < 1)
+        return Fail("dialogue came out but no picture (picturedLayers=0)", NULL);
     return 0;
 }
 
@@ -7825,6 +7851,15 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "FULLPLAY") == 0) {
         const int rc = RunCaseFullPlay(storage);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
+    // XP3DEMO：跑仓库里那个内置演示包（设备上「内置演示 · 星屑来信」用的
+    // 就是它），同时要求有字和有图。CI 会把 demo-game.xp3 拷到 <storage>/。
+    if (std::strcmp(which, "XP3DEMO") == 0) {
+        const std::string p = std::string(storage) + "/demo-game.xp3";
+        if (!Exists(p)) return Fail("XP3DEMO: <storage>/demo-game.xp3 不存在", NULL);
+        const int rc = RunCaseFullPlay(p.c_str(), true, true);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }
