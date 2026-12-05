@@ -224,6 +224,18 @@ std::wstring DecodeText(const std::vector<uint8_t>& d) {
         gLastTextEncoding = "utf-16le";
         return Utf16LEToWide(d.data() + 2, d.size() - 2);
     }
+    // M69：无 BOM 的 UTF-16LE。真包里多数带 BOM，但不是全都带；而 UTF-16LE
+    // 的日文/ASCII 混排有个稳定的指纹 —— **奇数位**大量 0x00。CP932 文本
+    // 里几乎不可能出现 NUL（脚本是纯文本），所以这个判据不会误伤。
+    if (d.size() >= 4) {
+        size_t pairs = d.size() / 2, zeros = 0;
+        for (size_t i = 1; i < pairs * 2; i += 2)
+            if (d[i] == 0x00) ++zeros;
+        if (pairs > 0 && zeros * 10 >= pairs * 3) {   // >= 30%
+            gLastTextEncoding = "utf-16le-nobom";
+            return Utf16LEToWide(d.data(), d.size());
+        }
+    }
     std::wstring w;
     if (ScanUtf8(d.data(), d.size(), &w)) {
         gLastTextEncoding = "utf-8";
