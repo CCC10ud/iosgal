@@ -165,6 +165,8 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 		             StringArray.size(), OctetArray.size(), ByteArray.size(),
 		             ShortArray.size(), LongArray.size(), LongLongArray.size(),
 		             DoubleArray.size());
+		std::fprintf(stderr, "[bc] sizes: variant=%zu int32=%zu\n",
+		             sizeof(tTJSVariant), sizeof(tjs_int32));
 		std::fprintf(stderr, "[bc] slen[0..5]=");
 		for (int q = 0; q < 6 && q < (int)StringArray.size(); q++)
 			std::fprintf(stderr, "%d,", (int)ttstr(StringArray[q]).length());

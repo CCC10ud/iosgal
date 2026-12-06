@@ -673,7 +673,7 @@ public:
             std::string nameU8 = WideToUtf8(name.c_str());
             if (!galbox::host::IsExistentStorage(nameU8)) {
                 gLastScriptError = "Storages: script not found via autoPath: " + nameU8;
-                return TJS_E_FAIL;
+                { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             // 尝试与成功要分开计数：内层脚本抛异常时 execStorage 会返回
             // TJS_E_FAIL，execStorageCalls 不加 —— 若只有这一个计数，
@@ -684,7 +684,7 @@ public:
             if (!stream) {
                 gLastScriptError = "stream factory returned NULL for " +
                                    WideToUtf8(name.c_str());
-                return TJS_E_FAIL;
+                { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             tTJSString body;
             try {
@@ -693,11 +693,11 @@ public:
             } catch (...) {
                 try { stream->Destruct(); } catch (...) {}
                 gLastScriptError = "host read failed for " + WideToUtf8(name.c_str());
-                return TJS_E_FAIL;
+                { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             if (!gActiveEngine) {
                 gLastScriptError = "no active TJS2 engine";
-                return TJS_E_FAIL;
+                { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             if (std::getenv("GALBOX_BC_DBG"))
                 std::fprintf(stderr, "[exec] %s engine=%p global=%p\n",
@@ -725,6 +725,22 @@ public:
                         std::fprintf(stderr, "[compat] after %s typeof=%ls\n",
                                      nameU8.c_str(),
                                      (const wchar_t*)chk.GetString());
+                        tTJSVariant kw;
+                        gActiveEngine->EvalExpression(
+                            TJS_W("typeof global.KAGWindow"), &kw,
+                            NULL, name.c_str(), 0);
+                        tTJSVariant kwv;
+                        const tjs_char *kwt = TJS_W("?");
+                        try {
+                            gActiveEngine->EvalExpression(
+                                TJS_W("global.KAGWindow"), &kwv,
+                                NULL, name.c_str(), 0);
+                        } catch (...) {}
+                        std::fprintf(stderr,
+                                     "[compat] after %s KAGWindow typeof=%ls type=%d\n",
+                                     nameU8.c_str(),
+                                     (const wchar_t*)kw.GetString(),
+                                     (int)kwv.Type());
                     } catch (...) {
                         std::fprintf(stderr, "[compat] after %s <check threw>\n",
                                      nameU8.c_str());
@@ -809,10 +825,15 @@ public:
                 // 同样按「不覆盖更具体信息」处理：最内层（真正的根因）先写，
                 // 外层 execStorage 只补空。否则 upstream 一层层回卷时，
                 // 「哪个文件没找到」会被覆盖成一句 "exception in execStorage(...)"。
+                std::fprintf(stderr,
+                             "[execStorage] caught %s -> msg=%s block=%s line=%lld exc=%s\n",
+                             WideToUtf8(name.c_str()).c_str(),
+                             gFatalMessage.c_str(), gFatalBlock.c_str(),
+                             (long long)gFatalLine, gFatalException.c_str());
                 if (gLastScriptError.empty())
                     gLastScriptError = "exception in execStorage(" +
                                        WideToUtf8(name.c_str()) + ")";
-                return TJS_E_FAIL;
+                { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             return TJS_S_OK;
         }

@@ -9,6 +9,9 @@
 // TJS2's C++ exception class and exception message
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
+#include <execinfo.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 
 #include "tjsScriptBlock.h"
@@ -265,6 +268,15 @@ void TJSThrowFrom_tjs_error(tjs_error hr, const tjs_char *name)
 	default:
 		if(TJS_FAILED(hr))
 		{
+			// M80 诊断：未知错误码要能看到访问的名字和调用栈。
+			if(std::getenv("GALBOX_ERR_BT"))
+			{
+				fprintf(stderr, "[err] tjs_error %08X name=%ls\n", (unsigned)hr,
+				        (const wchar_t*)(name ? name : TJS_W("(null)")));
+				void *bt[16];
+				int n = backtrace(bt, 16);
+				backtrace_symbols_fd(bt, n, 2);
+			}
 			tjs_char buf[256];
 			TJS_sprintf(buf, TJS_W("Unknown failure : %08X"), hr);
 			TJS_eTJSError(buf);

@@ -211,6 +211,13 @@ static void SetOctetProperty(tTJSVariant *param, const tTJSVariant *octet,
 }
 
 //---------------------------------------------------------------------------
+// M79 诊断：最后 32 条被执行的 opcode（环型缓冲）。真包 system.tjs 里出现
+// 「ra[1] 是整数却当成对象取属性」，说明前面的指令流已经错位；只打印失败
+// 那条指令看不到上下文，这里留一圈轨迹。
+static bool gOpRingOn = std::getenv("GALBOX_OP_RING") != nullptr;
+static tjs_int32 gOpRing[32][5];
+static int gOpRingPos = 0;
+
 // tTJSObjectProxy
 //---------------------------------------------------------------------------
 class tTJSObjectProxy : public iTJSDispatch2
@@ -250,6 +257,9 @@ private:
 	iTJSDispatch2 *Dispatch2;
 
 public:
+	// M79 诊断用：属性查找失败时要能看清 proxy 各自查了哪个对象。
+	iTJSDispatch2 *DbgDispatch1() const { return Dispatch1; }
+	iTJSDispatch2 *DbgDispatch2() const { return Dispatch2; }
 
 	tjs_uint TJS_INTF_METHOD  AddRef(void)
 	{
@@ -772,7 +782,12 @@ void TJSVariantArrayStackCompactNow()
 void tTJSInterCodeContext::ExecuteAsFunction(iTJSDispatch2 *objthis,
 	tTJSVariant **args, tjs_int numargs, tTJSVariant *result, tjs_int start_ip)
 {
-	tjs_int num_alloc = MaxVariableCount + VariableReserveCount + 1 + MaxFrameCount;
+	// M80：参数区是 ra-3, ra-4, ... ra-(FuncDeclArgCount+2)，寄存器区必须
+	// 在左侧为形参预留 FuncDeclArgCount 个位置。原实现只留了 reserve(2)，
+	// 形参多于 0 个时就会写穿到栈上别的帧，把上层帧的 ra[-2]（this）冲掉，
+	// 表现为 this 变成整数 1、随后所有属性访问都 member-not-found。
+	tjs_int num_alloc = MaxVariableCount + VariableReserveCount +
+		FuncDeclArgCount + 1 + MaxFrameCount;
 	TJSVariantArrayStackAddRef();
 //	AddRef();
 //	if(objthis) objthis->AddRef();
@@ -780,7 +795,8 @@ void tTJSInterCodeContext::ExecuteAsFunction(iTJSDispatch2 *objthis,
 	{
 		tTJSVariant *regs =
 			TJSVariantArrayStack->Allocate(num_alloc);
-		tTJSVariant *ra = regs + MaxVariableCount + VariableReserveCount; // register area
+		tTJSVariant *ra = regs + MaxVariableCount + VariableReserveCount +
+			FuncDeclArgCount; // register area
 
 		// objthis-proxy
 
@@ -834,6 +850,17 @@ void tTJSInterCodeContext::ExecuteAsFunction(iTJSDispatch2 *objthis,
 		{
 			ra[-1].SetObject(objthis, objthis);
 			ra[0].Clear();
+			{
+				static int dbgEnter = 0;
+				if (gOpRingOn && dbgEnter < 400) {
+					dbgEnter++;
+					std::fprintf(stderr,
+					             "[vm] enter ctx=%d maxvar=%d n=%d this_t=%d regs=%p ra=%p\n",
+					             (int)ContextType, (int)MaxVariableCount,
+					             (int)num_alloc, (int)ra[-2].Type(),
+					             (void*)regs, (void*)ra);
+				}
+			}
 
 			// transfer arguments
 			if(numargs >= FuncDeclArgCount)
@@ -1061,6 +1088,14 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 			}
 #endif	// ENABLE_DEBUGGER
 			codesave = code;
+			if (gOpRingOn) {
+				int k = gOpRingPos++ & 31;
+				gOpRing[k][0] = (tjs_int32)(code - CodeArea);
+				gOpRing[k][1] = code[0];
+				gOpRing[k][2] = code[1];
+				gOpRing[k][3] = code[2];
+				gOpRing[k][4] = code[3];
+			}
 			switch(*code)
 			{
 			case VM_NOP:
@@ -1653,12 +1688,78 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 		clo.ObjThis ? clo.ObjThis : ra[-1].AsObjectNoAddRef();
 	hr = clo.PropGet(flags, name->GetString(), name->GetHint(),
 	                 result_reg, objthis);
+	if (gOpRingOn && name->Type() == tvtString) {
+		const tjs_char *dn = name->GetString();
+		if (dn && TJS_strcmp((const tjs_char*)dn, TJS_W("KAGWindow")) == 0)
+			std::fprintf(stderr,
+			             "[vm] gpd KAGWindow hr=%d wrote_type=%d dst=%p\n",
+			             (int)hr, (int)result_reg->Type(), (void*)result_reg);
+	}
 	if(TJS_FAILED(hr))
 	{
 		// M79 诊断：TJS 的 "Member ... does not exist" 只带成员名，不带
 		// 对象，定位不到是哪一层对象缺成员。把接收者类名一起打出来。
 		if (std::getenv("GALBOX_BC_DBG")) {
 			iTJSDispatch2 *recv = clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef();
+			// dispatch 才是真正被查的对象；recv 只是 getter 的 this。
+			iTJSDispatch2 *disp = clo.Object;
+			iTJSDispatch2 *glob = Block->GetTJS()->GetGlobalNoAddRef();
+			{
+				const int n = gOpRingPos < 32 ? gOpRingPos : 32;
+				std::fprintf(stderr, "[vm] ring (VM_GLOBAL=%d, VM_GPD=%d, last %d):\n",
+				             (int)VM_GLOBAL, (int)VM_GPD, n);
+				for (int q = 0; q < n; q++) {
+					int k = (gOpRingPos - n + q) & 31;
+					std::fprintf(stderr, "[vm]   ip=%-5d op=%-3d a=%d b=%d c=%d",
+					             (int)gOpRing[k][0], (int)gOpRing[k][1],
+					             (int)gOpRing[k][2], (int)gOpRing[k][3],
+					             (int)gOpRing[k][4]);
+					if (gOpRing[k][1] == VM_GPD || gOpRing[k][1] == VM_GPDS ||
+					    gOpRing[k][1] == VM_GPI || gOpRing[k][1] == VM_GPIS) {
+						const tTJSVariant &cv = TJS_GET_VM_REG(DataArea, gOpRing[k][4]);
+						if (cv.Type() == tvtString) {
+							const tjs_char *rn = cv.GetString();
+							std::fprintf(stderr, " name=%ls",
+							             (const wchar_t*)(rn ? rn : TJS_W("(null)")));
+						} else {
+							std::fprintf(stderr, " ctype=%d", (int)cv.Type());
+						}
+					}
+					std::fprintf(stderr, "\n");
+				}
+			}
+			std::fprintf(stderr, "[vm] code op=%d ra1=%d ra2=%d cst=%d maxvar=%d\n",
+			             (int)code[0], (int)code[1], (int)code[2], (int)code[3],
+			             (int)MaxVariableCount);
+			std::fprintf(stderr, "[vm] dispatch=%p global=%p same=%d type=%d\n",
+			             (void*)disp, (void*)glob, disp == glob ? 1 : 0,
+			             (int)ra_code2->Type());
+			if (glob) {
+				try {
+					tTJSVariant mm;
+					tjs_error h2 = glob->PropGet(0, TJS_W("KAGWindow"), NULL,
+					                             &mm, glob);
+					std::fprintf(stderr,
+					             "[vm] probe global.KAGWindow hr=%d type=%d\n",
+					             (int)h2, (int)mm.Type());
+				} catch (...) {
+					std::fprintf(stderr, "[vm] probe global.KAGWindow threw\n");
+				}
+			}
+			if (disp && disp != glob) {
+				if (tTJSObjectProxy *px = dynamic_cast<tTJSObjectProxy *>(disp))
+					std::fprintf(stderr, "[vm]   proxy d1=%p d2=%p d1_is_global=%d\n",
+					             (void*)px->DbgDispatch1(), (void*)px->DbgDispatch2(),
+					             px->DbgDispatch1() == glob ? 1 : 0);
+			}
+			std::fprintf(stderr,
+			             "[vm] ctx type=%d maxvar=%d reserve=%d maxframe=%d ra=%p this_type=%d\n",
+			             (int)ContextType, (int)MaxVariableCount,
+			             (int)VariableReserveCount, (int)MaxFrameCount,
+			             (void*)ra, (int)ra[-2].Type());
+			std::fprintf(stderr, "[vm]   hintp=%p hintval=%d\n",
+			             (void*)name->GetHint(),
+			             name->GetHint() ? (int)*(name->GetHint()) : -12345);
 			std::fprintf(stderr, "[vm] prop miss %ls hr=%d flags=%u recv=%p self=%p tjs=%p global=%p\n",
 			             (const wchar_t*)name->GetString(), (int)hr,
 			             (unsigned)flags,
@@ -2510,9 +2611,24 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 
 	TJS_END_FUNC_CALL_ARGS
 
-	if(TJS_FAILED(hr))
+	if(TJS_FAILED(hr)) {
+		if (gOpRingOn) {
+			tTJSVariantClosure c2 =
+				TJS_GET_VM_REG(ra, code[2]).AsObjectClosureNoAddRef();
+			std::fprintf(stderr,
+			             "[vm] callfail name=%ls hr=%d obj=%p objs=%p this=%p ctx=%ls\n",
+			             (const wchar_t*)ttstr(TJS_GET_VM_REG(DataArea, code[3])).c_str(),
+			             (int)hr, (void*)c2.Object, (void*)c2.ObjThis,
+			             (void*)ra[-1].AsObjectNoAddRef(),
+			             (const wchar_t*)"?");
+			for (int ai = 0; ai < numargs && ai < 3; ai++)
+				std::fprintf(stderr, "[vm]   arg%d type=%d val=%ls\n", ai,
+				             (int)args[ai]->Type(),
+				             (const wchar_t*)ttstr(*args[ai]).c_str());
+		}
 		TJSThrowFrom_tjs_error(hr,
 			ttstr(TJS_GET_VM_REG(DataArea, code[3])).c_str());
+	}
 
 	return code_size + 4;
 }
@@ -3176,10 +3292,18 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 		if(ContextType == ctProperty)
 		{
 			// executed as a property getter
-			if(PropGetter)
-				return PropGetter->FuncCall(0, NULL, NULL, result, 0, NULL,
+			if(PropGetter) {
+				// M79 诊断：getter 有没有真的写返回值。真包里 KAGWindow 取到
+				// 整数 1（寄存器残留），怀疑 getter 返回 void 而调用方没覆盖。
+				tTJSVariant tmp;
+				tjs_error ghr = PropGetter->FuncCall(0, NULL, NULL, &tmp, 0, NULL,
 					objthis);
-			else
+				if (gOpRingOn)
+					std::fprintf(stderr, "[vm] getter hr=%d type=%d\n",
+					             (int)ghr, (int)tmp.Type());
+				if (result) *result = tmp;
+				return ghr;
+			} else
 				return TJS_E_ACCESSDENYED;
 		}
 	}

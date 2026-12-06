@@ -1131,13 +1131,10 @@ tTJSCustomObject::tTJSSymbolData * tTJSCustomObject::Find(const tjs_char * name,
 	}
 
 	tjs_uint32 hash = tTJSHashFunc<tjs_char *>::Make(name);
-	if(hint && *hint)
-	{
-		if(*hint == hash) return NULL;
-			// given hint was not differ from the hash;
-			// we already know that the member was not found.
-	}
-
+	// M80: hint 不能用来缓存“这个名字没找到”。
+	// hint 是字符串对象自己的字段，会跨对象共享：
+	// 同一个名字在 A 对象上没找到，到 B 对象上就会被当成“不存在”而直接跳过
+	// 完整搜索。真包 system.tjs 里 selectFontDoUserSelect 就是这样被吃掉的。
 	if(hint) *hint = hash;
 
 	tTJSSymbolData * lv1 = Symbols + (hash & HashMask);
@@ -1427,7 +1424,13 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		data = Add(membername, hint);
 	}
 
-	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
+	if(!data) {
+		static const bool dbgMiss = std::getenv("GALBOX_OP_RING") != nullptr;
+		if(dbgMiss && membername && TJS_strstr(membername, TJS_W("selectFont")))
+			std::fprintf(stderr, "[obj] miss %ls classnames=%d\n",
+			             (const wchar_t*)membername, (int)ClassNames.size());
+		return TJS_E_MEMBERNOTFOUND; // not found
+	}
 
 	return TJSDefaultPropGet(flag, GetValue(data), result, objthis);
 }
