@@ -4887,6 +4887,10 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             " try { kag.conductor.oneshot.trigger(); d = d + \";trig=ok\"; }"
             " catch(e) { d = d + \";trig=THROW:\" + e.message; }"
             "} catch(e) { d = d + \";OUTER=THROW:\" + e.message; }"
+            "try { d = d + \";cur=\" + (typeof kag.current); } catch(e) { d = d + \";cur=THROW\"; }"
+            "try { d = d + \";kn=\" + (typeof kag.names); } catch(e) { d = d + \";kn=THROW\"; }"
+            "try { d = d + \";cn=\" + (typeof kag.current.names); } catch(e) { d = d + \";cn=THROW\"; }"
+            "try { d = d + \";cnu=\" + (kag.current.names === void); } catch(e) { d = d + \";cnu=THROW\"; }"
             "global.__galbox_kagdiag = d;";
         try {
             std::wstring w = Utf8ToWide(kKagDiagSnippet);
@@ -4897,7 +4901,14 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             ttstr s(r);
             gKagDiag = WideToUtf8(s.c_str());
         } catch (...) {
-            if (gKagDiag.empty()) gKagDiag = "kagDiag itself threw";
+            if (gKagDiag.empty()) {
+                std::string why = "kagDiag itself threw";
+                try { throw; }
+                catch (const TJS::eTJSScriptError &e) {
+                    why += ":" + WideToUtf8(e.GetMessage().c_str());
+                } catch (...) { why += ":?"; }
+                gKagDiag = why;
+            }
         }
     }
     ClearEngineScopedDiagnostics();

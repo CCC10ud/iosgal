@@ -73,6 +73,18 @@ class Layer
 
 	function _syncVisual()
 	{
+		// M122：把「具名图层」登记进父窗口的 names 字典。
+		// 官方 Kirikiri 的 Layer.name 是原生成员，登记由原生侧做；这边没有原生
+		// 侧，只能每次同步时按当前 name 补登记 —— 真包大量使用
+		// `kag.current.names.xxx` / EventProxyLayer，缺这份注册表会让
+		// UILoader 之后的 AfterInit 直接抛「レイヤ xxxがありません」。
+		try {
+			if (window !== void && window !== null && window.names !== void) {
+				var nm = "";
+				try { nm = name; } catch (e2) { nm = ""; }
+				if (nm !== void && nm !== null && nm != "") window.names[nm] = this;
+			}
+		} catch (e0) {}
 		if (GalBoxVisual === void) return;
 		if (_gid < 0) return;
 		// visible 的读必须包 try：官方 AnimationLayer.tjs:1206 用
@@ -242,20 +254,9 @@ class Layer
 
 	// M2E18_BEGIN —— NONAME 负向对照按此标记整段删除
 	// 官方 LayerIntf.cpp 的**图层名**属性 name（字符串）。
-	// HistoryLayer.tjs:110 构造时 `name = "メッセージ履歴レイヤ";`，
-	// M2e-17 补上 cursor 后启动链正好停在这一句。
-	//
-	// 必须是**实例成员**：官方有两处 comp 图层互换——
-	//   GraphicLayer.tjs:134-136 / MessageLayer.tjs:2913-2915
-	//   `var tmp = src.name; src.name = name; name = tmp;`
-	// 写成全局会让两张图层共用一个名字，互换等于没换。
-	// 另有多处跨对象赋值：`lineBreak.name = "行クリック待ち記号"`（MainWindow:392）、
-	// `tempLayer.name = "一時ワークレイヤ"`（MainWindow:727）。
-	//
-	// 必须是**字符串真值**而不是 void：MainWindow.tjs:3219
-	// `'anim:' + layer.name + ':' + seg` 拿它做字符串拼接并当 conductor 键，
-	// void 会拼出 `(void)` 或污染键名，且不一定抛异常（静默错）。
-	// 取空串 "" 是 LayerIntf 的 TJSString 默认态：无名字时是空串，不是无值。
+	// HistoryLayer.tjs:110 构造时 `name = "メッセージ履歴レイヤ";`。
+	// 必须是实例成员（官方 GraphicLayer/MessageLayer 会互换两张图层的 name），
+	// 且默认是空串而不是 void。
 	var name = "";
 	// M2E18_END
 

@@ -49,6 +49,8 @@ class Window
 	var innerLeft = 0;
 	var innerTop = 0;
 	var isValidFlag = true;
+	// M122：具名图层注册表（见构造函数里的说明）
+	var names;
 
 	// M2E8_STYLE_BEGIN —— M2e-8 负向对照夹具按这对标记整段删掉，用来证明
 	// 这三个成员确实是官方 MainWindow.tjs:313-320 所必需，不是摆设。
@@ -76,6 +78,13 @@ class Window
 
 	function Window()
 	{
+		// M122：真包 KAG 用 `window.names[name]` 索引具名图层
+		//（main/custom.tjs 的 createLayer、sysscn/quickmenu.tjs 的
+		//  EventProxyLayer 都读它；main/yuzu_*.tjs 里 `kag.current.names.xxx`
+		//  满屏都是）。上层没这个字典 ⇒ EventProxyLayer 抛
+		//  「レイヤ customがありません」⇒ AfterInit/Initialize 全挂。
+		names = %[];
+
 		// M2e-7：官方 Window 构造时会带出一个 Menu 对象；KAGWindow 的
 		// KAGWindow_createMenus() 直接写 `menu.add(...)`，不会自己 new Menu。
 		// 骨架里补上这一句，才能让菜单脚本继续往下走。
