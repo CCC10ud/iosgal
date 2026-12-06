@@ -17,6 +17,7 @@
 //
 // 成功打印 M2B_RESULT=OK；build_tjs2_test.sh 检查该标记。
 #include "HostBridge.h"
+#include "HostInterface.hpp"
 #include "XP3Archive.hpp"
 
 #include <cstdio>
@@ -52,6 +53,10 @@ static bool Exists(const std::string &path) {
 int main(int argc, char **argv) {
     // 无缓冲：Linux 上若崩溃，已打印的进度不能丢在 stdio 缓冲里（run #48 诊断）
     std::setbuf(stdout, NULL);
+    // 本用例专门验证「错误 autoPath 必须失败」，所以关掉 M76 的
+    // 「全包唯一同名」兜底；否则 "Utils.tjs" 会被兜底命中，判据失效。
+    galbox::host::SetUniqueBasenameFallback(false);
+
     const char *gameDir = (argc > 1) ? argv[1] : "native/TJS2/build/m2b_game";
     const char *storage = (argc > 2) ? argv[2] : ".";
 

@@ -699,16 +699,37 @@ public:
                 gLastScriptError = "no active TJS2 engine";
                 return TJS_E_FAIL;
             }
+            if (std::getenv("GALBOX_BC_DBG"))
+                std::fprintf(stderr, "[exec] %s engine=%p global=%p\n",
+                             nameU8.c_str(), (void*)gActiveEngine,
+                             (void*)gActiveEngine->GetGlobalNoAddRef());
 
             // 到这里文件已确实存在、流已打开、正文已读入（含 CP932 解码）。
             // 此后 ExecScript 抛异常属于「脚本内容的问题」，不再是「缺文件」。
             if (!gScriptTrace.empty()) gScriptTrace += ",";
             gScriptTrace += nameU8;
             ++gScriptsRead;
+            if (std::getenv("GALBOX_TRACE_EXEC"))
+                std::fprintf(stderr, "[exec] %s\n", nameU8.c_str());
             try {
                 gActiveEngine->ExecScript(body.c_str(), result, NULL,
                                           name.c_str(), 0);
                 ++gExecStorageCalls;
+                // M79 诊断：定位是哪一个脚本把 vendor 全局开关弄丢的。
+                if (std::getenv("GALBOX_BC_DBG")) {
+                    try {
+                        tTJSVariant chk;
+                        gActiveEngine->EvalExpression(
+                            TJS_W("typeof global.selectFontDoUserSelect"), &chk,
+                            NULL, name.c_str(), 0);
+                        std::fprintf(stderr, "[compat] after %s typeof=%ls\n",
+                                     nameU8.c_str(),
+                                     (const wchar_t*)chk.GetString());
+                    } catch (...) {
+                        std::fprintf(stderr, "[compat] after %s <check threw>\n",
+                                     nameU8.c_str());
+                    }
+                }
             } catch (...) {
                 // 内层脚本抛的异常必须在这里就把「哪一句、什么正文」记下来。
                 // 只写一句 "exception in execStorage(xxx)" 会把 TJS 的真实错误
@@ -734,6 +755,30 @@ public:
                                 bs, result, NULL, name.c_str());
                         } catch (...) {
                             isByteCode = false;
+                            // 诊断：字节码是「加载成功但执行期抛异常」，还是
+                            // 压根加载失败？异常类型与正文打印出来，否则外层
+                            // 只剩一句 "Unknown failure : FFFFFFFF"。
+                            if (std::getenv("GALBOX_BC_DBG")) {
+                                try { throw; }
+                                catch (const TJS::eTJSScriptException &ex) {
+                                    std::fprintf(stderr,
+                                        "[bc] exec %s -> scriptException: %s @ %s:%lld\n",
+                                        WideToUtf8(name.c_str()).c_str(),
+                                        WideToUtf8(ex.GetMessage().c_str()).c_str(),
+                                        ex.GetBlockName() ? WideToUtf8(ex.GetBlockName()).c_str() : "?",
+                                        (long long)ex.GetSourceLine());
+                                } catch (const TJS::eTJS &ex) {
+                                    std::fprintf(stderr, "[bc] exec %s -> eTJS: %s\n",
+                                        WideToUtf8(name.c_str()).c_str(),
+                                        WideToUtf8(ex.GetMessage().c_str()).c_str());
+                                } catch (const std::exception &ex) {
+                                    std::fprintf(stderr, "[bc] exec %s -> std: %s\n",
+                                        WideToUtf8(name.c_str()).c_str(), ex.what());
+                                } catch (...) {
+                                    std::fprintf(stderr, "[bc] exec %s -> unknown\n",
+                                        WideToUtf8(name.c_str()).c_str());
+                                }
+                            }
                             // 先清掉上一次（源码编译失败）留下的诊断，否则
                             // CaptureCurrentException 会因为「不覆盖已有的」
                             // 把真正的字节码错误藏起来。
@@ -1459,6 +1504,63 @@ private:
     static tjs_uint32 ClassID;
 };
 tjs_uint32 tTJSNC_Debug::ClassID = (tjs_uint32)-1;
+
+// ---- M77：Plugins（原生 DLL 插件加载器）的空实现 --------------------------
+// 真包的 system/Override.tjs 一进来就 Plugins.link("xxx.dll")。iOS 上没有
+// DLL，也没有我们能跑的二进插件，缺这个类的直接后果是那句
+// `Member "Plugins" does not exist` —— 脚本死在第一行，后面整条链不执行。
+//
+// 语义取舍：link 一律返回 0（失败）。这不是偷懒 —— 返回 1 会让游戏以为
+// 插件真的挂上了，接着去调插件提供的函数，那时才是更难查的成员缺失；
+// 返回 0 等于告诉脚本「没有这个插件」，多数游戏会安静地走降级分支。
+class tTJSNC_Plugins : public tTJSNativeClass {
+public:
+    tTJSNC_Plugins() : tTJSNativeClass(TJS_W("Plugins")) {
+        TJS_BEGIN_NATIVE_MEMBERS(Plugins)
+        TJS_DECL_EMPTY_FINALIZE_METHOD
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(link)
+        {
+            // 官方签名：Plugins.link(name) -> 1 成功 / 0 失败
+            PushDebugLine(
+                "Plugins.link 被调用（iOS 无插件）: " + JoinParams(numparams, param),
+                false);
+            if (result) *result = static_cast<tjs_int>(0);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(link)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(unlink)
+        {
+            if (result) *result = static_cast<tjs_int>(1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(unlink)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(getFolderList)
+        {
+            // 官方返回「插件搜索目录」的数组。给空数组比抛异常好。
+            if (result) *result = tTJSVariant();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(getFolderList)
+
+        TJS_END_NATIVE_MEMBERS
+    }
+private:
+    static tjs_uint32 ClassID;
+};
+tjs_uint32 tTJSNC_Plugins::ClassID = (tjs_uint32)-1;
+
+void RegisterPluginsClass(tTJS *engine) {
+    iTJSDispatch2 *global = engine->GetGlobalNoAddRef();
+    if (!global) return;
+    iTJSDispatch2 *dsp = new tTJSNC_Plugins();
+    tTJSVariant val;
+    val = tTJSVariant(dsp, NULL);
+    dsp->Release();
+    global->PropSet(TJS_MEMBERENSURE, TJS_W("Plugins"), NULL, &val, global);
+}
 
 // ---- M1（⑧ 第 1 步，数据面）：Window / Layer 的可视化场景图 ---------------
 // 官方 Window/Layer 是绑死 Windows tp_stub 的原生类；我们的 Layer/Window 骨架
@@ -4033,6 +4135,7 @@ extern "C" char *GalBoxTJS2RunVisualDemo(void) {
             RegisterStoragesClass(tempEngine);
             RegisterSystemClass(tempEngine);
             RegisterDebugClass(tempEngine);
+            RegisterPluginsClass(tempEngine);
             RegisterGalBoxVisualClass(tempEngine);
             RegisterGalBoxSoundClass(tempEngine);
             engine = tempEngine;
@@ -4188,11 +4291,43 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         RegisterStoragesClass(engine);
         RegisterSystemClass(engine);
         RegisterDebugClass(engine);
+        RegisterPluginsClass(engine);
         RegisterGalBoxVisualClass(engine);
         RegisterGalBoxSoundClass(engine);
         // M2e-2：先装上 GalBox 的 Layer 骨架（若游戏包里带了），再跑入口脚本。
         // 商业游戏通常自带官方原生 Layer 语义，这里只是过渡兜底。
         LoadEngineShim(engine);
+
+        // M79：魔改版 KAG 的额外全局默认值。
+        //
+        // 真包 system/ 下的脚本是发行商改过的版本（柚子社的 system.tjs 会
+        // 裸读 selectFontDoUserSelect 这类全局开关），而 GalBox 为了启动链
+        // 可预测，system/ 一律用内置骨架，游戏自加的同名脚本不生效。结果
+        // 游戏脚本一读就是 "Member ... does not exist"，整个启动链停在第
+        // 22 个脚本。这里在入口脚本之前把已知的 vendor 开关写进 global。
+        //
+        // 必须用**赋值**而不是先读后判：TJS2 里读缺失成员会抛，赋值才会
+        // 创建成员。写在入口脚本之前，是因为 Initialize 之后 global 已经被
+        // Config 等内容填满，改起来风险更大。
+        {
+            static const tjs_char kCompat[] = TJS_W(
+                "try { global.selectFontDoUserSelect = true; } catch(e) {}\n");
+            try {
+                engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
+                if (std::getenv("GALBOX_BC_DBG")) {
+                    tTJSVariant chk;
+                    engine->EvalExpression(
+                        TJS_W("typeof global.selectFontDoUserSelect"), &chk,
+                        NULL, TJS_W("GalBoxCompatCheck"), 0);
+                    std::fprintf(stderr, "[compat] typeof=%ls global=%p\n",
+                                 (const wchar_t*)chk.GetString(),
+                                 (void*)engine->GetGlobalNoAddRef());
+                }
+            } catch (...) {
+                if (std::getenv("GALBOX_BC_DBG"))
+                    std::fprintf(stderr, "[compat] inject threw\n");
+            }
+        }
 
         stage = "entry";
         std::wstring entryW = Utf8ToWide(entryName);

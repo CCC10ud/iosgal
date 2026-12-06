@@ -12,6 +12,8 @@
 #include "tjsScriptBlock.h"
 #include "tjsByteCodeLoader.h"
 #include "tjsGlobalStringMap.h"
+#include <cstdio>
+#include <cstdlib>
 
 namespace TJS
 {
@@ -158,6 +160,18 @@ void tTJSByteCodeLoader::ReadDataArea( const tjs_uint8* buff, int offset, size_t
 }
 
 void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* buff, int offset, int size ) {
+	if (std::getenv("GALBOX_BC_DBG")) {
+		std::fprintf(stderr, "[bc] tables: str=%zu oct=%zu byte=%zu short=%zu long=%zu llong=%zu dbl=%zu\n",
+		             StringArray.size(), OctetArray.size(), ByteArray.size(),
+		             ShortArray.size(), LongArray.size(), LongLongArray.size(),
+		             DoubleArray.size());
+		std::fprintf(stderr, "[bc] slen[0..5]=");
+		for (int q = 0; q < 6 && q < (int)StringArray.size(); q++)
+			std::fprintf(stderr, "%d,", (int)ttstr(StringArray[q]).length());
+		if ((int)StringArray.size() > 92)
+			std::fprintf(stderr, " s92len=%d", (int)ttstr(StringArray[92]).length());
+		std::fprintf(stderr, "\n");
+	}
 	int toplevel = read4byte( &(buff[offset]) );
 	offset += 4;
 	int objcount = read4byte( &(buff[offset]) );
@@ -207,6 +221,12 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 
 		int count = read4byte( &(buff[offset]) );
 		offset += 4;
+		if (std::getenv("GALBOX_BC_DBG") && o < 24) {
+			int _nlen = (name >= 0 && name < (int)StringArray.size())
+			                ? (int)ttstr(StringArray[name]).length() : -1;
+			std::fprintf(stderr, "[bc] obj %d name=%d len=%d srcpos=%d\n",
+			             o, name, _nlen, count);
+		}
 
 		// �f�o�b�O�p�̃\�[�X�ʒu��ǂݍ���
 		tTJSInterCodeContext::tSourcePos* srcPos = NULL;
@@ -229,7 +249,13 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 		count = read4byte( &(buff[offset]) );
 		const tjs_int codeSize = count;
 		offset += 4;
-		tjs_int32* code = new tjs_int32[count];
+		// M78：这块内存最终由 tTJSInterCodeContext::Finalize() 里的
+		// TJS_free(CodeArea) 释放，所以必须用 TJS_malloc 分配 —— 原来写的
+		// new tjs_int32[] 配 free() 是分配器不匹配。小脚本上看不出来，
+		// 真包 107 KB 的 sysscn/system.tjs 一执行就直接段错误（ASan：
+		// alloc-dealloc-mismatch，tjsInterCodeGen.cpp:388 ← 本行）。
+		// 编译路径那边用的是 TJS_realloc，两条路现在都归 TJS_free 管。
+		tjs_int32* code = (tjs_int32*)TJS_malloc(sizeof(tjs_int32) * (count > 0 ? count : 1));
 		for( int i = 0; i < count; i++ ) {
 			tjs_int16 c = (tjs_int16)read2byte( &(buff[offset]) );
 			code[i] = c;
@@ -267,9 +293,26 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 				work.push_back( VariantRepalace( &(vdata[i]), index ) );
 				break;
 			case TYPE_STRING:
+				// 越界索引会取到垃圾 ttstr，.c_str() 出来是个野指针，
+				// 存进 variant 之后要等到脚本「对字符串取属性」时才崩，
+				// 崩溃点离根因十万八千里。这里先挡住并报出真实索引。
+				if (index < 0 || index >= (int)StringArray.size()) {
+					if (std::getenv("GALBOX_BC_DBG"))
+						std::fprintf(stderr, "[bc] STRING index oob: %d / %zu\n",
+						             index, StringArray.size());
+					vdata[i].Clear();
+					break;
+				}
 				vdata[i] = StringArray[index].c_str(); // tTJSString
 				break;
 			case TYPE_OCTET:
+				if (index < 0 || index >= (int)OctetArray.size()) {
+					if (std::getenv("GALBOX_BC_DBG"))
+						std::fprintf(stderr, "[bc] OCTET index oob: %d / %zu\n",
+						             index, OctetArray.size());
+					vdata[i].Clear();
+					break;
+				}
 				vdata[i] = OctetArray[index]; // tTJSVariantOctet
 				break;
 			case TYPE_REAL:

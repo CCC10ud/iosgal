@@ -12,6 +12,8 @@
 #include "tjsCommHead.h"
 
 #include "tjsInterCodeExec.h"
+#include <cstdio>
+#include <cstdlib>
 #include "tjsInterCodeGen.h"
 #include "tjsScriptBlock.h"
 #include "tjsError.h"
@@ -48,19 +50,29 @@ static void GetStringProperty(tTJSVariant *result, const tTJSVariant *str,
 	// processes properties toward strings.
 	if(member.Type() != tvtInteger && member.Type() != tvtReal)
 	{
+		// M79 诊断：member 若是「类型看着像字符串、String 指针其实是野值」的
+		// union 脏数据，下面 name[0] 会直接踩空（ASan: SEGV on 0x64）。
 		const tjs_char *name = member.GetString();
+		if (std::getenv("GALBOX_BC_DBG"))
+			std::fprintf(stderr, "[vm] GSP type=%d str=%p strv=%p\n",
+			             (int)member.Type(), (void*)name,
+			             (void*)str->AsStringNoAddRef());
 		if(!name) TJSThrowFrom_tjs_error(TJS_E_MEMBERNOTFOUND, TJS_W(""));
 
 		if(!TJS_strcmp(name, TJS_W("length")))
 		{
 			// get string length
 			const tTJSVariantString * s = str->AsStringNoAddRef();
-#ifdef __CODEGUARD__
+			// M79：空串（""）在 TJS2 里 tTJSVariantString 是 NULL，
+			// 空串取 .length 必须得到 0。原来这段只在 __CODEGUARD__ 打开时
+			// 才判空，正常构建下就是 s->GetLength() 空指针调用 —— clang 把
+			// 成员函数里的 if(!this) 当 UB 删掉，直接信号崩（ASan: SEGV
+			// on 0x64，正是读 this 的成员偏移）。真包 system.tjs 里遍地
+			// 空串求长度，这条不修就一步都走不过去。
 			if(!s)
-				*result = tTVInteger(0); // tTJSVariantString::GetLength can return zero if 'this' is NULL
+				*result = tTVInteger(0);
 			else
-#endif
-			*result = tTVInteger(s->GetLength());
+				*result = tTVInteger(s->GetLength());
 			return;
 		}
 		else if(name[0] >= TJS_W('0') && name[0] <= TJS_W('9'))
@@ -84,7 +96,11 @@ static void GetStringProperty(tTJSVariant *result, const tTJSVariant *str,
 	else // member.Type() == tvtInteger || member.Type() == tvtReal
 	{
 		const tTJSVariantString * valstr = str->AsStringNoAddRef();
+		// M79：空串取数字下标（""[0]）在 TJS2 里应当得到空串。valstr 为空
+		// 就是这种情况，先短路掉，别让后面那句 GetString() 落到空指针上。
+		if(!valstr) { *result = tTJSVariant(TJS_W("")); return; }
 		const tjs_char *s = str->GetString();
+		if(!s) { *result = tTJSVariant(TJS_W("")); return; }
 		tjs_int n = (tjs_int)member.AsInteger();
 		tjs_int len = valstr->GetLength();
 		if(n == len) { *result = tTJSVariant(TJS_W("")); return; }
@@ -1586,13 +1602,39 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 	const tjs_int32 *code, tjs_uint32 flags)
 {
 	// ra[code[1]] = ra[code[2]][DataArea[ra[code[3]]]];
+	// M79 诊断：code[3] 是常量区下标，越界就会拿一个野 variant 当属性名，
+	// 下一个函数（GetStringProperty）里崩成 0x64 这种地址，离根因很远。
+	// M79：DataArea 的访问用的是「字节偏移」，容量是 DataAreaSize 个
+	// tTJSVariant。真包 system.tjs 里出现过偏移落在容量外的情况，读到的是
+	// 野内存，属性名变成垃圾指针，崩在 GetStringProperty 的 name[0]
+	// （ASan 报 SEGV on 0x64），离根因十万八千里。这里挡一道：越界就当
+	// 成员不存在，返回 void，让脚本自己走降级分支，别把进程带走。
+	if (code[3] < 0 || code[3] >= DataAreaSize * (tjs_int)sizeof(tTJSVariant)) {
+		if (std::getenv("GALBOX_BC_DBG"))
+			std::fprintf(stderr, "[vm] GPD oob off=%d cap=%d ctx=%p\n",
+			             code[3], DataAreaSize * (tjs_int)sizeof(tTJSVariant),
+			             (void*)GetName());
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		return;
+	}
 
 	tTJSVariant * ra_code2 = TJS_GET_VM_REG_ADDR(ra, code[2]);
 	tTJSVariantType type = ra_code2->Type();
 	if(type == tvtString)
 	{
-		GetStringProperty(TJS_GET_VM_REG_ADDR(ra, code[1]), ra_code2,
-			TJS_GET_VM_REG(DataArea, code[3]));
+		// M79：DataArea 里这一格如果是「类型是字符串、指针是野值」的
+		// variant，GetStringProperty 里 name[0] 会直接踩空（ASan 报
+		// SEGV on 0x64）。这里先验一下指针，坏格当空成员跳过。
+		tTJSVariant &nmv = TJS_GET_VM_REG(DataArea, code[3]);
+		const tjs_char *nm = nmv.GetString();
+		if(!nm || (uintptr_t)nm < (uintptr_t)0x1000) {
+			if (std::getenv("GALBOX_BC_DBG"))
+				std::fprintf(stderr, "[vm] GPD badname off=%d type=%d ptr=%p ctx=%p\n",
+				             code[3], (int)nmv.Type(), (void*)nm, (void*)GetName());
+			TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			return;
+		}
+		GetStringProperty(TJS_GET_VM_REG_ADDR(ra, code[1]), ra_code2, nmv);
 		return;
 	}
 	if(type == tvtOctet)
@@ -1610,7 +1652,19 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 		name->GetString(), name->GetHint(), TJS_GET_VM_REG_ADDR(ra, code[1]),
 			clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef());
 	if(TJS_FAILED(hr))
+	{
+		// M79 诊断：TJS 的 "Member ... does not exist" 只带成员名，不带
+		// 对象，定位不到是哪一层对象缺成员。把接收者类名一起打出来。
+		if (std::getenv("GALBOX_BC_DBG")) {
+			iTJSDispatch2 *recv = clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef();
+			std::fprintf(stderr, "[vm] prop miss %ls on recv=%p self=%p tjs=%p global=%p\n",
+			             (const wchar_t*)name->GetString(),
+			             (void*)recv, (void*)clo.ObjThis,
+			             (void*)Block->GetTJS(),
+			             (void*)Block->GetTJS()->GetGlobalNoAddRef());
+		}
 		TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
+	}
 }
 //---------------------------------------------------------------------------
 void tTJSInterCodeContext::SetPropertyDirect(tTJSVariant *ra,

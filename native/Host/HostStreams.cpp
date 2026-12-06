@@ -34,6 +34,8 @@
 #include <sys/stat.h>
 
 namespace {
+// M76 兜底开关，见 HostInterface.hpp。默认开：iOS 端导入的都是真包。
+bool gUniqueBasenameFallback = true;
 
 using TJS::tjs_char;
 using TJS::tjs_uint;
@@ -290,17 +292,35 @@ std::string NormalizeAutoPath(const std::string& p) {
 
 // 严格精确匹配：故意不用 XP3Archive::find()，它带 basename 宽松回退，
 // 会把 "bogus/Utils.tjs" 也判成存在，使 autoPath 看起来生效其实是假象。
+// M75：system/ 下的脚本「骨架优先，缺了借游戏的」。
+// M50 的策略是 system/ 一律只认内置 bundle —— 这条挡住了游戏那份给原版
+// Kirikiri 用的 Initialize 链（我们要的效果），但连带把游戏自己加的系统
+// 脚本也挡死了：真包 Initialize 里 exec 的 exroll.tjs / sysscn/*.tjs 根本
+// 不在我们的骨架里，于是整条链停在 "script not found"。
+//
+// 规则改成：内置 bundle 有同名文件就用内置的（骨架永远不会被游戏覆盖），
+// bundle 没有才回落到游戏包里的那份（游戏自己加的东西能用）。
+// BundleFirst 判断「这份是不是骨架自己的」。
+static bool BundleHas(const std::string& n) {
+    if (gBundleRoot.empty()) return false;
+    struct stat st;
+    return stat((gBundleRoot + "/" + n).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
 bool ExistsRaw(const std::string& n) {
     if (n.empty()) return false;
     const std::string key = AsciiLower(n);
-    if (gArchive && gArchive->isOpen() && !(gIgnoreGameSystem && IsSystemPath(n))) {
+    const bool sysPath = gIgnoreGameSystem && IsSystemPath(n);
+    // 骨架自己的文件：只在 bundle 里找，游戏那份不参与。
+    if (sysPath && BundleHas(n)) {
+        return true;
+    }
+    const bool sysOnly = false;   // M75：上面已经单独处理了「骨架自有」
+    if (gArchive && gArchive->isOpen()) {
         for (const auto& e : gArchive->entries()) {
             if (e.lowerName == key) return true;
         }
     }
-    // M50：兼容模式下 system/ 只认内置 bundle —— 游戏目录（storageRoot）里
-    // 那份也要挡住，否则「屏蔽」只挡住了 xp3，目录形态的游戏照样被读到。
-    const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
     // M53：本游戏的私有目录优先于公共根目录。
     if (!gGameKey.empty() && !sysOnly && !gStorageRoot.empty()) {
         struct stat st;
@@ -310,7 +330,6 @@ bool ExistsRaw(const std::string& n) {
     const std::string* roots[2] = { &gStorageRoot, &gBundleRoot };
     for (const std::string* root : roots) {
         if (root->empty()) continue;
-        if (sysOnly && root != &gBundleRoot) continue;
         struct stat st;
         if (stat((*root + "/" + n).c_str(), &st) == 0 && S_ISREG(st.st_mode))
             return true;
@@ -335,6 +354,36 @@ std::string ResolveStorage(const std::string& logical, bool countHit) {
             return cand;
         }
     }
+    // M76：最后一道兜底 —— 按文件名在整包里找，**唯一命中才用**。
+    //
+    // 真包常常这么要脚本：KAGLoadScript("exroll.tjs")，裸名。文件其实在
+    // sysscn/exroll.tjs，靠的是游戏自己那份 Initialize 里的 addAutoPath。
+    // 我们用的是骨架 Initialize，那份路径表不存在，于是整条链停在
+    // "script not found via autoPath: exroll.tjs" —— 文件明明就在包里。
+    //
+    // 不直接信任 basename（XP3Archive::find 的宽松回退正是为此被绕开）：
+    // 只有全包里**恰好一份**同名文件时才认，两份以上就是真歧义，照旧报找不到。
+    if (gUniqueBasenameFallback &&
+        n.find('/') == std::string::npos && gArchive && gArchive->isOpen()) {
+        std::string only;
+        int hits = 0;
+        for (const auto& e : gArchive->entries()) {
+            const std::string& nm = e.name;
+            const size_t slash = nm.find_last_of('/');
+            const std::string base = slash == std::string::npos ? nm : nm.substr(slash + 1);
+            if (AsciiLower(base) != AsciiLower(n)) continue;
+            ++hits;
+            only = nm;
+            if (hits > 1) break;
+        }
+        if (hits == 1) {
+            if (countHit) {
+                ++gAutoPathHits;
+                gLastResolvedPath = only + " (unique basename)";
+            }
+            return only;
+        }
+    }
     return std::string();
 }
 
@@ -351,11 +400,27 @@ bool ReadAll(const std::string& logical, std::vector<uint8_t>& out) {
         if (resolved.empty()) return false;
         n = resolved;
     }
-    if (gArchive && gArchive->isOpen() && !(gIgnoreGameSystem && IsSystemPath(n))) {
+    // M75：骨架自有文件只在 bundle 里取；游戏自己加的系统脚本照常从包里读。
+    const bool sysPath = gIgnoreGameSystem && IsSystemPath(n);
+    if (sysPath && BundleHas(n)) {
+        std::ifstream bf(gBundleRoot + "/" + n, std::ios::binary);
+        if (bf) {
+            bf.seekg(0, std::ios::end);
+            std::streamoff bsz = bf.tellg();
+            bf.seekg(0, std::ios::beg);
+            if (bsz >= 0) {
+                out.assign(static_cast<size_t>(bsz), 0);
+                if (bsz > 0 && !out.empty())
+                    bf.read(reinterpret_cast<char*>(out.data()), bsz);
+                return true;
+            }
+        }
+    }
+    if (gArchive && gArchive->isOpen()) {
         std::string err;
         if (gArchive->read(n, out, &err)) return true;
     }
-    const bool sysOnly = gIgnoreGameSystem && IsSystemPath(n);
+    const bool sysOnly = false;   // M75：见 ExistsRaw 的说明
     // M53：先读本游戏私有目录（新存档），读不到再回落公共根目录（老存档）。
     if (!gGameKey.empty() && !sysOnly && !gStorageRoot.empty()) {
         std::ifstream f(gStorageRoot + "/" + ScopedName(n), std::ios::binary);
@@ -627,6 +692,8 @@ unsigned int AutoPathCount() { return static_cast<unsigned int>(gAutoPaths.size(
 unsigned int AutoPathHitCount() { return gAutoPathHits; }
 
 std::string LastResolvedPath() { return gLastResolvedPath; }
+
+void SetUniqueBasenameFallback(bool on) { gUniqueBasenameFallback = on; }
 
 bool IsExistentStorage(const std::string& name) {
     return !ResolveStorage(name, false).empty();

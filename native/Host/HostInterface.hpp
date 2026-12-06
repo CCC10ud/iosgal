@@ -74,6 +74,12 @@ unsigned int AutoPathCount();
 unsigned int AutoPathHitCount();
 std::string LastResolvedPath();
 bool IsExistentStorage(const std::string& name);
+
+// M76：真包常用裸文件名要脚本（KAGLoadScript("exroll.tjs")，文件在
+// sysscn/ 下），骨架 Initialize 没那份 addAutoPath 表，所以补了一道
+// 「全包唯一同名」兜底。但这会让"错误 autoPath 必须失败"这类判据失效
+// （M2b 用例），因此给测试/宿主一个显式开关，默认开（真包是主要目标）。
+void SetUniqueBasenameFallback(bool on);
 std::string GetPlacedPath(const std::string& name);
 
 // M5：当前安装的归档（可能为 nullptr）。SCN 里的资源是**游戏图鉴名**

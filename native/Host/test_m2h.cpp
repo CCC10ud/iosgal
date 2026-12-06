@@ -7943,6 +7943,18 @@ int main(int argc, char **argv) {
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;
     }
+    // REALPACK：对任意一份**真包目录**跑一遍，路径由环境变量给。
+    // 不进 CI 场景列表：CI 上没有真包，硬编码路径只会变成一条永远红的用例。
+    // 这条是给人用的 —— 拿到一个流通包，先看它能不能起、起在哪。
+    if (std::strcmp(which, "REALPACK") == 0) {
+        const char *dir = std::getenv("GALBOX_REALPACK");
+        if (!dir || !*dir)
+            return Fail("REALPACK: 需要环境变量 GALBOX_REALPACK=<包目录>", NULL);
+        if (!Exists(dir)) return Fail("REALPACK: 目录不存在", NULL);
+        const int rc = RunCaseFullPlay(dir, false, false);
+        std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
+        return rc;
+    }
     // BCENTRY：启动脚本自己就是字节码。
     if (std::strcmp(which, "BCENTRY") == 0) {
         const std::string d = std::string(storage) + "/ksbc5";
