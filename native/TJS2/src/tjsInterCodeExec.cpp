@@ -1648,20 +1648,37 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 	tjs_error hr;
 	tTJSVariantClosure clo = ra_code2->AsObjectClosureNoAddRef();
 	tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
-	hr = clo.PropGet(flags,
-		name->GetString(), name->GetHint(), TJS_GET_VM_REG_ADDR(ra, code[1]),
-			clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef());
+	tTJSVariant * const result_reg = TJS_GET_VM_REG_ADDR(ra, code[1]);
+	iTJSDispatch2 * const objthis =
+		clo.ObjThis ? clo.ObjThis : ra[-1].AsObjectNoAddRef();
+	hr = clo.PropGet(flags, name->GetString(), name->GetHint(),
+	                 result_reg, objthis);
 	if(TJS_FAILED(hr))
 	{
 		// M79 诊断：TJS 的 "Member ... does not exist" 只带成员名，不带
 		// 对象，定位不到是哪一层对象缺成员。把接收者类名一起打出来。
 		if (std::getenv("GALBOX_BC_DBG")) {
 			iTJSDispatch2 *recv = clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef();
-			std::fprintf(stderr, "[vm] prop miss %ls on recv=%p self=%p tjs=%p global=%p\n",
-			             (const wchar_t*)name->GetString(),
+			std::fprintf(stderr, "[vm] prop miss %ls hr=%d flags=%u recv=%p self=%p tjs=%p global=%p\n",
+			             (const wchar_t*)name->GetString(), (int)hr,
+			             (unsigned)flags,
 			             (void*)recv, (void*)clo.ObjThis,
 			             (void*)Block->GetTJS(),
 			             (void*)Block->GetTJS()->GetGlobalNoAddRef());
+			{
+				const tjs_char *nm = name->GetString();
+				std::fprintf(stderr, "[vm]   name len=%d codes=", nm ? (int)TJS_strlen(nm) : -1);
+				if (nm) for (int q = 0; nm[q] && q < 32; q++)
+					std::fprintf(stderr, "%04x ", (unsigned)nm[q]);
+				std::fprintf(stderr, "\n");
+			}
+			if (recv) {
+				tTJSVariant tv2;
+				tjs_error hr2 = recv->PropGet(0, name->GetString(),
+				                              name->GetHint(), &tv2, recv);
+				std::fprintf(stderr, "[vm]   retry hr=%d type=%d\n",
+				             (int)hr2, (int)tv2.Type());
+			}
 		}
 		TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
 	}
