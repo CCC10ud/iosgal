@@ -3183,7 +3183,12 @@ void tTJSInterCodeContext::RegisterObjectMember(iTJSDispatch2 * dest)
 		{
 			// *param[0] = name   *param[1] = flags   *param[2] = value
 			tjs_uint32 flags = (tjs_int)*param[1];
-			if(!(flags & TJS_STATICMEMBER))
+			// M81: static 成员也要复制到实例。真包 system/Initialize.tjs 里
+			// KAGWindow.selectFontDoUserSelect 是 class 的 static 成员，
+			// MainWindow.tjs 把 global.KAGWindow 覆盖成实例之后，实例上取
+			// 这个名字就 member-not-found 了。TJS2 原版靠「实例找不到时反查
+			// 同名的类对象」，我们没这条链路，改成实例化时把 static 成员
+			// 一并复制，读取语义等价。
 			{
 				tTJSVariant val = *param[2];
 				if(val.Type() == tvtObject)
@@ -3393,6 +3398,9 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::CreateNew(tjs_uint32 flag,
 
 		try
 		{
+			// M81: 登记类名（TJS2 的实例反查类要用它）
+			tTJSVariant clsname(Name);
+			dsp->ClassInstanceInfo(TJS_CII_ADD, 0, &clsname);
 			ExecuteAsFunction(dsp, NULL, 0, NULL, 0);
 			FuncCall(0, Name, NULL, NULL, numparams, param, dsp);
 		}
