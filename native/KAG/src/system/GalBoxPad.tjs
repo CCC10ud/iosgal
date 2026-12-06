@@ -23,4 +23,8 @@ class Pad
 	var title = "";
 	var fileName = "";
 	var visible = false;
+
+	// M107：真包 LogWindow.tjs 用 `super.Pad(...)` 调基类构造，
+	// 没有同名构造函数时 TJS2 找不到成员，整段 Initialize 断掉。
+	function Pad(o = void) {}
 }

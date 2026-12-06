@@ -1,3 +1,4 @@
+#include <string>
 #include <cstdlib>
 #include <cstdio>
 //---------------------------------------------------------------------------
@@ -243,6 +244,24 @@ void TJSThrowFrom_tjs_error(tjs_error hr, const tjs_char *name)
 	{
 	case TJS_E_MEMBERNOTFOUND:
 	  {
+		if(std::getenv("GALBOX_OP_RING")) {
+			const char *w = std::getenv("GALBOX_MISS_NAME");
+			bool hit = false;
+			if(name && w && *w) {
+				std::wstring sn((const wchar_t*)name);
+				std::wstring sw(w, w + strlen(w));
+				hit = sn.find(sw) != std::wstring::npos;
+			}
+			if(hit) {
+				std::fprintf(stderr, "[miss] %ls ctx=%ls\n",
+				             (const wchar_t*)name,
+				             GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+				if(std::getenv("GALBOX_ERR_BT")) {
+					void *bt[8]; int nbt = backtrace(bt, 8);
+					backtrace_symbols_fd(bt, nbt, 2);
+				}
+			}
+		}
 		if(name)
 		{
 			ttstr str(TJSMemberNotFound);
@@ -268,8 +287,14 @@ void TJSThrowFrom_tjs_error(tjs_error hr, const tjs_char *name)
 				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
 		TJS_eTJSError(TJSAccessDenyed);
 	case TJS_E_INVALIDOBJECT:
+		if(std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[invobj] name=%ls ctx=%ls\n", (const wchar_t*)(name ? name : TJS_W("(null)")),
+				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
 		TJS_eTJSError(TJSInvalidObject);
 	case TJS_E_NATIVECLASSCRASH:
+		if(std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[natcrash] name=%ls ctx=%ls\n", (const wchar_t*)(name ? name : TJS_W("(null)")),
+				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
 		TJS_eTJSError(TJSNativeClassCrash);
 	default:
 		if(TJS_FAILED(hr))

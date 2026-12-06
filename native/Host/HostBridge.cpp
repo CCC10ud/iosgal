@@ -48,6 +48,7 @@
 #include "tjsCommHead.h"
 #include "tjs.h"
 #include "tjsArray.h"
+#include "tjsObject.h"
 #include "tjsNative.h"
 #include "tjsErrorDefs.h"
 #include "tjsError.h"
@@ -696,7 +697,10 @@ public:
         TJS_BEGIN_NATIVE_METHOD_DECL(getObjectKeys)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
-            iTJSDispatch2 *arr = new tTJSArrayObject();
+            // 数组一律走工厂：它负责挂 tTJSArrayNI。直接 new 出来的对象
+            // NativeInstance 为空，GC Finalize 时会抛
+            // "Invalid object context"（TJS_E_NATIVECLASSCRASH）。
+            iTJSDispatch2 *arr = TJSCreateArrayObject();
             tTJSVariantClosure obj = param[0]->AsObjectClosure();
             if (obj.Object)
             {
@@ -710,6 +714,51 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getObjectKeys)
+
+        // M118：真包 Conductor/execCommand 会调 `Scripts.clone(tagObj)` 做
+        // 标签对象的浅拷贝（原版 Kirikiri 里没有这个方法，是该游戏的脚本
+        // 在 Scripts 类对象上挂的扩展；我们没跑那段扩展，于是这里补一个
+        // 等价的原生实现：把源对象的可枚举成员逐个 PropSet 到新对象）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(clone)
+        {
+            if (result) result->Clear();
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            if (param[0]->Type() != tvtObject) {
+                if (result) *result = *param[0];   // 非对象原样返回，不抛转换错误
+                return TJS_S_OK;
+            }
+            tTJSVariantClosure src = param[0]->AsObjectClosure();
+            if (!src.Object) { src.Release(); return TJS_S_OK; }
+            iTJSDispatch2 *dst = TJSCreateCustomObject();
+            iTJSDispatch2 *names = TJSCreateArrayObject();
+            {
+                GalBoxNameCollector cb(names);
+                tTJSVariantClosure cbclo(&cb, NULL);
+                src.Object->EnumMembers(0, &cbclo, src.ObjThis);
+            }
+            tjs_int n = 0;
+            {
+                tTJSVariant cnt;
+                names->PropGet(0, TJS_W("count"), NULL, &cnt, names);
+                n = (tjs_int)cnt;
+            }
+            for (tjs_int i = 0; i < n; i++) {
+                tTJSVariant nm;
+                names->PropGetByNum(0, i, &nm, names);
+                if (nm.Type() != tvtString || !nm.GetString()) continue;
+                tTJSVariant v;
+                if (TJS_SUCCEEDED(src.Object->PropGet(0, nm.GetString(), NULL, &v, src.ObjThis))) {
+                    dst->PropSet(TJS_MEMBERENSURE, nm.GetString(), NULL, &v, dst);
+                }
+            }
+            names->Release();
+            if (result) *result = tTJSVariant(dst, dst);
+            dst->Release();
+            src.Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(clone)
+
 
         TJS_BEGIN_NATIVE_METHOD_DECL(execStorage)
         {
@@ -4540,6 +4589,30 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 "global.console.beginUpdate = function(a,b,c) { return 0; };\n"
                 "global.console.endUpdate = function(a,b,c) { return 0; };\n"
                 "try { Debug.console = global.console; } catch(e) {}\n"
+                // M116：csvParser.dll 插件的 TJS 替身。真包 system/UILoader.tjs
+                // 的用法是 `Plugins.link("csvParser.dll"); var p = new CSVParser();
+                // p.initStorage(path); while((l = p.getNextLine()) !== void)`，
+                // 用来读 ui/*.csv 建界面。我们 Plugins.link 一律返回成功但类
+                // 不存在，于是 UILoader 直接 member-not-found，把 main/custom
+                // 那条「真正开始游戏」的链断掉。
+                "try { global.__gbCSV = void; global.__gbCSV_i = 0; } catch(e) {}\n"
+                "try { if(typeof global.CSVParser == \"undefined\") {"
+                " global.CSVParser = function() {"
+                "  this.initStorage = function(p) {"
+                "   global.__gbCSV = []; global.__gbCSV_i = 0;"
+                "   try {"
+                "    var t = Storages.readText(p);"
+                "    if(t !== void) global.__gbCSV = (t + \"\").split(\"\\n\");"
+                "   } catch(e) {}"
+                "  };"
+                "  this.getNextLine = function() {"
+                "   if(global.__gbCSV === void) return void;"
+                "   if(global.__gbCSV_i >= global.__gbCSV.count) return void;"
+                "   return global.__gbCSV[global.__gbCSV_i++];"
+                "  };"
+                " }; } } catch(e) {}\n"
+
+
                 "try { global.Motion = %[ \"Player\" => %[ \"useD3D\" => 1,"
                 " \"useD3DAdaptor\" => 0, \"contrast\" => 1.0,"
                 " \"setZoom\" => function(v) { return 0; },"

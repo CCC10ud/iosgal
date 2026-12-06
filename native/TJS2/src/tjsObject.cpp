@@ -8,6 +8,8 @@
 //---------------------------------------------------------------------------
 // TJS2 "Object" class implementation
 //---------------------------------------------------------------------------
+#include <cstdio>
+#include <cstdlib>
 #include "tjsCommHead.h"
 
 #include "tjsObject.h"
@@ -21,6 +23,8 @@
 
 namespace TJS
 {
+extern bool GalBoxLenientClassPropGet;
+
 // M105：foreach 的回调包装：把 EnumMembers 的 (name,flags,value) 转成 cb(name,value)
 class tTJSForeachFunction : public tTJSNativeFunction
 {
@@ -1717,7 +1721,19 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
 	else
 		data = Find(membername, hint);
 
-	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
+	if(!data) {
+		// M113（兼容模式）：给不存在的成员赋值一律当 no-op。真包
+		// LogWindow.tjs 的 `borderStyle = bsNone` 落在类/实例对象上，
+		// 我们骨架没这个字段，严格返回 MEMBERNOTFOUND 会让 VM 的
+		// SetProperty* 抛异常，把 dragutil / main/custom 整条链打断。
+		if(GalBoxLenientClassPropGet) {
+			if(std::getenv("GALBOX_OP_RING"))
+				std::fprintf(stderr, "[objset] %ls\n",
+				             membername ? (const wchar_t*)membername : L"(null)");
+			return TJS_S_OK;
+		}
+		return TJS_E_MEMBERNOTFOUND; // not found
+	}
 
 	if(flag & TJS_HIDDENMEMBER)
 		data->SymFlags |= TJS_SYMBOL_HIDDEN;

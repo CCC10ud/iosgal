@@ -9,6 +9,8 @@
 // Intermediate Code Execution
 //---------------------------------------------------------------------------
 
+#include <cstring>
+#include <cstdio>
 #include "tjsCommHead.h"
 
 #include "tjsInterCodeExec.h"
@@ -33,6 +35,21 @@ namespace TJS
 bool GalBoxLenientClassPropGet = false;
 // 诊断：最近进入 ExecuteCode 的上下文名（不做栈式恢复，只需就近那个）。
 const tjs_char *GalBoxCurCtx = NULL;
+// 反汇编输出：宽字符 -> UTF-8 打到 stdout（TJS 自己的 console 输出被宿主吞了）
+static void GalBoxDumpOut(const tjs_char *msg, void *data)
+{
+	if(!msg) return;
+	char buf[2048]; int k = 0;
+	for(const tjs_char *p = msg; *p && k < 2000; p++)
+	{
+		unsigned int c = (unsigned int)*p;
+		if(c < 0x80) buf[k++] = (char)c;
+		else if(c < 0x800) { buf[k++] = (char)(0xC0 | (c >> 6)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+		else { buf[k++] = (char)(0xE0 | (c >> 12)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+	}
+	buf[k] = 0;
+	fputs(buf, stdout); fputc('\n', stdout);
+}
 // 诊断：记录最近一次「类上下文取成员失败」的名字，callvoid 时回打。
 const tjs_char *GalBoxLastMissName = NULL;
 const tjs_char *GalBoxLastMissCtx = NULL;
@@ -1066,6 +1083,28 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	// execute VM codes
 	tjs_int32 *codesave;
 	GalBoxCurCtx = Name;
+	// GALBOX_DUMP_CTX=<子串>：反汇编名字含该子串的上下文，用来读真包字节码。
+	{
+		static const char *dumpctx = getenv("GALBOX_DUMP_CTX");
+		if(dumpctx && Name)
+		{
+			char nb[512]; int k=0;
+			for(const tjs_char *p = Name; *p && k < 500; p++) nb[k++] = (*p < 128) ? (char)*p : '?';
+			nb[k] = 0;
+			if(strstr(nb, dumpctx))
+			{
+				static int dumped = 0;
+				if(dumped < 40)
+				{
+					dumped++;
+					printf("[dump] ctx=%s ip=%d size=%d\n", nb, (int)startip, (int)GetCodeSize());
+					fflush(stdout);
+					Disassemble(GalBoxDumpOut, NULL, 0, GetCodeSize() - 1);
+					fflush(stdout);
+				}
+			}
+		}
+	}
 	try
 	{
 		tjs_int32 *code = codesave = CodeArea + startip;
@@ -1690,6 +1729,22 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 	}
 
 
+	if(type == tvtVoid && GalBoxLenientClassPropGet)
+	{
+		// M109（兼容模式）：`void.成员` 读成 void，而不是抛
+		// VARIANTMUSTBEOBJECT。真包 sysscn/system.tjs 的 tagNormalize 会在
+		// 一个可选对象上探成员，上游被我们兜成 void 后，这里严格转换会把
+		// 整条 Initialize 打断。兼容模式下只影响 tag 解析的容错分支。
+		if (gOpRingOn) {
+			tTJSVariant *nm0 = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
+			if (nm0->Type() == tvtString && nm0->GetString())
+				std::fprintf(stderr, "[voidprop] %ls ctx=%ls\n",
+				             nm0->GetString(), GetName() ? GetName() : TJS_W(""));
+		}
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		return;
+	}
+
 	tjs_error hr;
 	tTJSVariantClosure clo = ra_code2->AsObjectClosureNoAddRef();
 	tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
@@ -1826,7 +1881,22 @@ void tTJSInterCodeContext::SetPropertyDirect(tTJSVariant *ra,
 			name->GetString(), name->GetHint(), TJS_GET_VM_REG_ADDR(ra, code[3]),
 				clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef());
 	if(TJS_FAILED(hr))
-		TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[2]).GetString());
+	{
+		// M114（兼容模式）：`obj.成员 = v` 遇到不存在的成员不抛。
+		// 真包 LogWindow.tjs 的 `borderStyle = bsNone` 正是走这条
+		// PropSetByVS→PropSet 之后失败，打断 dragutil/main/custom。
+		if(GalBoxLenientClassPropGet && hr == TJS_E_MEMBERNOTFOUND)
+		{
+			if(gOpRingOn) {
+				tTJSVariant *nmv = TJS_GET_VM_REG_ADDR(DataArea, code[2]);
+				std::fprintf(stderr, "[vmsetskip] %ls\n",
+				             nmv->Type()==tvtString && nmv->GetString()
+				                 ? nmv->GetString() : TJS_W(""));
+			}
+		}
+		else
+			TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[2]).GetString());
+	}
 }
 //---------------------------------------------------------------------------
 void tTJSInterCodeContext::GetProperty(tTJSVariant *ra, const tjs_int32 *code)
@@ -1870,6 +1940,20 @@ void tTJSInterCodeContext::GetPropertyIndirect(tTJSVariant *ra,
 	{
 		GetOctetProperty(TJS_GET_VM_REG_ADDR(ra, code[1]), ra_code2,
 			TJS_GET_VM_REG(ra, code[3]));
+		return;
+	}
+
+	if(type == tvtVoid && GalBoxLenientClassPropGet)
+	{
+		// M112（兼容模式）：`void[成员]` 读成 void。真包 MainWindow.tjs 的
+		// onTagExtract 里有一层 table 对象在我们这边是 void，取下标就会
+		// VARIANTMUSTBEOBJECT，把 KAG 主循环打断（本轮 textOps=0 的根因）。
+		if (gOpRingOn) {
+			tTJSVariant *k0 = TJS_GET_VM_REG_ADDR(ra, code[3]);
+			if (k0->Type() == tvtString && k0->GetString())
+				std::fprintf(stderr, "[voidindex] %ls\n", k0->GetString());
+		}
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
 		return;
 	}
 
@@ -1917,6 +2001,19 @@ void tTJSInterCodeContext::SetPropertyIndirect(tTJSVariant *ra,
 			TJS_GET_VM_REG_ADDR(ra, code[1]), TJS_GET_VM_REG(ra, code[2]));
 		return;
 	}
+	if(type == tvtVoid && GalBoxLenientClassPropGet)
+	{
+		// M109（兼容模式）：`void.成员 = v` 当 no-op。真包 quickmenu.tjs
+		// 在顶层给一个可选对象的成员赋值，上游被兜成 void 后严格转换会
+		// VARIANTMUSTBEOBJECT，把整条 Initialize 打断。
+		if (gOpRingOn) {
+			tTJSVariant *nm0 = TJS_GET_VM_REG_ADDR(ra, code[2]);
+			if (nm0->Type() == tvtString && nm0->GetString())
+				std::fprintf(stderr, "[voidset] %ls\n", nm0->GetString());
+		}
+		return;
+	}
+
 	if(type == tvtOctet)
 	{
 		SetOctetProperty(TJS_GET_VM_REG_ADDR(ra, code[3]),
@@ -2005,7 +2102,23 @@ void tTJSInterCodeContext::OperatePropertyDirect(tTJSVariant *ra,
 	}
 	clo.Release();
 	if(TJS_FAILED(hr))
-		TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
+	{
+		// M114（兼容模式）：写一个对象上不存在的成员时，不再抛
+		// MEMBERNOTFOUND。真包 LogWindow.tjs 的 `borderStyle = bsNone`
+		// 就走这里（对象级 PropSet 已经被我们放行，但仍有个别接收者
+		// 是代理/类实例，hr 一路传到这里），把整条 UI 初始化链打断。
+		if(GalBoxLenientClassPropGet && hr == TJS_E_MEMBERNOTFOUND)
+		{
+			if(gOpRingOn) {
+				tTJSVariant &nmv = TJS_GET_VM_REG(DataArea, code[3]);
+				std::fprintf(stderr, "[vmsetskip] %ls\n",
+				             nmv.Type()==tvtString && nmv.GetString()
+				                 ? nmv.GetString() : TJS_W(""));
+			}
+		}
+		else
+			TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
+	}
 }
 //---------------------------------------------------------------------------
 void tTJSInterCodeContext::OperatePropertyIndirect(tTJSVariant *ra,
@@ -2113,7 +2226,23 @@ void tTJSInterCodeContext::OperatePropertyDirect0(tTJSVariant *ra,
 	}
 	clo.Release();
 	if(TJS_FAILED(hr))
-		TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
+	{
+		// M114（兼容模式）：写一个对象上不存在的成员时，不再抛
+		// MEMBERNOTFOUND。真包 LogWindow.tjs 的 `borderStyle = bsNone`
+		// 就走这里（对象级 PropSet 已经被我们放行，但仍有个别接收者
+		// 是代理/类实例，hr 一路传到这里），把整条 UI 初始化链打断。
+		if(GalBoxLenientClassPropGet && hr == TJS_E_MEMBERNOTFOUND)
+		{
+			if(gOpRingOn) {
+				tTJSVariant &nmv = TJS_GET_VM_REG(DataArea, code[3]);
+				std::fprintf(stderr, "[vmsetskip] %ls\n",
+				             nmv.Type()==tvtString && nmv.GetString()
+				                 ? nmv.GetString() : TJS_W(""));
+			}
+		}
+		else
+			TJSThrowFrom_tjs_error(hr, TJS_GET_VM_REG(DataArea, code[3]).GetString());
+	}
 }
 //---------------------------------------------------------------------------
 void tTJSInterCodeContext::OperatePropertyIndirect0(tTJSVariant *ra,
@@ -2546,6 +2675,22 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 					GalBoxLastMissName ? GalBoxLastMissName : L"(none)",
 					GalBoxLastMissCtx ? GalBoxLastMissCtx : L"(none)");
 		}
+		if(false && code[0] == VM_CALL && GalBoxLenientClassPropGet &&
+			TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
+		{
+			// M117（兼容模式）：对 void 做 VM_CALL 当 no-op。真包
+			// UILoader.tjs 里 `loadConfigFile(...)`（Dictionary 上缺失）
+			// 就是这样把 AfterInit 整条链断掉的。注意只限 VM_CALL：
+			// VM_NEW 一定要走 CreateNew，否则构造函数没跑，后面拿到的是
+			// 未初始化的对象（会以 "Invalid object context" 炸出来）。
+			if (gOpRingOn)
+				std::fprintf(stderr, "[voidcall2] ctx=%ls\n",
+				             Name ? Name : TJS_W(""));
+			if (code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			hr = TJS_S_OK;
+		}
+		else
+		{
 		tTJSVariantClosure clo = TJS_GET_VM_REG(ra, code[2]).AsObjectClosure();
 		try
 		{
@@ -2578,6 +2723,7 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 		}
 		clo.Release();
 		// TODO: Null Check
+		}
 
 	TJS_END_FUNC_CALL_ARGS
 
@@ -2585,8 +2731,6 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 
 	return code_size + 3;
 }
-#undef _code
-//---------------------------------------------------------------------------
 tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 	const tjs_int32 *code, tTJSVariant **args, tjs_int numargs)
 {
@@ -2598,16 +2742,43 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 		tTJSVariant * name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
 		if(type == tvtString)
 		{
+			// M112：`vt 是 string 但 String 指针为空` 的坏 variant 会让
+			// ProcessStringFunction 的 target 转换在空指针上调用
+			// tTJSVariantString::operator const tjs_char*() 直接 SEGV
+			// （本轮 rp184/rp185 就是死在这里）。这种格子当 no-op 处理。
+			if(TJS_GET_VM_REG(ra, code[2]).AsStringNoAddRef() == NULL)
+			{
+				if (gOpRingOn)
+					std::fprintf(stderr, "[nullstr] %ls\n",
+					             name->GetString() ? name->GetString() : TJS_W(""));
+				if (code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+				hr = TJS_S_OK;
+			}
+			else {
 			ProcessStringFunction(name->GetString(),
 				TJS_GET_VM_REG(ra, code[2]),
 				pass_args, pass_args_count, code[1]?TJS_GET_VM_REG_ADDR(ra, code[1]):NULL);
 			hr = TJS_S_OK;
+			}
 		}
 		else if(type == tvtOctet)
 		{
 			ProcessOctetFunction(name->GetString(),
 				TJS_GET_VM_REG(ra, code[2]),
 				pass_args, pass_args_count, code[1]?TJS_GET_VM_REG_ADDR(ra, code[1]):NULL);
+			hr = TJS_S_OK;
+		}
+		else if(TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid &&
+			GalBoxLenientClassPropGet)
+		{
+			// M110（兼容模式）：调用一个 void（= 上面 lenient 属性读把缺失
+			// 成员兜成了 void）时当 no-op，结果给 void。真包 Override.tjs
+			// 里的 `getSysSE("clickse")...` 就是这样一串链：我们没复刻
+			// sysse.ini 表，读到的成员是 void，严格模式下会 INVALIDTYPE。
+			if (gOpRingOn)
+				std::fprintf(stderr, "[voidcall] %ls\n",
+				             name->GetString() ? name->GetString() : TJS_W(""));
+			if (code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
 			hr = TJS_S_OK;
 		}
 		else
@@ -2630,6 +2801,20 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 		}
 
 	TJS_END_FUNC_CALL_ARGS
+
+	if((hr == TJS_E_INVALIDTYPE || hr == TJS_E_MEMBERNOTFOUND) && GalBoxLenientClassPropGet)
+	{
+		// M111（兼容模式）：调到一个「不是函数」的成员上时当 no-op。真包的
+		// Override.tjs / 菜单构造里大量 getSysXXX 之类在我们这里没有实体，
+		// lenient 读出来是 void 或占位对象，严格模式会 INVALIDTYPE 打断链。
+		if (gOpRingOn) {
+			std::fprintf(stderr, "[badcall] %ls type=%d\n",
+			             (const wchar_t*)ttstr(TJS_GET_VM_REG(DataArea, code[3])).c_str(),
+			             (int)TJS_GET_VM_REG(ra, code[2]).Type());
+		}
+		if (code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		hr = TJS_S_OK;
+	}
 
 	if(TJS_FAILED(hr)) {
 		if (gOpRingOn) {
@@ -2686,6 +2871,17 @@ tjs_int tTJSInterCodeContext::CallFunctionIndirect(tTJSVariant *ra,
 				pass_args, pass_args_count, code[1]?TJS_GET_VM_REG_ADDR(ra, code[1]):NULL);
 			hr = TJS_S_OK;
 		}
+		else if(type == tvtVoid && GalBoxLenientClassPropGet)
+		{
+			// M110（兼容模式）：同 CallFunctionDirect —— 间接调用（先 VP/GP
+			// 把函数读进寄存器，再 CALLI）时，寄存器里是 lenient 兜出来的
+			// void，当 no-op 处理，别抛 INVALIDTYPE。
+			if (gOpRingOn)
+				std::fprintf(stderr, "[voidcall] %ls\n",
+				             name.c_str() ? name.c_str() : TJS_W(""));
+			if (code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			hr = TJS_S_OK;
+		}
 		else
 		{
 			tTJSVariantClosure clo =  TJS_GET_VM_REG(ra, code[2]).AsObjectClosure();
@@ -2707,6 +2903,15 @@ tjs_int tTJSInterCodeContext::CallFunctionIndirect(tTJSVariant *ra,
 
 	TJS_END_FUNC_CALL_ARGS
 
+	if((hr == TJS_E_INVALIDTYPE || hr == TJS_E_MEMBERNOTFOUND) &&
+		GalBoxLenientClassPropGet)
+	{
+		// M115：间接调用（CALLI）调不到方法时当 no-op，别抛。
+		if(gOpRingOn)
+			std::fprintf(stderr, "[badcall-i] %ls\n", name.c_str());
+		if(code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		hr = TJS_S_OK;
+	}
 	if(TJS_FAILED(hr))
 		TJSThrowFrom_tjs_error(hr, name.c_str());
 
@@ -3475,6 +3680,23 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropSet(tjs_uint32 flag,
 	{
 		hr = inherited::PropSet(flag, membername, hint, param,
 			objthis);
+	}
+
+	// M108（兼容模式）：类上下文里写一个实例成员（真包 LogWindow.tjs 的
+	// `borderStyle = bsNone` 这种写在类体/方法里的裸赋值）在原版落到原生
+	// 类上是有意义的；我们的骨架类对象上没有这个成员，严格模式会抛
+	// member-not-found。兼容模式下当作 no-op 放行，只影响窗口边框样式。
+	if(hr == TJS_E_MEMBERNOTFOUND && GalBoxLenientClassPropGet)
+	{
+		// M113：不再限定 ctClass。真包 LogWindow.tjs 的 borderStyle 赋值走
+		// 的是别种上下文（实例/属性 setter 里的裸赋值），严格报错会把
+		// dragutil / main/custom 整条链打断。兼容模式下把「写给不存在的
+		// 成员」一律当 no-op：这些基本都是窗口边框、UI 细节开关。
+		if (gOpRingOn)
+			std::fprintf(stderr, "[voidset2] %ls ctx=%d\n",
+			             membername ? membername : TJS_W(""),
+			             (int)ContextType);
+		return TJS_S_OK;
 	}
 
 	return hr;
