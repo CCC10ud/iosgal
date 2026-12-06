@@ -120,6 +120,17 @@ class WaveSoundBuffer
 	var __volume = 0;
 	var __samplePos = 0;
 	var labels = %[];
+	// M98: 官方 WaveSoundBuffer.status —— BGM.tjs:88 读 sbclass.status 做状态机。
+	// 我们不真出声，但状态必须对：没打开就 stop，打开且播放中就 play。
+	property status
+	{
+		getter
+		{
+			if (__playing == "") return "stop";
+			return paused ? "pause" : "play";
+		}
+	}
+
 	property playingStorage
 	{
 		getter { return __playing; }

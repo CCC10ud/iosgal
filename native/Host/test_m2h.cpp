@@ -53,6 +53,8 @@ extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v);
 #include "XP3Archive.hpp"
 #include "HostInterface.hpp"
 
+#include <execinfo.h>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -7481,8 +7483,24 @@ static int RunCasePacked(const char *dir_game, const char *xp3,
     return 0;
 }
 
+// 崩溃诊断：真包跑到后面会段错误，装个处理函数把调用栈打出来，
+// 否则只能看到 rc=139 完全不知道在哪一层。
+static void GalBoxCrashHandler(int sig) {
+    void *frames[48];
+    int n = backtrace(frames, 48);
+    std::fprintf(stderr, "\n[crash] signal=%d frames=%d\n", sig, n);
+    backtrace_symbols_fd(frames, n, 2);
+    std::_Exit(139);
+}
+
+// M97：TJS2 兼容模式开关（类上下文读不到成员返回 void）。
+namespace TJS { void GalBoxSetLenientClassPropGet(bool on); }
+
 int main(int argc, char **argv) {
     std::setbuf(stdout, NULL); // 崩溃诊断: 不丢已打印进度
+    signal(SIGSEGV, GalBoxCrashHandler);
+    signal(SIGABRT, GalBoxCrashHandler);
+    signal(SIGBUS, GalBoxCrashHandler);
     const char *which   = (argc > 1) ? argv[1] : "A";
     const char *game    = (argc > 2) ? argv[2] : "native/TJS2/build/m2h_game";
     const char *ctrl    = (argc > 3) ? argv[3] : "native/TJS2/build/m2h_ctrl";
@@ -7951,6 +7969,15 @@ int main(int argc, char **argv) {
         if (!dir || !*dir)
             return Fail("REALPACK: 需要环境变量 GALBOX_REALPACK=<包目录>", NULL);
         if (!Exists(dir)) return Fail("REALPACK: 目录不存在", NULL);
+        // M82：真包带的是比骨架更新的系统脚本（MainWindow.tjs 733 个成员），
+        // 必须让游戏包自己的 system/ 优先，骨架只在缺文件时兜底。
+        if (std::getenv("GALBOX_SKELETON_FIRST"))
+            galbox::host::SetGameSystemFirst(false);
+        else
+            galbox::host::SetGameSystemFirst(true);
+        // M97：真包的类级成员读法（AnimationLayer.opacity 等）必须放宽，
+        // 否则每个骨架缺口都会变成一条断链。
+        TJS::GalBoxSetLenientClassPropGet(true);
         const int rc = RunCaseFullPlay(dir, false, false);
         std::printf("M2H_RESULT=%s\n", rc == 0 ? "OK" : "FAIL");
         return rc;

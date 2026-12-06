@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 // implementation of tTJSVariant
 //---------------------------------------------------------------------------
+#include <execinfo.h>
 #include "tjsCommHead.h"
 
 #include "tjsVariant.h"
@@ -141,6 +142,12 @@ tTJSVariantClosure_S TJSNullVariantClosure={NULL,NULL};
 //---------------------------------------------------------------------------
 void TJSThrowVariantConvertError(const tTJSVariant & from, tTJSVariantType to)
 {
+	if(std::getenv("GALBOX_ERR_BT")) {
+		std::fprintf(stderr, "[cvterr] from=%d to=%d\n", (int)from.Type(), (int)to);
+		void *fr[24]; int n = backtrace(fr, 24);
+		backtrace_symbols_fd(fr, n, 2);
+	}
+
 	if(to == tvtObject)
 	{
 		ttstr msg(TJSVariantConvertErrorToObject);

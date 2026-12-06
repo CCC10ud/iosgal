@@ -38,6 +38,9 @@ class Layer
 	var opacity = 255;
 	var absolute = 0;
 	var type = 0;
+	// M92: 真包 MainWindow.tjs 读 layer.drawDevice（官方 Layer 的可投影对象）
+	var drawDevice = 0;   // void 不会建成成员
+	var drawDeviceScreen = 0;
 
 	// M2E57_BEGIN —— NONODEVISIBLE 负向对照按此标记整段删除
 	// 官方 LayerIntf.cpp 的 nodeVisible：图层节点自身是否可见（与 KAG 的

@@ -39,6 +39,9 @@ class Window
 	var fullScreen = false;
 	var focused = false;
 	var cursor = 0;
+	// M93: 真包 MainWindow.tjs 读 this.drawDevice / drawDeviceScreen
+	var drawDevice = 0;   // void 不会建成成员，用 0
+	var drawDeviceScreen = 0;
 	var hintText = "";
 	var isValidFlag = true;
 

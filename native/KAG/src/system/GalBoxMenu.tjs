@@ -48,6 +48,32 @@ class Menu
 		if (item != void) item.parent = this;
 		return item;
 	}
+	// M91: multilang.tjs 在菜单上调 remove/insert，
+	// 官方 Menu 是树节点，要支持插入和移除。
+	function insert(a, b)
+	{
+		var idx, item;
+		if (typeof a == "Integer" && typeof b != "undefined") { idx = a; item = b; }
+		else if (typeof b == "Integer") { idx = b; item = a; }
+		else { idx = children.count; item = (typeof b != "undefined") ? b : a; }
+		children.insert(idx, item);
+		if (item != void) item.parent = this;
+		return item;
+	}
+	function remove(item)
+	{
+		for (var i = 0; i < children.count; i++)
+		{
+			if (children[i] === item)
+			{
+				children.erase(i);
+				if (item != void) item.parent = void;
+				return item;
+			}
+		}
+		return void;
+	}
+	property count { getter() { return children.count; } }
 
 	function clear()
 	{
@@ -68,6 +94,8 @@ class MenuItem
 	var checked = false;
 	var radio = false;
 	var group = 0;
+	var index = 0;   // M89: 真包 yuzu_system.tjs 读 .index
+	var exp = "";
 
 	function MenuItem(own, cap)
 	{
@@ -88,6 +116,34 @@ class MenuItem
 	{
 		children = [];
 	}
+	// M90: 真包 sysscn/advancedmenu.tjs 调 .insert()，
+	// 官方 MenuItem 是树节点，要支持插入和移除。
+	function insert(a, b)
+	{
+		var idx, item;
+		// 官方有两种调用形式：insert(item) 追加，insert(index, item) 插入
+		// 三种调用都要接：insert(item) / insert(index,item) / insert(item,index)
+		if (typeof a == "Integer" && typeof b != "undefined") { idx = a; item = b; }
+		else if (typeof b == "Integer") { idx = b; item = a; }
+		else { idx = children.count; item = (typeof b != "undefined") ? b : a; }
+		children.insert(idx, item);
+		if (item != void) item.parent = this;
+		return item;
+	}
+	function remove(item)
+	{
+		for (var i = 0; i < children.count; i++)
+		{
+			if (children[i] === item)
+			{
+				children.erase(i);
+				if (item != void) item.parent = void;
+				return item;
+			}
+		}
+		return void;
+	}
+	property count { getter() { return children.count; } }
 
 	function click() {}
 

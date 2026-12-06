@@ -159,6 +159,9 @@ void tTJSByteCodeLoader::ReadDataArea( const tjs_uint8* buff, int offset, size_t
 	}
 }
 
+static int gRegAttempts = 0;
+static int gRegFailed = 0;
+
 void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* buff, int offset, int size ) {
 	if (std::getenv("GALBOX_BC_DBG")) {
 		std::fprintf(stderr, "[bc] tables: str=%zu oct=%zu byte=%zu short=%zu long=%zu llong=%zu dbl=%zu\n",
@@ -395,7 +398,8 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 				int pobj = prop[pos+1];
 				// register members to the parent object
 				val = objs[pobj];
-				obj->PropSet( TJS_MEMBERENSURE|TJS_IGNOREPROP, StringArray[pname].c_str(), NULL, &val, obj );
+				tjs_error regerr = obj->PropSet( TJS_MEMBERENSURE|TJS_IGNOREPROP, StringArray[pname].c_str(), NULL, &val, obj );
+				gRegAttempts++; if(TJS_FAILED(regerr)) gRegFailed++;
 			}
 		}
 	}
@@ -408,6 +412,17 @@ void tTJSByteCodeLoader::ReadObjects( tTJSScriptBlock* block, const tjs_uint8* b
 	tTJSInterCodeContext* top = NULL;
 	if( toplevel >= 0 ) {
 		top = objs[toplevel];
+	}
+	if (std::getenv("GALBOX_OP_RING")) {
+		std::fprintf(stderr, "[bc] reg attempts=%d failed=%d\n", gRegAttempts, gRegFailed);
+		for (int o = 0; o < objcount; o++) {
+			tjs_int c = 0;
+			objs[o]->GetCount(&c, NULL, NULL, objs[o]);
+			if (c > 100)
+				std::fprintf(stderr, "[bc] obj %d %ls count=%d\n", o,
+				             (const wchar_t*)(objs[o]->GetName() ? objs[o]->GetName() : TJS_W("?")),
+				             (int)c);
+		}
 	}
 	block->SetObjects( top, objs, objcount );
 	//delete[] objs;

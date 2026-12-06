@@ -301,6 +301,9 @@ std::string NormalizeAutoPath(const std::string& p) {
 // 规则改成：内置 bundle 有同名文件就用内置的（骨架永远不会被游戏覆盖），
 // bundle 没有才回落到游戏包里的那份（游戏自己加的东西能用）。
 // BundleFirst 判断「这份是不是骨架自己的」。
+// M82：system/ 脚本的优先级开关。默认保持旧的「骨架优先」，
+// 真包场景打开后变成「游戏包优先，骨架兜底」。
+static bool gGameSystemFirst = false;
 static bool BundleHas(const std::string& n) {
     if (gBundleRoot.empty()) return false;
     struct stat st;
@@ -312,7 +315,7 @@ bool ExistsRaw(const std::string& n) {
     const std::string key = AsciiLower(n);
     const bool sysPath = gIgnoreGameSystem && IsSystemPath(n);
     // 骨架自己的文件：只在 bundle 里找，游戏那份不参与。
-    if (sysPath && BundleHas(n)) {
+    if (sysPath && BundleHas(n) && !gGameSystemFirst) {
         return true;
     }
     const bool sysOnly = false;   // M75：上面已经单独处理了「骨架自有」
@@ -402,7 +405,7 @@ bool ReadAll(const std::string& logical, std::vector<uint8_t>& out) {
     }
     // M75：骨架自有文件只在 bundle 里取；游戏自己加的系统脚本照常从包里读。
     const bool sysPath = gIgnoreGameSystem && IsSystemPath(n);
-    if (sysPath && BundleHas(n)) {
+    if (sysPath && BundleHas(n) && !gGameSystemFirst) {
         std::ifstream bf(gBundleRoot + "/" + n, std::ios::binary);
         if (bf) {
             bf.seekg(0, std::ios::end);
@@ -619,6 +622,8 @@ TJS::tTJSBinaryStream* CreateBinaryWrite(const ttstr& name, const ttstr&) {
 
 namespace galbox {
 namespace host {
+// M82：system/ 脚本改成「游戏包优先，骨架兜底」。
+void SetGameSystemFirst(bool on) { gGameSystemFirst = on; }
 
 // M4y：把 UTF-8 文本写成一份 storage（内部走 WriteAll，和官方 Storages 同一条路径）。
 XP3Archive* InstalledArchive() { return gArchive; }
@@ -685,6 +690,16 @@ void AddAutoPath(const std::string& path) {
     if (p.empty()) return;
     // 官方允许重复 add，后面的优先；这里不去重，保持插入顺序即优先级。
     gAutoPaths.push_back(p);
+}
+
+// M85：官方 Storages.removeAutoPath。真包 custom.tjs 会把自己加的路径摘掉，
+// 不实现就整条初始化链断在这里。语义按官方：删除最后一个匹配项。
+void RemoveAutoPath(const std::string& path) {
+    std::string p = NormalizeAutoPath(path);
+    if (p.empty()) return;
+    for (size_t i = gAutoPaths.size(); i > 0; --i) {
+        if (gAutoPaths[i - 1] == p) { gAutoPaths.erase(gAutoPaths.begin() + (i - 1)); break; }
+    }
 }
 
 unsigned int AutoPathCount() { return static_cast<unsigned int>(gAutoPaths.size()); }

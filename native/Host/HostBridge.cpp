@@ -187,6 +187,9 @@ struct SystemState {
     std::string lastInform;
     std::string lastArgument;
     std::string appLockKey;   // createAppLock 收到的键值（M2d：由脚本侧正则算出）
+    // M83：System.setArgument/getArgument 的键值表。真包 startup.tjs 用
+    // System.setArgument("-hdresomode", "1080") 设分辨率，system.tjs 再读回来。
+    std::map<std::wstring, std::wstring> arguments;
     // M73：真包 system/Initialize.tjs 一进来就碰这三个。
     // 缺了它们不是「少个字段」，而是脚本在这个对象上第一个成员访问就抛，
     // 整个 Initialize 链直接断在第二行 —— 也就是说真包的系统层从来没起来过。
@@ -975,6 +978,16 @@ public:
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(addAutoPath)
 
+        TJS_BEGIN_NATIVE_METHOD_DECL(removeAutoPath)
+        {
+            // M85：真包 custom.tjs:160 调它。
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            ttstr path(*param[0]);
+            galbox::host::RemoveAutoPath(WideToUtf8(path.c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(removeAutoPath)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(isExistentStorage)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
@@ -1025,6 +1038,47 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getLocalName)
+
+        // M83：官方 TJS2 的三个路径切分函数。真包 system/Initialize.tjs 是
+        // 字节码，第一句就调 Storages.extractStorageName / extractStoragePath，
+        // 缺一个整个 Initialize 链就断在第一行。
+        TJS_BEGIN_NATIVE_METHOD_DECL(extractStorageName)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::wstring p = (const wchar_t*)ttstr(*param[0]).c_str();
+            size_t slash = p.find_last_of(L"/\\");
+            if (slash != std::wstring::npos) p = p.substr(slash + 1);
+            if (result) *result = ttstr(p.c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(extractStorageName)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(extractStoragePath)
+        {
+            // 目录部分，保留尾部隔符（官方语义，KAG 用它拼相对路径）。
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::wstring p = (const wchar_t*)ttstr(*param[0]).c_str();
+            size_t slash = p.find_last_of(L"/\\");
+            p = (slash == std::wstring::npos) ? std::wstring() : p.substr(0, slash + 1);
+            if (result) *result = ttstr(p.c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(extractStoragePath)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(extractStorageExt)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::wstring p = (const wchar_t*)ttstr(*param[0]).c_str();
+            size_t slash = p.find_last_of(L"/\\");
+            size_t dot = p.find_last_of(L'.');
+            std::wstring ext;
+            if (dot != std::wstring::npos &&
+                (slash == std::wstring::npos || dot > slash))
+                ext = p.substr(dot);
+            if (result) *result = ttstr(ext.c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(extractStorageExt)
 
         // M2e-59：GalBox 扩展方法（官方 Storages 没有同名成员）—— 把
         // storage 读成**整段文本**交给 TJS。官方 KAGParser 是原生类，自己
@@ -1341,9 +1395,33 @@ public:
         {
             // iOS 无命令行。官方 Initialize.tjs 用它读 -ovr，返回 void 即可。
             gSys.lastArgument = JoinParams(numparams, param);
+            // M83：setArgument 设过的键要能读回来（-hdresomode 决定分辨率，
+            // 读回来是 void 会让 KAG 走默认 1280x720 而不是游戏要的 1080）。
+            if (numparams >= 1 && param[0]->Type() == tvtString) {
+                std::wstring key = (const wchar_t*)param[0]->GetString();
+                std::map<std::wstring, std::wstring>::const_iterator it =
+                    gSys.arguments.find(key);
+                if (it != gSys.arguments.end() && result)
+                    *result = ttstr(it->second.c_str());
+            }
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getArgument)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(setArgument)
+        {
+            // M83：真包 startup.tjs 第 7 行 System.setArgument("-hdresomode","1080")。
+            // 只做键值记录，不真的改命令行。
+            if (numparams >= 2 && param[0]->Type() == tvtString) {
+                std::wstring key = (const wchar_t*)param[0]->GetString();
+                std::wstring value;
+                if (param[1]->Type() == tvtString)
+                    value = (const wchar_t*)param[1]->GetString();
+                gSys.arguments[key] = value;
+            }
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(setArgument)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(createAppLock)
         {
@@ -3846,6 +3924,15 @@ void RegisterDebugClass(tTJS *engine) {
 // 就失真了（M2e-1 刚在 lastResolvedPath 上踩过坑）。
 // 同样**不**调用 CaptureCurrentException()：骨架的失败不是入口脚本的错，
 // 不该占用 fatalBlock/fatalLine；它的信息单独走 JSON 的 shim 字段。
+// M99：给 TJS2 注入「按类名查全局」的钩子（instance.类名 取类对象）。
+static tTJS *gCompatEngine = NULL;
+static bool GalBoxResolveClassByName(const tjs_char *name, tTJSVariant *out) {
+    if (!gCompatEngine || !name || !out) return false;
+    iTJSDispatch2 *g = gCompatEngine->GetGlobalNoAddRef();
+    if (!g) return false;
+    return TJS_SUCCEEDED(g->PropGet(0, name, NULL, out, g)) ? true : false;
+}
+
 static bool LoadEngineShim(tTJS *engine) {
     // 每个骨架一个文件。状态串记录**实际装了哪些**，于是「只装了 Layer」
     // 与「Layer + Window 都装了」在诊断里能分开（M2e-3 的负向对照要用）。
@@ -4317,6 +4404,10 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         RegisterGalBoxSoundClass(engine);
         // M2e-2：先装上 GalBox 的 Layer 骨架（若游戏包里带了），再跑入口脚本。
         // 商业游戏通常自带官方原生 Layer 语义，这里只是过渡兜底。
+        // M99：引擎就绪后接上类名解析钩子。
+        gCompatEngine = engine;
+        TJS::GalBoxClassResolveHook = GalBoxResolveClassByName;
+
         LoadEngineShim(engine);
 
         // M79：魔改版 KAG 的额外全局默认值。
@@ -4332,7 +4423,27 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
         // Config 等内容填满，改起来风险更大。
         {
             static const tjs_char kCompat[] = TJS_W(
-                "try { global.selectFontDoUserSelect = true; } catch(e) {}\n");
+                "try { global.selectFontDoUserSelect = true; } catch(e) {}\n"
+                // M82：motionplayer 插件原生注册的 Motion 全局。真包 startup.tjs
+                // 第一行就 Plugins.link("motionplayer.dll")，随后裸读 Motion.Player
+                // 和 Motion.D3DAdaptor。iOS 没有这个 dll，这里给一个纯数据替身：
+                // 不带 D3DAdaptor（typeof 得 "undefined"，KAG 会走非 D3D 分支），
+                // Player 提供 useD3D 等可写字段，动效播放本身直接丢弃。
+                // M86：PreRenderFontEx 是「把字形预渲染成位图」的可选加速类，
+                // 真包 sysscn/PreRenderFontEx.tjs 依赖 textrender 插件的原生实现，
+                // 加载出来只剩十几个成员，custom.tjs 一调 AddAlias 就 member-not-found。
+                // 这里先放一个空实现占住 global.PreRenderFontEx：脚本里都是
+                // 「typeof 未定义才加载」，于是游戏那份实现被跳过，行为退化成
+                // 普通字体渲染 —— 视觉上无损，只是少了个性能优化。
+                "global.PreRenderFontEx = %[];\n"
+                "global.PreRenderFontEx.AddAlias = function(face, cb) {};\n"
+                "global.PreRenderFontEx.AddFont = function(a,b,c,d,e) {};\n"
+                "global.PreRenderFontEx.AddTrueTypeFont = function(a,b,c) {};\n"
+                "global.PreRenderFontEx.MakeFontInfoTable = function(a,b) { return %[]; };\n"
+                "global.PreRenderFontEx.SetFontComment = function(a,b) {};\n"
+                "global.PreRenderFontEx.getFontFaceList = function() { return []; };\n"
+                "try { global.Motion = %[ \"Player\" => %[ \"useD3D\" => 1,"
+                " \"useD3DAdaptor\" => 0, \"contrast\" => 1.0 ] ]; } catch(e) {}\n");
             try {
                 engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
                 if (std::getenv("GALBOX_BC_DBG")) {
@@ -4345,7 +4456,7 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                                  (void*)engine->GetGlobalNoAddRef());
                 }
             } catch (...) {
-                if (std::getenv("GALBOX_BC_DBG"))
+                if (std::getenv("GALBOX_BC_DBG") || std::getenv("GALBOX_COMPAT_DBG"))
                     std::fprintf(stderr, "[compat] inject threw\n");
             }
         }

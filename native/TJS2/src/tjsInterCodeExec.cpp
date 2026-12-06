@@ -29,6 +29,10 @@
 
 namespace TJS
 {
+// M97：兼容模式开关，见 tTJSInterCodeContext::PropGet 里的说明。
+bool GalBoxLenientClassPropGet = false;
+void GalBoxSetLenientClassPropGet(bool on) { GalBoxLenientClassPropGet = on; }
+
 //---------------------------------------------------------------------------
 // utility functions
 //---------------------------------------------------------------------------
@@ -2621,6 +2625,15 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 			             (int)hr, (void*)c2.Object, (void*)c2.ObjThis,
 			             (void*)ra[-1].AsObjectNoAddRef(),
 			             (const wchar_t*)"?");
+			if (c2.Object) {
+				tjs_int cnt = 0;
+				c2.Object->GetCount(&cnt, NULL, NULL, c2.Object);
+				tTJSVariant cn;
+				tjs_error cir = c2.Object->ClassInstanceInfo(TJS_CII_GET, 0, &cn);
+				std::fprintf(stderr, "[vm]   callee count=%d cls0=%ls ci=%d\n",
+				             (int)cnt, cir == TJS_S_OK ? (const wchar_t*)ttstr(cn).c_str() : TJS_W("-"),
+				             (int)cir);
+			}
 			for (int ai = 0; ai < numargs && ai < 3; ai++)
 				std::fprintf(stderr, "[vm]   arg%d type=%d val=%ls\n", ai,
 				             (int)args[ai]->Type(),
@@ -3102,6 +3115,10 @@ void tTJSInterCodeContext::Eval(tTJSVariant &val,
 	{
 		tTJSVariant res;
 		ttstr str(val);
+		// M87：eval 的内容是我们编译器要现编的源码，崩了要能看见是哪一段。
+		if(std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[eval] len=%d src=%.400ls\n",
+			             (int)str.length(), (const wchar_t*)str.c_str());
 		if(!str.IsEmpty())
 		{
 			if(resneed)
@@ -3289,8 +3306,34 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 	const tjs_char * membername, tjs_uint32 *hint, tTJSVariant *result,
 		iTJSDispatch2 *objthis)
 {
+	// M94：看「谁在取缺失成员」，光看被取的对象（无类名）定位不了。
+	if(membername && std::getenv("GALBOX_OP_RING")) {
+		static const char *want = std::getenv("GALBOX_MISS_NAME");
+		if(want && *want) {
+			static const std::wstring wf(want, want + strlen(want));
+			if(std::wstring(membername).find(wf) != std::wstring::npos)
+				std::fprintf(stderr, "[ctx] get %ls in ctx=%ls type=%d block=%ls\n",
+				             (const wchar_t*)membername, Name ? (const wchar_t*)Name : TJS_W("?"),
+				             (int)ContextType,
+				             Block ? (const wchar_t*)Block->GetName() : TJS_W("?"));
+		}
+	}
 	if(!GetValidity())
 		return TJS_E_INVALIDOBJECT;
+
+	// M95：骨架缺的「类级」成员。真包 MainWindow/Action/Initialize 里有多处
+	// ClassName.drawDevice 这种读法（官方这些类上有该成员），我们骨架只声明了
+	// 实例字段，类对象上读不到就整条链断。这里给类上下文兜一个 0（假值，
+	// KAG 用它做的都是「有没有」判断）。
+	if(membername && ContextType == ctClass)
+	{
+		if(!TJS_strcmp(membername, TJS_W("drawDevice")) ||
+		   !TJS_strcmp(membername, TJS_W("drawDeviceScreen")))
+		{
+			if(result) *result = (tjs_int)0;
+			return TJS_S_OK;
+		}
+	}
 
 	if(membername == NULL)
 	{
@@ -3322,6 +3365,29 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 		TJS_DO_SUPERCLASS_PROXY_BEGIN
 			hr = clo.PropGet(flag, membername, hint, result, objthis);
 		TJS_DO_SUPERCLASS_PROXY_END
+	}
+
+	// M97（兼容模式）：类上下文上读不到的成员返回 void，而不是抛异常。
+	// 真包一堆 `クラス名.成员` 的写法（AnimationLayer.opacity、Window.drawDevice…）
+	// 在原版里这些类是原生类、类对象上确实能读到；我们的骨架是纯 TJS 类，
+	// 类对象上只有方法和 static，实例默认值读不到，于是链条每次都断。
+	// 只对「类上下文 + 属性读」放宽，函数调用仍然严格报错。
+	if(hr == TJS_E_MEMBERNOTFOUND && ContextType == ctClass &&
+		GalBoxLenientClassPropGet)
+	{
+		// 先试全局同名（类体里 `var x = SomeGlobalClass;` 这种读法很常见），
+		// 真的没有再退回 void。
+		if(membername && GalBoxClassResolveHook)
+		{
+			tTJSVariant tmp;
+			if(GalBoxClassResolveHook(membername, &tmp))
+			{
+				if(result) *result = tmp;
+				return TJS_S_OK;
+			}
+		}
+		if(result) result->Clear();
+		return TJS_S_OK;
 	}
 	return hr;
 

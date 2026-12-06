@@ -3821,6 +3821,12 @@ tTJSExprNode * tTJSInterCodeContext::MakeNP2(tjs_int opecode, tTJSExprNode * nod
 		case T_RBITSHIFT:
 			return MakeConstValNode( (node1->GetValue().rbitshift(node2->GetValue())));
 		case T_PLUS:
+			// M87：true 包 sysscn 里的字体名模板（@'font1_${size}.tft'）会让
+			// 常量折叠走到 octet 拼接，我们的 operator+ 在这条路上会崩（解析期
+			// SIGSEGV）。这里对含 octet 的加法不做折叠，留到运行期按普通拼接算。
+			if(node1->GetValue().Type() == tvtOctet ||
+			   node2->GetValue().Type() == tvtOctet)
+				break;
 			return MakeConstValNode(node1->GetValue() + node2->GetValue());
 		case T_MINUS:
 			return MakeConstValNode(node1->GetValue() - node2->GetValue());

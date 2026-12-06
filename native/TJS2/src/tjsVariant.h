@@ -1182,7 +1182,13 @@ public:
 			tTJSVariantString *s1, *s2;
 			s1 = AsString();
 			s2 = rhs.AsString();
-			val.String = TJSAllocVariantString(*s1, *s2);
+			// M88：P8 修过 operator+= 的空串解引用，operator+ 这里漏了同样一处：
+			// TJS2 里空串的 String 是 NULL，AsString() 直接返回 NULL，
+			// 解引用 *s1 就是读地址 0 → 解析期 SIGSEGV（真包字体名模板字符串
+			// @'font1_${size}.tft' 常量折叠时命中）。改成传指针，NULL 当空串。
+			const tjs_char *p1 = s1 ? s1->operator const tjs_char *() : NULL;
+			const tjs_char *p2 = s2 ? s2->operator const tjs_char *() : NULL;
+			val.String = TJSAllocVariantString(p1, p2);
 			if(s1) s1->Release();
 			if(s2) s2->Release();
 			return val;

@@ -80,6 +80,13 @@ bool IsExistentStorage(const std::string& name);
 // 「全包唯一同名」兜底。但这会让"错误 autoPath 必须失败"这类判据失效
 // （M2b 用例），因此给测试/宿主一个显式开关，默认开（真包是主要目标）。
 void SetUniqueBasenameFallback(bool on);
+// M82：system/ 脚本改成「游戏包优先，骨架兜底」。
+// 我们是 vendor 的旧版 KAG 骨架，游戏可能带着更新的系统脚本
+// （真包 MainWindow.tjs 有 733 个类成员，我们的骨架只有 238 个函数），
+// 骨架优先会让游戏调到自己版本里才有的成员时直接 member-not-found。
+void SetGameSystemFirst(bool on);
+// M85：对应 Storages.removeAutoPath。
+void RemoveAutoPath(const std::string& path);
 std::string GetPlacedPath(const std::string& name);
 
 // M5：当前安装的归档（可能为 nullptr）。SCN 里的资源是**游戏图鉴名**

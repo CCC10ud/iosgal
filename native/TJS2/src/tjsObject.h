@@ -19,6 +19,9 @@
 
 namespace TJS
 {
+// M99：类名→类对象的解析钩子（实现在 tjsObject.cpp，宿主注入）。
+extern bool (*GalBoxClassResolveHook)(const tjs_char *name, tTJSVariant *out);
+
 //---------------------------------------------------------------------------
 // utility functions
 //---------------------------------------------------------------------------
@@ -501,6 +504,9 @@ protected:
 
 	//---------------------------------------------------------------------
 public:
+
+	// M84：给原生 setCallMissing 函数用（CallMissing 是 protected）。
+	void GalBoxSetCallMissing(bool on) { CallMissing = on; }
 
 	tTJSCustomObject(tjs_int hashbits = TJS_NAMESPACE_DEFAULT_HASH_BITS);
 	~tTJSCustomObject();

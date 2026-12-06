@@ -307,8 +307,17 @@ tTJSNativeClass::FuncCall(tjs_uint32 flag, const tjs_char * membername,
 	if(!GetValidity())
 		return TJS_E_INVALIDOBJECT;
 
-	if(membername) return tTJSCustomObject::FuncCall(flag, membername, hint,
-		result, numparams, param, objthis);
+	// M83：原生成员返回失败时点名，否则 E_FAIL 冒到脚本只剩 FFFFFFFF，
+	// 完全看不出是谁返回的。
+	if(membername)
+	{
+		tjs_error r = tTJSCustomObject::FuncCall(flag, membername, hint,
+			result, numparams, param, objthis);
+		if(TJS_FAILED(r) && std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[native] fail %ls :: %ls (er=%08X)\n",
+			             (const wchar_t*)ttstr(ClassName).c_str(), membername, (unsigned)r);
+		return r;
+	}
 
 	tTJSVariant name(ClassName);
 	objthis->ClassInstanceInfo(TJS_CII_ADD, 0, &name); // add class name

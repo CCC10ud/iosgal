@@ -13,6 +13,7 @@
 #include "tjsObject.h"
 #include "tjsUtils.h"
 #include "tjsNative.h"
+#include "tjsArray.h"
 #include "tjsHashSearch.h"
 #include "tjsGlobalStringMap.h"
 #include "tjsDebug.h"
@@ -20,6 +21,54 @@
 
 namespace TJS
 {
+// M99：TJS2 允许 `instance.类名` 取到类对象（真包 Voice.tjs 用
+// super.WaveSoundBuffer 这种写法拿基类）。我们的 ClassInstanceInfo 只存了
+// 名字没存对象，这里让宿主注入一个「按名字查全局」的解析钩子。
+bool (*GalBoxClassResolveHook)(const tjs_char *name, tTJSVariant *out) = NULL;
+
+
+// M84：TJS2 的内置伪成员 func.setCallMissing(flag)。真包 Utils.tjs 用它把
+// 「调用不存在的成员」转发给 missing 处理器；我们只实现 flag 语义，转发逻辑
+// 由 tTJSCustomObject 里已有的 CallMissing 分支负责。
+class tTJSSetCallMissingFunction : public tTJSNativeFunction
+{
+public:
+	tTJSSetCallMissingFunction()
+		: tTJSNativeFunction(TJS_W("setCallMissing")) {}
+
+protected:
+	tjs_error Process(tTJSVariant *result, tjs_int numparams,
+		tTJSVariant **param, iTJSDispatch2 *objthis)
+	{
+		if(numparams < 1) return TJS_E_BADPARAMCOUNT;
+		tTJSCustomObject *co = dynamic_cast<tTJSCustomObject*>(objthis);
+		if(!co) return TJS_E_INVALIDTYPE;
+		// 参数可能是整数标志，也可能是处理器对象：只有明确的 0 才算关闭，
+		// 其余一律当成「打开」（直接转 int 会对 object 抛类型转换错）。
+		bool on = true;
+		if(numparams >= 1)
+		{
+			if(param[0]->Type() == tvtInteger) on = (tjs_int)*param[0] != 0;
+			else if(param[0]->Type() == tvtReal) on = (tjs_real)*param[0] != 0;
+		}
+		co->GalBoxSetCallMissing(on);
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+};
+
+static tTJSSetCallMissingFunction *GetSetCallMissingFunction()
+{
+	static tTJSSetCallMissingFunction *fn = NULL;
+	if(!fn)
+	{
+		fn = new tTJSSetCallMissingFunction();
+		fn->AddRef();
+	}
+	return fn;
+}
+
+
 
 //---------------------------------------------------------------------------
 // utility functions
@@ -1323,6 +1372,37 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
 		return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
 	}
 
+	// M84：TJS2 内置伪成员。真包 Utils.tjs 里 func.setCallMissing(true)
+	// 打开「调用缺失成员时转发给 missing 处理器」，我们没实现这个入口，
+	// 于是整条 Initialize 链断在这里。
+	// M96：TJS2 内置伪成员 obj.getClassNames()，真包 Conductor.tjs 用它。
+	if(!TJS_strcmp(membername, TJS_W("getClassNames")))
+	{
+		iTJSDispatch2 *arr = TJSCreateArrayObject();
+		if(arr)
+		{
+			for(size_t i = 0; i < ClassNames.size(); i++)
+			{
+				tTJSVariant item(ClassNames[i].c_str());
+				arr->PropSetByNum(TJS_MEMBERENSURE, (tjs_int)i, &item, arr);
+			}
+			if(result)
+			{
+				tTJSVariantClosure clo(arr, arr);
+				*result = clo;
+			}
+			arr->Release();
+		}
+		return TJS_S_OK;
+	}
+
+	if(!TJS_strcmp(membername, TJS_W("setCallMissing")))
+	{
+		CallMissing = (numparams >= 1 && (tjs_int)*param[0] != 0) ? true : false;
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+
 	tTJSSymbolData *data =  Find(membername, hint);
 
 	if(!data)
@@ -1406,6 +1486,17 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 	}
 
 
+	// M84：setCallMissing 按属性取，返回可调用的原生函数（ObjThis 绑自己）。
+	if(!TJS_strcmp(membername, TJS_W("setCallMissing")))
+	{
+		if(result)
+		{
+			tTJSVariantClosure clo(GetSetCallMissingFunction(), this);
+			*result = clo;
+		}
+		return TJS_S_OK;
+	}
+
 	tTJSSymbolData * data = Find(membername, hint);
 	if(!data)
 	{
@@ -1418,6 +1509,31 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		}
 	}
 
+	// M99：TJS2 允许通过实例/类对象直接拿到某个全局类（真包 Voice.tjs 的
+	// `super.WaveSoundBuffer` 就是这种写法）。ClassNames 里只有实例自己的类名，
+	// 拿不到基类，所以这里放宽成「名字能解析到一个全局 Class 对象就返回它」。
+	static bool inResolve = false;   // 钩子会回头查 global，必须防重入
+	if(!data && membername && GalBoxClassResolveHook && !inResolve)
+	{
+		inResolve = true;
+		tTJSVariant tmp;
+		bool resolved = GalBoxClassResolveHook(membername, &tmp);
+		inResolve = false;
+		if(resolved && tmp.Type() == tvtObject)
+		{
+			tTJSVariantClosure tc = tmp.AsObjectClosureNoAddRef();
+			if(tc.Object && tc.Object->IsInstanceOf(0, NULL, NULL, TJS_W("Class"),
+			                                         tc.ObjThis ? tc.ObjThis : tc.Object) == TJS_S_TRUE)
+			{
+				if(std::getenv("GALBOX_OP_RING"))
+					std::fprintf(stderr, "[cls] instance->class %ls\n",
+					             (const wchar_t*)membername);
+				if(result) *result = tmp;
+				return TJS_S_OK;
+			}
+		}
+	}
+
 	if(!data && flag & TJS_MEMBERENSURE)
 	{
 		// create a member when TJS_MEMBERENSURE is specified
@@ -1426,9 +1542,37 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 
 	if(!data) {
 		static const bool dbgMiss = std::getenv("GALBOX_OP_RING") != nullptr;
-		if(dbgMiss && membername && TJS_strstr(membername, TJS_W("selectFont")))
-			std::fprintf(stderr, "[obj] miss %ls classnames=%d\n",
-			             (const wchar_t*)membername, (int)ClassNames.size());
+		const char *missName = std::getenv("GALBOX_MISS_NAME");
+		static const std::wstring missFilter =
+			missName ? std::wstring(missName, missName + strlen(missName)) : std::wstring();
+		bool wantMiss = false;
+		if(dbgMiss && membername)
+		{
+			if(missFilter.empty())
+				wantMiss = TJS_strstr(membername, TJS_W("selectFont")) != NULL;
+			else
+				wantMiss = std::wstring(membername).find(missFilter) != std::wstring::npos;
+		}
+		if(wantMiss)
+		{
+			bool isCls = (IsInstanceOf(0, NULL, NULL, TJS_W("Class"), this) == TJS_S_TRUE);
+			// 对象自己有没有 name 成员（类对象通常有），有就打出来。
+			const tjs_char *selfName = TJS_W("-");
+			tTJSVariant selfNameVar;
+			{
+				tTJSSymbolData *nd = Find(TJS_W("name"), NULL);
+				if(nd) {
+					selfNameVar = GetValue(nd);
+					if(selfNameVar.Type() == tvtString && selfNameVar.GetString())
+						selfName = selfNameVar.GetString();
+				}
+			}
+			std::fprintf(stderr, "[obj] miss %ls self=%ls clsnames=%d count=%d isClass=%d name0=%ls\n",
+			             (const wchar_t*)membername,
+			             (const wchar_t*)selfName, (int)ClassNames.size(),
+			             (int)Count, isCls ? 1 : 0,
+			             ClassNames.size() ? (const wchar_t*)ClassNames[0].c_str() : TJS_W("-"));
+		}
 		return TJS_E_MEMBERNOTFOUND; // not found
 	}
 
