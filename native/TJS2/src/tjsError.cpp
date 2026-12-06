@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <cstdio>
 //---------------------------------------------------------------------------
 /*
 	TJS2 Script Engine
@@ -22,6 +24,7 @@
 
 namespace TJS
 {
+extern const tjs_char *GalBoxCurCtx;
 
 //---------------------------------------------------------------------------
 // TJSGetExceptionObject : retrieves TJS 'Exception' object
@@ -260,6 +263,9 @@ void TJSThrowFrom_tjs_error(tjs_error hr, const tjs_char *name)
 	case TJS_E_INVALIDTYPE:
 		TJS_eTJSError(TJSInvalidType);
 	case TJS_E_ACCESSDENYED:
+		if(std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[deny] name=%ls ctx=%ls\n", (const wchar_t*)(name ? name : TJS_W("(null)")),
+				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
 		TJS_eTJSError(TJSAccessDenyed);
 	case TJS_E_INVALIDOBJECT:
 		TJS_eTJSError(TJSInvalidObject);

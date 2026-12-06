@@ -189,3 +189,22 @@ class WaveSoundBuffer
 	}
 }
 // M2E26_END
+
+// PhaseVocoder —— Kirikiri 的变速变调处理器（原生插件 audio）。
+// 真包 WaveSoundBuffer 构造里 `new PhaseVocoder()` 拿它做语音变速，
+// 我们不处理音频，给个能 new、能 process 的空壳即可，避免构造链断掉。
+class PhaseVocoder
+{
+	var pitch = 1.0;
+	var frequency = 1.0;
+	var speed = 1.0;
+	var fillMode = 0;
+	var windowSize = 1024;
+	var overSampling = 24;
+	function PhaseVocoder() {}
+	function process(dest, src, start, count) { return 0; }
+	function clear() {}
+	function setPitch(v) { pitch = v; return 0; }
+	function setFrequency(v) { frequency = v; return 0; }
+	function setSpeed(v) { speed = v; return 0; }
+}

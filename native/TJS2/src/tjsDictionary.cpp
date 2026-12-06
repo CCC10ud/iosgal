@@ -15,6 +15,7 @@
 #include "tjsArray.h"
 #include "tjsBinarySerializer.h"
 #include "tjsDebug.h"
+#include "tjsNative.h"
 
 namespace TJS
 {
@@ -652,12 +653,70 @@ tTJSDictionaryObject::~tTJSDictionaryObject()
 {
 }
 //---------------------------------------------------------------------------
+// M105：TJS2 字典伪方法 foreach(cb)。真包 KAGEnvironment.tjs 用它遍历
+// 环境表；缺了整条 Initialize 链就断。
+namespace {
+class tTJSForeachFunction : public tTJSNativeFunction
+{
+	tTJSVariantClosure Callback;
+public:
+	tTJSForeachFunction(const tTJSVariantClosure &cb)
+		: tTJSNativeFunction(TJS_W("foreach")), Callback(cb)
+	{
+		Callback.AddRef();
+	}
+	~tTJSForeachFunction()
+	{
+		Callback.Release();
+	}
+	tjs_error TJS_INTF_METHOD Process(tTJSVariant *result, tjs_int numparams,
+		tTJSVariant **param, iTJSDispatch2 *objthis)
+	{
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+	tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32 flag, const tjs_char *membername,
+		tjs_uint32 *hint, tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
+		iTJSDispatch2 *objthis)
+	{
+		// EnumMembers 回调协议：(name, flags, value)，返回非 0 继续
+		if(numparams < 3)
+		{
+			if(result) *result = (tjs_int)0;
+			return TJS_S_OK;
+		}
+		tTJSVariant args[2];
+		args[0] = *param[0];
+		args[1] = *param[2];
+		tTJSVariant *ap[2] = { &args[0], &args[1] };
+		tjs_error hr = Callback.FuncCall(0, NULL, NULL, NULL, 2, ap, Callback.ObjThis);
+		if(result) *result = (tjs_int)(TJS_FAILED(hr) ? 0 : 1);
+		return TJS_S_OK;
+	}
+};
+}
+
 tjs_error TJS_INTF_METHOD
 	tTJSDictionaryObject::FuncCall(tjs_uint32 flag, const tjs_char * membername,
 		tjs_uint32 *hint,
 		tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
 		iTJSDispatch2 *objthis)
 {
+	// M105：字典伪方法 foreach(cb)
+	if(membername && !TJS_strcmp(membername, TJS_W("foreach")) && numparams >= 1)
+	{
+		tTJSVariantClosure cb = param[0]->AsObjectClosure();
+		if(cb.Object)
+		{
+			tTJSForeachFunction *w = new tTJSForeachFunction(cb);
+			tTJSVariantClosure wc(w, NULL);
+			EnumMembers(0, &wc, objthis);
+			wc.Release();
+		}
+		cb.Release();
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
 	tjs_error hr = inherited::FuncCall(flag, membername, hint, result, numparams,
 		param, objthis);
 //	if(hr == TJS_E_MEMBERNOTFOUND)

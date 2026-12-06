@@ -43,6 +43,11 @@ class Window
 	var drawDevice = 0;   // void 不会建成成员，用 0
 	var drawDeviceScreen = 0;
 	var hintText = "";
+	// M103：原生 Window 的客户区尺寸（去掉边框后的内宽高），真包 MainWindow 直接读。
+	var innerWidth = 640;
+	var innerHeight = 480;
+	var innerLeft = 0;
+	var innerTop = 0;
 	var isValidFlag = true;
 
 	// M2E8_STYLE_BEGIN —— M2e-8 负向对照夹具按这对标记整段删掉，用来证明
@@ -112,6 +117,20 @@ class Window
 	function getWidth() { return width; }
 	function getHeight() { return height; }
 
+	// M101：真包 MainWindow.tjs 在 clearMotionD3DAdaptor / ActionWindow /
+	// PoolWindow 等处统调 `setZoom(numer, denom)`（Kirikiri 原生 Window 的
+	// 缩放接口，配合只读属性 zoomNumer / zoomDenom）。iOS 侧我们不缩放窗口，
+	// 记下数值即可，否则继承链上找不到方法，整段 Initialize 断掉。
+	var zoomNumer = 1;
+	var zoomDenom = 1;
+	function setZoom(numer, denom)
+	{
+		if (typeof numer != "undefined") zoomNumer = numer;
+		if (typeof denom != "undefined") zoomDenom = denom;
+		return 0;
+	}
+	function getZoom() { return %[ "numer" => zoomNumer, "denom" => zoomDenom ]; }
+
 	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
 	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
 	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
@@ -119,7 +138,7 @@ class Window
 	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
 	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
 	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
-	function setInnerSize(w, h) { width = w; height = h; }
+	function setInnerSize(w, h) { width = w; height = h; innerWidth = w; innerHeight = h; }
 	function add(child) { children.add(child); return child; }
 
 	// ---- 绘制 / 重绘（占位，不做任何事） ----

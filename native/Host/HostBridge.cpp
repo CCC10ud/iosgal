@@ -47,6 +47,7 @@
 
 #include "tjsCommHead.h"
 #include "tjs.h"
+#include "tjsArray.h"
 #include "tjsNative.h"
 #include "tjsErrorDefs.h"
 #include "tjsError.h"
@@ -656,11 +657,59 @@ extern "C" void GalBoxTJS2SetIdlePumpEnabled(int enabled) {
     gIdlePumpEnabled = (enabled != 0);
 }
 
+// M106：EnumMembers 回调收集器：把成员名push进数组。
+class GalBoxNameCollector : public tTJSNativeFunction {
+    iTJSDispatch2 *Arr;
+    tjs_int Idx;
+public:
+    GalBoxNameCollector(iTJSDispatch2 *arr)
+        : tTJSNativeFunction(TJS_W("collect")), Arr(arr), Idx(0) { Arr->AddRef(); }
+    ~GalBoxNameCollector() { Arr->Release(); }
+    tjs_error TJS_INTF_METHOD Process(tTJSVariant *result, tjs_int numparams,
+        tTJSVariant **param, iTJSDispatch2 *objthis)
+    {
+        if (result) result->Clear();
+        return TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32 flag, const tjs_char *membername,
+        tjs_uint32 *hint, tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
+        iTJSDispatch2 *objthis)
+    {
+        if (numparams >= 1 && param[0]->Type() == tvtString && param[0]->GetString())
+        {
+            tTJSVariant item(param[0]->GetString());
+            Arr->PropSetByNum(TJS_MEMBERENSURE, Idx++, &item, Arr);
+        }
+        if (result) *result = (tjs_int)1;
+        return TJS_S_OK;
+    }
+};
+
 class tTJSNC_Scripts : public tTJSNativeClass {
 public:
     tTJSNC_Scripts() : tTJSNativeClass(TJS_W("Scripts")) {
         TJS_BEGIN_NATIVE_MEMBERS(Scripts)
         TJS_DECL_EMPTY_FINALIZE_METHOD
+
+        // M106：真包 Utils.tjs 的 copyTag() 用 Scripts.getObjectKeys(obj)
+        // 取对象的成员名数组（Kirikiri 某些衍生版的原生扩展）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(getObjectKeys)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            iTJSDispatch2 *arr = new tTJSArrayObject();
+            tTJSVariantClosure obj = param[0]->AsObjectClosure();
+            if (obj.Object)
+            {
+                GalBoxNameCollector cb(arr);
+                tTJSVariantClosure cbclo(&cb, NULL);
+                obj.Object->EnumMembers(0, &cbclo, obj.ObjThis);
+            }
+            obj.Release();
+            if (result) *result = tTJSVariant(arr, arr);
+            arr->Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(getObjectKeys)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(execStorage)
         {
@@ -1038,6 +1087,27 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getLocalName)
+
+        // M104：真包 world.tjs 用 Storages.getFullPath(name) 把存档目录变成
+        // 绝对路径。iOS 侧没有「当前目录」概念，这里返回「游戏根 + 已解析路径」，
+        // 路径分隔统一成正斜杠。
+        TJS_BEGIN_NATIVE_METHOD_DECL(getFullPath)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string p = WideToUtf8(ttstr(*param[0]).c_str());
+            std::string placed = galbox::host::GetPlacedPath(p);
+            if (!placed.empty()) p = placed;
+            for (size_t i = 0; i < p.size(); i++)
+                if (p[i] == '\\') p[i] = '/';
+            if (!gSys.exePath.empty() && p.size() > 0 && p[0] != '/')
+            {
+                bool abs = (p.size() > 1 && p[1] == ':');
+                if (!abs) p = gSys.exePath + p;
+            }
+            if (result) *result = ttstr(Utf8ToWide(p.c_str()).c_str());
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(getFullPath)
 
         // M83：官方 TJS2 的三个路径切分函数。真包 system/Initialize.tjs 是
         // 字节码，第一句就调 Storages.extractStorageName / extractStoragePath，
@@ -1576,6 +1646,15 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(logAsError)
+
+        // M106：真包的 kagDiag / Utils 里会读调用栈深度做格式化缩进。
+        // iOS 侧不维护 TJS 调用栈，返回 0 即可（只影响日志缩进）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(callStackDepth)
+        {
+            if (result) *result = (tjs_int)0;
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(callStackDepth)
 
         // M2e-3：官方 KAGWindow 构造器里有 `Debug.logLocation = saveDataLocation;`
         // （MainWindow.tjs:290）。M2c 建的 Debug 没有这个属性，实例化 KAGWindow
@@ -4442,10 +4521,47 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 "global.PreRenderFontEx.MakeFontInfoTable = function(a,b) { return %[]; };\n"
                 "global.PreRenderFontEx.SetFontComment = function(a,b) {};\n"
                 "global.PreRenderFontEx.getFontFaceList = function() { return []; };\n"
+                // M100：console 是 Kirikiri 的调试控制台对象，真包 MainWindow.tjs
+                // 直接 `console.log`、`console.visible = false`，缺了整段就断。
+                "global.console = %[];\n"
+                "global.console.log = function(s) {};\n"
+                "global.console.clear = function() {};\n"
+                "global.console.show = function() {};\n"
+                "global.console.hide = function() {};\n"
+                "global.console.open = function() {};\n"
+                "global.console.close = function() {};\n"
+                "global.console.popup = function(s) { System.inform(s); };\n"
+                "global.console.visible = false;\n"
+                "global.console.zoom = 100;\n"
+                "global.console.setZoom = function(a,b,c) { return 0; };\n"
+                "global.console.bringToFront = function(a,b,c) { return 0; };\n"
+                "global.console.focus = function(a,b,c) { return 0; };\n"
+                "global.console.setFont = function(a,b,c) { return 0; };\n"
+                "global.console.beginUpdate = function(a,b,c) { return 0; };\n"
+                "global.console.endUpdate = function(a,b,c) { return 0; };\n"
+                "try { Debug.console = global.console; } catch(e) {}\n"
                 "try { global.Motion = %[ \"Player\" => %[ \"useD3D\" => 1,"
-                " \"useD3DAdaptor\" => 0, \"contrast\" => 1.0 ] ]; } catch(e) {}\n");
+                " \"useD3DAdaptor\" => 0, \"contrast\" => 1.0,"
+                " \"setZoom\" => function(v) { return 0; },"
+                " \"getZoom\" => function() { return 1.0; },"
+                " \"setPitch\" => function(v) { return 0; },"
+                " \"setSpeed\" => function(v) { return 0; } ] ]; } catch(e) {}\n");
             try {
                 engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
+                if (std::getenv("GALBOX_OP_RING")) {
+                    try {
+                        tTJSVariant v;
+                        engine->EvalExpression(TJS_W("typeof Debug.console"), &v,
+                            NULL, TJS_W("c1"), 0);
+                        std::fprintf(stderr, "[compat] typeof Debug.console=%ls\n",
+                            (const wchar_t*)v.GetString());
+                        tTJSVariant v2;
+                        engine->EvalExpression(TJS_W("typeof Debug.console.setZoom"), &v2,
+                            NULL, TJS_W("c2"), 0);
+                        std::fprintf(stderr, "[compat] typeof Debug.console.setZoom=%ls\n",
+                            (const wchar_t*)v2.GetString());
+                    } catch(...) { std::fprintf(stderr, "[compat] chk threw\n"); }
+                }
                 if (std::getenv("GALBOX_BC_DBG")) {
                     tTJSVariant chk;
                     engine->EvalExpression(

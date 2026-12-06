@@ -84,5 +84,26 @@ class VideoOverlay
 	{
 		owner = o;
 	}
+
+	// M102：真包 Movie.tjs 的 calcAspectZoom() 用 setBounds(l,t,w,h) 摆影片层，
+	// 另有 setPos/setSize/open/play/stop 等一整套原生接口。iOS 侧暂时不出影，
+	// 但方法必须存在（否则 Initialize 在 Movie.tjs 就断了）。
+	var left = 0;
+	var top = 0;
+	var width = 0;
+	var height = 0;
+	var originalWidth = 0;
+	var originalHeight = 0;
+	var status = "stop";
+	function setBounds(l, t, w, h) { left = l; top = t; width = w; height = h; }
+	function setPos(l, t) { left = l; top = t; }
+	function setSize(w, h) { width = w; height = h; }
+	function open(storage) { status = "open"; return 1; }
+	function play() { status = "play"; return 1; }
+	function stop() { status = "stop"; return 1; }
+	function pause() { status = "pause"; return 1; }
+	function close() { status = "stop"; return 1; }
+	function selectAudioStream(i) { return 0; }
+	function setSegmentLoop(s, e) { segmentLoopStartFrame = s; segmentLoopEndFrame = e; }
 }
 // M2E27_END

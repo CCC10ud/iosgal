@@ -21,6 +21,46 @@
 
 namespace TJS
 {
+// M105：foreach 的回调包装：把 EnumMembers 的 (name,flags,value) 转成 cb(name,value)
+class tTJSForeachFunction : public tTJSNativeFunction
+{
+	tTJSVariantClosure Callback;
+public:
+	tTJSForeachFunction(const tTJSVariantClosure &cb)
+		: tTJSNativeFunction(TJS_W("foreach")), Callback(cb)
+	{
+		Callback.AddRef();
+	}
+	~tTJSForeachFunction()
+	{
+		Callback.Release();
+	}
+	tjs_error TJS_INTF_METHOD Process(tTJSVariant *result, tjs_int numparams,
+		tTJSVariant **param, iTJSDispatch2 *objthis)
+	{
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+	tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32 flag, const tjs_char *membername,
+		tjs_uint32 *hint, tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
+		iTJSDispatch2 *objthis)
+	{
+		if(numparams < 3)
+		{
+			if(result) *result = (tjs_int)0;
+			return TJS_S_OK;
+		}
+		tTJSVariant args[2];
+		args[0] = *param[0];
+		args[1] = *param[2];
+		tTJSVariant *ap[2] = { &args[0], &args[1] };
+		tjs_error hr = Callback.FuncCall(0, NULL, NULL, NULL, 2, ap, Callback.ObjThis);
+		if(result) *result = (tjs_int)(TJS_FAILED(hr) ? 0 : 1);
+		return TJS_S_OK;
+	}
+};
+
+extern const tjs_char *GalBoxCurCtx;
 // M99：TJS2 允许 `instance.类名` 取到类对象（真包 Voice.tjs 用
 // super.WaveSoundBuffer 这种写法拿基类）。我们的 ClassInstanceInfo 只存了
 // 名字没存对象，这里让宿主注入一个「按名字查全局」的解析钩子。
@@ -1396,6 +1436,22 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
 		return TJS_S_OK;
 	}
 
+	// M105：对象伪方法 foreach(cb)：数组/字典以外的自定义对象也支持
+	if(!TJS_strcmp(membername, TJS_W("foreach")) && numparams >= 1)
+	{
+		tTJSVariantClosure cb = param[0]->AsObjectClosure();
+		if(cb.Object)
+		{
+			tTJSForeachFunction *w = new tTJSForeachFunction(cb);
+			tTJSVariantClosure wc(w, NULL);
+			EnumMembers(0, &wc, this);
+			wc.Release();
+		}
+		cb.Release();
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+
 	if(!TJS_strcmp(membername, TJS_W("setCallMissing")))
 	{
 		CallMissing = (numparams >= 1 && (tjs_int)*param[0] != 0) ? true : false;
@@ -1415,6 +1471,18 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
 				return TJSDefaultFuncCall(flag, value_func, result, numparams, param, objthis);
 		}
 
+		if(std::getenv("GALBOX_OP_RING") && membername)
+		{
+			const char *mn = std::getenv("GALBOX_MISS_NAME");
+			std::string filt = mn ? mn : "";
+			bool want = filt.empty() || std::wstring(membername).find(std::wstring(filt.begin(),filt.end())) != std::wstring::npos;
+			if(want)
+			{
+				std::fprintf(stderr, "   [fnmiss] %ls count=%d ctx=%ls\n",
+					(const wchar_t*)membername, (int)Count,
+					GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+			}
+		}
 		return TJS_E_MEMBERNOTFOUND; // member not found
 	}
 

@@ -31,6 +31,11 @@ namespace TJS
 {
 // M97：兼容模式开关，见 tTJSInterCodeContext::PropGet 里的说明。
 bool GalBoxLenientClassPropGet = false;
+// 诊断：最近进入 ExecuteCode 的上下文名（不做栈式恢复，只需就近那个）。
+const tjs_char *GalBoxCurCtx = NULL;
+// 诊断：记录最近一次「类上下文取成员失败」的名字，callvoid 时回打。
+const tjs_char *GalBoxLastMissName = NULL;
+const tjs_char *GalBoxLastMissCtx = NULL;
 void GalBoxSetLenientClassPropGet(bool on) { GalBoxLenientClassPropGet = on; }
 
 //---------------------------------------------------------------------------
@@ -1060,6 +1065,7 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 {
 	// execute VM codes
 	tjs_int32 *codesave;
+	GalBoxCurCtx = Name;
 	try
 	{
 		tjs_int32 *code = codesave = CodeArea + startip;
@@ -2530,6 +2536,16 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 
 	TJS_BEGIN_FUNC_CALL_ARGS(code + 3)
 
+		{
+			static int __dbgcv = -1;
+			if(__dbgcv < 0) __dbgcv = getenv("GALBOX_CALL_DBG") ? 1 : 0;
+			if(__dbgcv && TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
+				fprintf(stderr, "[callvoid] fn=%ls mode=%d reg=%d numargs=%d\n",
+					Name ? Name : L"(null)", (int)code[0], (int)code[2], (int)pass_args_count),
+				fprintf(stderr, "[callvoid] lastmiss=%ls in ctx=%ls\n",
+					GalBoxLastMissName ? GalBoxLastMissName : L"(none)",
+					GalBoxLastMissCtx ? GalBoxLastMissCtx : L"(none)");
+		}
 		tTJSVariantClosure clo = TJS_GET_VM_REG(ra, code[2]).AsObjectClosure();
 		try
 		{
@@ -3386,6 +3402,14 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 				return TJS_S_OK;
 			}
 		}
+		GalBoxLastMissName = membername;
+		GalBoxLastMissCtx = Name;
+		{
+			static int __dbglen = -1;
+			if(__dbglen < 0) __dbglen = getenv("GALBOX_CALL_DBG") ? 1 : 0;
+			if(__dbglen) fprintf(stderr, "[lenient] %ls in ctx=%ls\n",
+				membername ? membername : L"(null)", Name ? Name : L"(null)");
+		}
 		if(result) result->Clear();
 		return TJS_S_OK;
 	}
@@ -3408,6 +3432,14 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropSet(tjs_uint32 flag,
 			if(PropSetter)
 				return PropSetter->FuncCall(0, NULL, NULL, NULL, 1,
 					const_cast<tTJSVariant **>(&param), objthis);
+			else if(GalBoxLenientClassPropGet)
+			{
+				// M103（兼容模式）：原版里这些是原生类的可写属性，我们的骨架
+				// 只声明了 getter。真包 multilang.tjs 在 setter 里对
+				// GamePadBindDialogList 这类只读属性赋值，严格报错会让整条
+				// Initialize 断掉。兼容模式下把写入变成 no-op（只影响 UI 文案）。
+				return TJS_S_OK;
+			}
 			else
 				return TJS_E_ACCESSDENYED;
 
@@ -3459,6 +3491,12 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::CreateNew(tjs_uint32 flag,
 	if(membername == NULL)
 	{
 		if(ContextType != ctClass) return TJS_E_INVALIDTYPE;
+		{
+			static int __dbgnew = -1;
+			if(__dbgnew < 0) __dbgnew = getenv("GALBOX_CALL_DBG") ? 1 : 0;
+			if(__dbgnew) fprintf(stderr, "[new] %ls numparams=%d\n",
+				Name ? Name : L"(null)", (int)numparams);
+		}
 
 		iTJSDispatch2 *dsp = new inherited();
 
