@@ -1077,10 +1077,40 @@ void tTJSInterCodeContext::ThrowScriptException(tTJSVariant &val,
 	TJS_eTJSScriptException(msg, this, srcpos, val);
 }
 //---------------------------------------------------------------------------
+// M127e：TJS 执行上下文深度（供 Debug.callStackDepth 读）。
+// KAG 的致命错误报告要读 Debug.callStackDepth 才能把调用栈打出来；以前这里
+// 是一个恒返回 0 的占位，KAG 自己一读就报 "Member callStackDepth does not
+// exist"（KAG 错误报告自身失败，行号与调用栈全丢）。
+int &GalBoxExecDepthRef()
+{
+	static int d = 0;
+	return d;
+}
+//---------------------------------------------------------------------------
 tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	tTJSVariant **args, tjs_int numargs, tTJSVariant *result)
 {
 	// execute VM codes
+	//
+	// M127e：**深递归保护**。真包（千恋＊万花 全脚本切片）会撞上一个属性
+	// setter 自我递归（`SystemConfig.quickMenuPrevScn`，由 Utils.tjs 里的
+	// createPropertyProxy 造出来的代理属性），以前直接把宿主栈打穿 →
+	// SIGSEGV → iOS 上就是闪退。这里在进入每个 TJS 执行上下文时计数，
+	// 超过上限就抛 TJS 异常，让脚本层的 try/catch 和我们的 execStorage
+	// 错误链接管：报错可以，闪退不行。
+	// 512 层：真包里正常嵌套（场景递归、事件回调）远到不了这个量级。
+	struct GalBoxDepthGuard {
+		static int &Depth() { return GalBoxExecDepthRef(); }
+		static const int kLimit = 512;
+		GalBoxDepthGuard() { ++Depth(); }
+		~GalBoxDepthGuard() { --Depth(); }
+	};
+	if(GalBoxDepthGuard::Depth() >= GalBoxDepthGuard::kLimit)
+	{
+		TJS_eTJSError(TJS_W("stack overflow (TJS call depth exceeded 512)"));
+	}
+	GalBoxDepthGuard __galbox_depth_guard;
+
 	tjs_int32 *codesave;
 	GalBoxCurCtx = Name;
 	// GALBOX_DUMP_CTX=<子串>：反汇编名字含该子串的上下文，用来读真包字节码。
@@ -3930,3 +3960,8 @@ tjs_error TJS_INTF_METHOD
 
 }
 
+//---------------------------------------------------------------------------
+// 全局包装：HostBridge 里的 Debug.callStackDepth 是全局作用域的匿名命名空间
+// 类，不能直接引用 TJS:: 里的函数（第一版没加这层，链接期 undefined
+// reference GalBoxExecDepthRef()）。
+int GalBoxExecDepth() { return TJS::GalBoxExecDepthRef(); }

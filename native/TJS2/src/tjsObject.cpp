@@ -20,6 +20,55 @@
 #include "tjsGlobalStringMap.h"
 #include "tjsDebug.h"
 
+//---------------------------------------------------------------------------
+// M127e：属性 setter 重入保护（GalBox）
+//
+// 真包（千恋＊万花 全脚本切片）会撞上 `SystemConfig.quickMenuPrevScn` 这个
+// 「代理属性」：它的 setter 在自身上再写同名属性，于是
+//   PropSetByVS → setter 上下文 → SetPropertyDirect → PropSetByVS → …
+// 无限套下去，把宿主栈打穿成 SIGSEGV —— iOS 上就是闪退。
+// 只靠「执行上下文深度上限」不够：setter 里的 try/catch 会把深度异常吞掉
+// 再继续递归。这里对「同一个对象 + 同一个成员名的 setter 还在栈上」直接判死，
+// 抛脚本异常让错误链去报，不让宿主崩。
+//
+// 比的是**字符串内容**而不是指针：同名成员每一层可能是不同的
+// tTJSVariantString 实例。
+namespace {
+class GalBoxPropSetGuard {
+public:
+	static const int kMax = 32;
+	static const int kNameLen = 160;
+	// 返回值：0 = 正常（未压栈，可能是满栈）/ 1 = 已压栈 / -1 = 自身重入
+	static int Enter(void *obj, const tjs_char *name)
+	{
+		if(!name) return 0;
+		for(int i = 0; i < Depth(); i++)
+		{
+			if(Objs()[i] == obj && TJS_strcmp(Names()[i], name) == 0)
+				return -1;
+		}
+		if(Depth() >= kMax) return 0;
+		int d = Depth();
+		Objs()[d] = obj;
+		int k = 0;
+		for(; name[k] && k < kNameLen - 1; k++) Names()[d][k] = name[k];
+		Names()[d][k] = 0;
+		SetDepth(d + 1);
+		return 1;
+	}
+	static void Leave(int pushed)
+	{
+		if(pushed == 1 && Depth() > 0) SetDepth(Depth() - 1);
+	}
+private:
+	static void **Objs() { static void *arr[kMax]; return arr; }
+	static tjs_char (*Names())[kNameLen] { static tjs_char arr[kMax][kNameLen]; return arr; }
+	static int &Depth() { static int d = 0; return d; }
+	static void SetDepth(int v) { Depth() = v; }
+};
+} // namespace
+
+
 
 namespace TJS
 {
@@ -1755,8 +1804,19 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
 				GetValue(data).AsObjectClosureNoAddRef();
 			if(tvclosure.Object)
 			{
-				tjs_error hr = tvclosure.Object->PropSet(0, NULL, NULL, param,
-					TJS_SELECT_OBJTHIS(tvclosure, objthis));
+				// M127e：setter 重入判死（见文件开头 GalBoxPropSetGuard）
+				int rec = GalBoxPropSetGuard::Enter((void *)this, membername);
+				if(rec < 0)
+					TJS_eTJSError(TJS_W("property setter recursion (same member set from its own setter)"));
+				tjs_error hr;
+				try {
+					hr = tvclosure.Object->PropSet(0, NULL, NULL, param,
+						TJS_SELECT_OBJTHIS(tvclosure, objthis));
+				} catch(...) {
+					GalBoxPropSetGuard::Leave(rec);
+					throw;
+				}
+				GalBoxPropSetGuard::Leave(rec);
 				if(TJS_SUCCEEDED(hr)) return hr;
 				if(hr != TJS_E_NOTIMPL && hr != TJS_E_INVALIDTYPE &&
 					hr != TJS_E_INVALIDOBJECT)
@@ -1850,8 +1910,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
 				GetValue(data).AsObjectClosureNoAddRef();
 			if(tvclosure.Object)
 			{
-				tjs_error hr = tvclosure.Object->PropSet(0, NULL, NULL, param,
-					TJS_SELECT_OBJTHIS(tvclosure, objthis));
+				// M127e：setter 重入判死（见文件开头 GalBoxPropSetGuard）
+				int rec = GalBoxPropSetGuard::Enter((void *)this,
+					(const tjs_char *)(*membername));
+				if(rec < 0)
+					TJS_eTJSError(TJS_W("property setter recursion (same member set from its own setter)"));
+				tjs_error hr;
+				try {
+					hr = tvclosure.Object->PropSet(0, NULL, NULL, param,
+						TJS_SELECT_OBJTHIS(tvclosure, objthis));
+				} catch(...) {
+					GalBoxPropSetGuard::Leave(rec);
+					throw;
+				}
+				GalBoxPropSetGuard::Leave(rec);
 				if(TJS_SUCCEEDED(hr)) return hr;
 				if(hr != TJS_E_NOTIMPL && hr != TJS_E_INVALIDTYPE &&
 					hr != TJS_E_INVALIDOBJECT)

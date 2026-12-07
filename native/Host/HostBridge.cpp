@@ -60,6 +60,9 @@
 #include "TlgDecoder.h"
 #include "ShimSources.h"
 
+// M127e：TJS2 执行深度（全局包装定义在 tjsInterCodeExec.cpp）
+int GalBoxExecDepth();
+
 #include <chrono>
 #include <ctime>
 #include <algorithm>
@@ -1700,9 +1703,12 @@ public:
 
         // M106：真包的 kagDiag / Utils 里会读调用栈深度做格式化缩进。
         // iOS 侧不维护 TJS 调用栈，返回 0 即可（只影响日志缩进）。
+        // M127e：KAG 的致命错误报告要拿调用栈深度。以前恒 0 且实际不存在
+        // （Debug.callStackDepth 读出来是 member-not-found），KAG 的错误报告
+        // 自己先失败，行号/调用栈全丢。现在返回真实的 TJS 执行深度。
         TJS_BEGIN_NATIVE_METHOD_DECL(callStackDepth)
         {
-            if (result) *result = (tjs_int)0;
+            if (result) *result = (tjs_int)GalBoxExecDepth();
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(callStackDepth)
