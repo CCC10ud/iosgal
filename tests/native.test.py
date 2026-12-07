@@ -701,8 +701,10 @@ ok("system/GalBoxWindow.tjs" in bridge_cpp and "M2E3_WINDOW_SKELETON" in bridge_
 # 现在 tag 只在 ExecScript 成功后才进 status，失败另进 failed。
 _shim_start2 = bridge_cpp.index("static bool LoadEngineShim")
 _shim_fn2 = bridge_cpp[_shim_start2:bridge_cpp.index("\n}\n", _shim_start2)]
-ok("status += kTags[i];" in _shim_fn2
-   and _shim_fn2.index("status += kTags[i];") >
+# M127 起骨架内嵌（ShimSources.cpp / gen_shim_sources.py），循环变量从
+# kTags[i] 变成 tag；判据本身不变：tag 必须在 ExecScript 成功之后才进 status。
+ok("status += tag;" in _shim_fn2
+   and _shim_fn2.index("status += tag;") >
        _shim_fn2.index("engine->ExecScript(body.c_str()"),
    "骨架 tag 只在真正装载成功后才写入状态串（防「标记在但没装上」）")
 ok("failed:" in _shim_fn2 and "GetSourceLine()" in _shim_fn2,
@@ -786,12 +788,15 @@ for dup in ("global.clNone", "global.clAdapt", "global.sttLeft",
     ok(dup not in layer_shim2 and dup not in win_shim2,
        "骨架里不再自造官方常量（避免与 const 重复定义）: " + dup)
 # 常量表必须最先装载
-_shim_s = bridge_cpp.index("static const char *kShims[]")
-_shim_order = bridge_cpp[_shim_s:_shim_s + 400]
+# M127：骨架清单搬到了 tools/gen_shim_sources.py 的 ORDER 表（内嵌进二进制），
+# HostBridge 里不再有 kShims[] 数组 —— 顺序判据改读那张表。
+_shim_table = read("tools/gen_shim_sources.py")
+_shim_order = _shim_table[_shim_table.index("ORDER = ["):
+                          _shim_table.index("]", _shim_table.index("ORDER = [")) + 1]
 ok(_shim_order.index("GalBoxConsts.tjs") < _shim_order.index("GalBoxLayer.tjs")
    and _shim_order.index("GalBoxLayer.tjs") < _shim_order.index("GalBoxWindow.tjs"),
    "官方常量表最先装载（const 与 global 同名会冲突）")
-ok("M2E4_OFFICIAL_CONSTS" in bridge_cpp and "M2E4_OFFICIAL_CONSTS" in wf,
+ok("M2E4_OFFICIAL_CONSTS" in _shim_table and "M2E4_OFFICIAL_CONSTS" in wf,
    "官方常量表层有固定标记，且 CI 核验它真的进 app 二进制")
 # 注意：静态测试**只能**读仓库内的文件。run #43 就是因为这里读了
 # ../push_via_api.py（本地有、CI 的 checkout 里没有）而红的 —— 本地绿、CI 红。
@@ -851,7 +856,7 @@ pad_shim = read("native/KAG/src/system/GalBoxPad.tjs")
 ok("class Pad" in pad_shim and "var text" in pad_shim and
    "var fileName" in pad_shim,
    "M2e-6：Pad 骨架提供 UpdateConfig.tjs 用到的 5 个可写属性")
-ok("GalBoxPad.tjs" in bridge_cpp and "M2E6_PAD_SKELETON" in bridge_cpp,
+ok("GalBoxPad.tjs" in _shim_table and "M2E6_PAD_SKELETON" in _shim_table,
    "M2e-6：Pad 骨架进 LoadEngineShim 装载序列且带 shim tag")
 ok("TJS_BEGIN_NATIVE_METHOD_DECL(getLocalName)" in bridge_cpp and
    "TJS_END_NATIVE_STATIC_METHOD_DECL(getLocalName)" in bridge_cpp,
@@ -880,7 +885,7 @@ ok("function add(item)" in menu_shim and "function click()" in menu_shim and
 ok("var caption" in menu_shim and "var enabled" in menu_shim and
    "var checked" in menu_shim and "var visible" in menu_shim,
    "M2e-7：骨架提供 KAGMenuItem 通过 super 访问的可写成员")
-ok("GalBoxMenu.tjs" in bridge_cpp and "M2E7_MENU_SKELETON" in bridge_cpp,
+ok("GalBoxMenu.tjs" in _shim_table and "M2E7_MENU_SKELETON" in _shim_table,
    "M2e-7：Menu 骨架进 LoadEngineShim 装载序列且带 shim tag")
 ok("new Menu(this)" in read("native/KAG/src/system/GalBoxWindow.tjs"),
    "M2e-7：Window 骨架构造里创建 menu（官方 createMenus 直接用 menu.add）")
@@ -927,7 +932,7 @@ ok("class Timer" in timer_shim and "function Timer(cb, nm)" in timer_shim,
 ok("var interval" in timer_shim and "var enabled" in timer_shim and
    "var capacity" in timer_shim and "function finalize()" in timer_shim,
    "M2e-9：Timer 骨架覆盖官方脚本用到的 interval / enabled / capacity / invalidate")
-ok("GalBoxTimer.tjs" in bridge_cpp and "M2E9_TIMER_SKELETON" in bridge_cpp,
+ok("GalBoxTimer.tjs" in _shim_table and "M2E9_TIMER_SKELETON" in _shim_table,
    "M2e-9：Timer 骨架进 LoadEngineShim 序列且带 shim tag")
 ok("cp \"$KAG/src/system/GalBoxTimer.tjs\"" in test_sh and
    "M2H_NOTIMER" in test_sh and "m2h_notimer" in test_sh,
@@ -955,7 +960,7 @@ ok("function getTextWidth" in font_shim and "function getTextHeight" in font_shi
 ok("new Font()" in layer_shim and "M2E10_FONT_BEGIN" in layer_shim and
    "M2E10_FONT_END" in layer_shim,
    "M2e-10：Layer 构造里 new Font()，font 段带标记供负向对照整段删除")
-ok("GalBoxFont.tjs" in bridge_cpp and "M2E10_FONT_SKELETON" in bridge_cpp,
+ok("GalBoxFont.tjs" in _shim_table and "M2E10_FONT_SKELETON" in _shim_table,
    "M2e-10：Font 骨架进 LoadEngineShim 序列且带 shim tag")
 ok("cp \"$KAG/src/system/GalBoxFont.tjs\"" in test_sh and
    "M2H_NOFONT" in test_sh and "m2h_nofont" in test_sh,
@@ -980,7 +985,7 @@ ok(all(m in kagparser_shim for m in [
    "M2e-11：骨架覆盖 Conductor.tjs 全部 super.* 调用（assign/store/restore/loadScenario/goToLabel 等）")
 ok("return %[]" in kagparser_shim,
    "M2e-11：store() 返回空字典，让 return super.store(...) 拿得到值")
-ok("GalBoxKAGParser.tjs" in bridge_cpp and "M2E11_KAGPARSER_SKELETON" in bridge_cpp,
+ok("GalBoxKAGParser.tjs" in _shim_table and "M2E11_KAGPARSER_SKELETON" in _shim_table,
    "M2e-11：KAGParser 骨架进 LoadEngineShim 序列且带 shim tag")
 ok("cp \"$KAG/src/system/GalBoxKAGParser.tjs\"" in test_sh and
    "M2H_NOKAGPARSER" in test_sh and "m2h_nokagparser" in test_sh,
@@ -1004,7 +1009,7 @@ ok("var cached" in at_shim and "var mode" in at_shim and
    "M2e-12：骨架覆盖官方用到的 cached / mode / trigger / cancel")
 ok("callback()" in at_shim,
    "M2e-12：trigger() 同步调用回调（无事件泵时的可运行近似）")
-ok("GalBoxAsyncTrigger.tjs" in bridge_cpp and "M2E12_ASYNCTRIGGER_SKELETON" in bridge_cpp,
+ok("GalBoxAsyncTrigger.tjs" in _shim_table and "M2E12_ASYNCTRIGGER_SKELETON" in _shim_table,
    "M2e-12：AsyncTrigger 骨架进 LoadEngineShim 序列且带 shim tag")
 ok("cp \"$KAG/src/system/GalBoxAsyncTrigger.tjs\"" in test_sh and
    "M2H_NOASYNCTRIGGER" in test_sh and "m2h_noasynctrigger" in test_sh,
@@ -1575,8 +1580,8 @@ ok("NOMIDI control did not reproduce the MIDISoundBuffer gap" in m2h_test,
    "M2e-25：NOMIDI 负向对照必须复现 MIDISoundBuffer@BGM.tjs:114")
 ok("NOMIDI fixture must not contain GalBoxSound.tjs" in m2h_test,
    "M2e-25：NOMIDI 是文件级删除（同 M2e-7/11/12 模式）")
-ok("M2E25_SOUND_SKELETON" in m2h_test and "system/GalBoxSound.tjs" in bridge_cpp and
-   "M2E25_SOUND_SKELETON" in bridge_cpp,
+ok("M2E25_SOUND_SKELETON" in m2h_test and "GalBoxSound.tjs" in _shim_table and
+   "M2E25_SOUND_SKELETON" in _shim_table,
    "M2e-25：HostBridge 的 kShims/kTags 注册 Sound 骨架（shim tag 只在装载成功后写入）")
 ok("M2H_NOMIDI" in test_sh and "GalBoxSound.tjs" in test_sh,
    "M2e-25：构建脚本拷入 GalBoxSound.tjs + NOMIDI 文件级负向夹具")
@@ -1624,7 +1629,7 @@ ok("NOVIDEO control did not reproduce the VideoOverlay gap" in m2h_test,
 ok("NOVIDEO fixture must not contain GalBoxMovie.tjs" in m2h_test and
    "NOVIDEO control lost unrelated skeletons" in m2h_test,
    "M2e-27：NOVIDEO 是文件级删除，且 Sound/Layer 骨架不许丢")
-ok("M2E27_MOVIE_SKELETON" in bridge_cpp and "system/GalBoxMovie.tjs" in bridge_cpp,
+ok("M2E27_MOVIE_SKELETON" in _shim_table and "GalBoxMovie.tjs" in _shim_table,
    "M2e-27：HostBridge 的 kShims/kTags 注册 Movie 骨架")
 ok("class VideoOverlay" in verifier and "VideoOverlay" in verifier,
    "M2e-27：出包核验器第 20 条要求 VideoOverlay")
