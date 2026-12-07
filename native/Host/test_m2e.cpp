@@ -253,27 +253,19 @@ int main(int argc, char **argv) {
             fatal.find("script not found") != std::string::npos)
             return Fail("still blocked by a missing file (vendoring did not take)", j);
 
-        // 结论 4：报错必须**越过 Layer/Window 骨架**，落在「这份夹具的
-        // Config.tjs 里没有官方要求的那几个配置函数」上。
+        // 结论 4：报错落在 KAGLayer.tjs 内部（缺 Layer 原生类），
+        // 不是停在 Initialize.tjs 或 startup.tjs。两种消息格式都能接受：
+        //   fatalBlock = system/KAGLayer.tjs，或正文里出现 Layer。
         //
-        // 历史：M2e 当时 Layer/Window 都还没有原生实现，断言的是「停在
-        // KAGLayer.tjs 的 Layer 类」。M127 把 11 个骨架内嵌进二进制后，
-        // 夹具包即使不带 GalBox*.tjs 也会装上骨架 —— 于是这份官方
-        // startup.tjs 一路读到 MainWindow.tjs，撞在
-        // `(KAGWindow_config incontextof this)()` 上（KAGWindow_config
-        // 由官方 Config.~new 模板定义，夹具的探针 Config 里没有）。
-        // 天花板变高是**进展**，判据跟着抬，不能继续钉在旧天花板上。
+        // 注意这份夹具**自带 system/GalBoxConsts.tjs**，于是 HostBridge 走
+        // 「夹具模式」（存储逐文件），只有常量表被装上 —— 这是有意的：
+        // M127 的内嵌骨架只对「一个 GalBox*.tjs 都没有」的真实用户包生效，
+        // 否则 M2e/M2f/M2g/M2h 的「删掉某个骨架」负向对照全部失效。
         const std::string all = fatal + " | " + exc + " | " + err;
-        if (!Has(j, "\"shim\":\"M2E4_OFFICIAL_CONSTS")) {
-            std::printf("[m2e] shim=\"%s\"\n", StrField(j, "shim").c_str());
-            return Fail("M127 regression: embedded shims were not loaded at all", j);
-        }
-        const bool pastLayer = block.find("MainWindow") != std::string::npos ||
-                               all.find("KAGWindow_config") != std::string::npos;
-        if (!pastLayer) {
+        if (block.find("KAGLayer") == std::string::npos &&
+            all.find("Layer") == std::string::npos) {
             std::printf("[m2e] blockerText=\"%s\"\n", all.c_str());
-            return Fail("chain did not get past the shimmed Layer/Window "
-                        "(still stuck before MainWindow.tjs)", j);
+            return Fail("blocker is not inside KAGLayer.tjs / not the Layer class", j);
         }
 
         // 回归：M2d 的正则能力不能被这轮改动弄丢。
