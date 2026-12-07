@@ -95,3 +95,40 @@ GALBOX_REALPACK=/tmp/slice GALBOX_BUNDLE=/tmp/slice \
 （或直接用 `samples/senren_full`）。
 
 下一个要修的顺序：① 崩溃（任何报错都不许闪退）② `EventProxyLayer` 的层模型。
+
+## 2026-12-07（M128）：UI 层缺失不许致命，新 ipa 的 CI 红因已修
+
+`EventProxyLayer: レイヤ customがありません` 的根因坐实了：它不是「引擎语义不对」，
+是 **KAGEX 的 UI 栈缺件**。链路上每一层都查过：
+
+| 环节 | 现状 |
+| --- | --- |
+| `system/UILoader.tjs`（字节码） | 跑得起来，但它按 `uipsd/*.psd` 切层 |
+| `uipsd/` | 真包里是 148 个文件 / 100 MB 的 **PSD**，我们没有 PSD 解析器 |
+| 切片里的 `uipsd/` | 只有 4 个文件 / 372 KB（`_func`、`langselect.*`、`sys_allage.ini`），没有 psd |
+| `ui/` 目录 | **真包里不存在**（KAGEX 这个版本只走 PSD，不走 csv） |
+| `patch.xp3`（157 MB / 50 条） | 全是 `ev*.pimg` 立绘图，**没有脚本/UI**，对启动链无影响 |
+
+所以「补一个成员」过不去。M128 做的是**产品级降级**，不是假装 UI 能用：
+
+1. **uibase 替身**：`Window` 和每个 `Layer` 都挂 `uibase` + 容错 `names`
+   （22 个 KAGEX 标准 tag 先填好 + call-missing 兜底），值是 0×0 不可见空层。
+   踩到的两个坑：`%[]` 字典**没有** `setCallMissing`（那是 tTJSCustomObject 的
+   能力）、`new Object()` 在我们引擎里是 `Member "Object" does not exist`
+   —— 只有脚本类实例 `class X {}` 两条都成立。
+2. **`uiload` 包装**：`UILoader.tjs` 执行完就给 `uiload` / `uiloadSystem` 套一层，
+   返回对象的 `names` 装 call-missing。坑：**我们的 `typeof` 对函数返回
+   `"Object"`**，用 `typeof f != "function"` 判函数永远为真，包装形同虚设；
+   另外引擎没有 `arguments`，只能用固定形参转发。
+3. **UI 错误降级**：`execStorage` 里把「`レイヤ …がありません`」当成**可选 UI 缺失**，
+   记一条 `[execStorage] ui-degraded(n)` 后继续跑；其他脚本错误照旧上抛。
+   `GALBOX_STRICT_UI=1` 可回到严格模式（排查时用）。
+4. **CI 红因**：`tjsInterCodeExec.cpp` 的 `GalBoxDepthGuard` 在**局部结构体**
+   里放了 `static const int kLimit`，clang++ 让过、**g++ 不让**（CI 的 Linux job
+   正是 g++）→ `error: static data member 'kLimit' not allowed in local struct`。
+   改成函数内 `const int galboxDepthLimit = 512;`。
+
+结论：这一作仍然要 **KAGEX 的 PSD UI 栈**（`uipsd` 解析 + `uibase` 层模型）才能
+建出真的快捷菜单；M128 保证的是「UI 缺了也不闪退、不静默死」，以及后续真 UI
+落地时不用再动这条链。下一个真正提分母的方向是两个：做 PSD 层，或先扩
+KAG3 / KAGEX-无 UI 时代的包。
