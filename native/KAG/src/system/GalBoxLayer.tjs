@@ -430,15 +430,22 @@ class Layer
 		//   AnimationLayer 里 super.loadImages(elm.storage, elm.key)
 		// 所以第一个参数可能是字典（elm）也可能是字符串。
 		var st = "";
+		// M126 诊断：loadImages 到底被调到没有、被什么条件挡下。
+		// 真包「有字没图」时，这三条计数能一眼分清是「没人调」还是
+		// 「调了但 storage 空 / 图层没分配 gid」。
+		try { kag.mainConductor.__liCalls++; } catch(eLC) {}
 		if(typeof storage == "Object")
 		{
 			try { if(storage.storage !== void) st = "" + storage.storage; } catch(e) { st = ""; }
 		}
 		else if(typeof storage == "String") st = storage;
+		if(st == "") { try { kag.mainConductor.__liSkipSt++; } catch(eLS) {} }
+		if(_gid < 0) { try { kag.mainConductor.__liSkipGid++; } catch(eLG) {} }
 		if(st != "" && GalBoxVisual !== void && _gid >= 0)
 		{
 			var okv = 0;
-			try { okv = GalBoxVisual.decodeImage(_gid, st); } catch(e) { okv = 0; }
+			try { okv = GalBoxVisual.decodeImage(_gid, st); }
+			catch(e) { okv = 0; try { kag.mainConductor.__imgThrow = "" + e.message; } catch(eIT) {} }
 			if(okv == 1)
 			{
 				__imageLoads++;
@@ -453,6 +460,7 @@ class Layer
 			{
 				__imageFails++;
 				__imageErr = st;
+				try { kag.mainConductor.__imgFails++; kag.mainConductor.__imgErrTxt = st; } catch(eIF) {}
 			}
 		}
 		return;

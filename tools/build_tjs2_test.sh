@@ -727,6 +727,9 @@ if [ -f "$HOST/test_m2h.cpp" ] && [ -d "$M2G_GAME" ] \
   cp "$KAG/src/m2t_tlg_probe.tjs" "$M2H_GAME/m2t_tlg_probe.tjs"
   mkdir -p "$M2H_GAME/tlg"
   cp "$ROOT/samples/tlg/tlg5_37x21_bgra.tlg" "$M2H_GAME/tlg/tlg5_37x21_bgra.tlg"
+  # M126：同一份 TLG 再放一份到 bgimage/，只给**裸名** —— 钉 autoPath。
+  mkdir -p "$M2H_GAME/bgimage"
+  cp "$ROOT/samples/tlg/tlg5_37x21_bgra.tlg" "$M2H_GAME/bgimage/tlg5_37x21_bgra"
   cp "$ROOT/samples/tlg/photo_40x23.jpg" "$M2H_GAME/tlg/photo_40x23.jpg"
   # 宏 + 位置参数 + `*` 的解析夹具（与 KAG3 官方 demo first.ks 同形）
   cp "$KAG/src/m2t_macro_case.ks" "$M2H_GAME/m2t_macro_case.ks"

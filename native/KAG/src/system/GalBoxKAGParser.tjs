@@ -812,6 +812,7 @@ class KAGParser
 
 	function __scTag(name, args)
 	{
+		if(name == "image" || name == "img") __imgSeen++;
 		if(__tagTrace == "") __tagTrace = name;
 		else if(__tagTrace.length < 200) __tagTrace = __tagTrace + "," + name;
 		var dic = %["tagname" => name, "line" => curLine];
@@ -1185,6 +1186,17 @@ class KAGParser
 	// （MainWindow.tjs:398 传的是同一个 tagHandlers），所以只装一次即可；
 	// __compatInstalled 做幂等。
 	var __compatInstalled = 0;
+	// M126 诊断：解析层到底有没有产出过 image 标签（不看 handler，只看解析）。
+	// KAG3 官方 demo 整包跑「有字没图」时，用它分辨「解析层没产出」还是
+	// 「产出了但没派发/没解码」——以前只能靠猜。
+	var __imgSeen = 0;
+	// M126 诊断：图层侧 loadImages 的调用/拦截计数（由 GalBoxLayer 写）
+	var __liCalls = 0;
+	var __liSkipSt = 0;
+	var __liSkipGid = 0;
+	var __imgFails = 0;
+	var __imgErrTxt = "";
+	var __imgThrow = "";
 
 	// M2E63_BEGIN —— NOMACRO 负向对照按此标记整段删除
 	// M2e-63：宏（macro / endmacro）与展开栈。

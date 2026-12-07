@@ -6964,7 +6964,8 @@ static int RunCaseTlgImage(const char *dir, const char *storage) {
     char *j = GalBoxTJS2ExecScript(
         "m2t_tlg_probe.tjs",
         // 三位：ok -> 10（TLG 37x21 解对）/ bad -> 1（坏包被挡住）/ jok -> 100（JPEG 尺寸）
-        "(ok != 0 ? 10 : 0) + (bad == 1 ? 1 : 0) + (jok != 0 ? 100 : 0) + (mcode * 1000)");
+        "(ok != 0 ? 10 : 0) + (bad == 1 ? 1 : 0) + (jok != 0 ? 100 : 0) "
+        "+ (mcode * 1000) + (aok != 0 ? 10000 : 0)");
     const std::string fatal = j ? StrField(j, "fatal") : std::string();
     GalBoxTJS2Uninstall();
     arc.close();
@@ -6978,7 +6979,10 @@ static int RunCaseTlgImage(const char *dir, const char *storage) {
         const long long pv = IntField(j, "probeValue");
         if (pv % 1000 != 111)
             return Fail("TLGIMG: TLG decode / JPEG geometry failed", j);
-        if (pv / 1000 != 1)
+        if (pv / 10000 != 1)
+            return Fail("TLGIMG: autoPath never resolved a bare storage name "
+                        "(file lives under bgimage/)", j);
+        if ((pv / 1000) % 10 != 1)
             return Fail("TLGIMG: macro `*` expansion is wrong (1000 = ok, "
                         "2000 = image tag with wrong storage, 3000 = no image "
                         "tag at all, 4000 = scenario text never read, "

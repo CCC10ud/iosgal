@@ -2284,22 +2284,29 @@ static DecodedImage DecodePNG(std::vector<unsigned char> &bytes) {
 static bool ReadImageStorageBytes(const std::string &storage,
                                   std::vector<unsigned char> &out,
                                   std::string &err) {
-    if (ReadStorageBytes(storage, out, err)) return true;
+    // ⚠️ 这个运行时的 TJSCreateBinaryStreamForRead 对**不存在的路径**也会
+    // 返回一个 0 字节的流，于是 ReadStorageBytes 会「成功」并给出空数据；
+    // autoPath 就永远轮不到。（KAG3 demo 的 `_24_5` 在 bgimage/ 下是
+    // JPEG，却一直报 decode:not-png、n=0 —— 就是这么来的。）
+    if (ReadStorageBytes(storage, out, err) && !out.empty()) return true;
     if (storage.empty()) return false;
     const size_t slash = storage.rfind('/');
     const std::string base = (slash == std::string::npos) ? storage
                                                           : storage.substr(slash + 1);
     const bool hasDot = base.find('.') != std::string::npos;
     if (slash == std::string::npos) {
+        // 官方 autoPath 之外，补两个真实 pack 里常见的：system/（行末
+        // 换行图 PageBreak/LineBreak）与 rule/（转场遮罩 trans1/nami）。
         static const char *kDirs[] = {"image/", "bgimage/", "fgimage/",
-                                      "bg/", "fg/", "graphics/", "cg/"};
+                                      "bg/", "fg/", "graphics/", "cg/",
+                                      "system/", "rule/"};
         static const char *kExts[] = {"", ".png", ".tlg", ".jpg", ".jpeg",
                                       ".webp", ".bmp"};
         for (const char *d : kDirs) {
             for (const char *e : kExts) {
                 if (hasDot && e[0] != '\0') continue;
                 const std::string cand = std::string(d) + storage + e;
-                if (ReadStorageBytes(cand, out, err)) return true;
+                if (ReadStorageBytes(cand, out, err) && !out.empty()) return true;
             }
         }
     }
@@ -4989,6 +4996,8 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             "try { d = d + \";kn=\" + (typeof kag.names); } catch(e) { d = d + \";kn=THROW\"; }"
             "try { d = d + \";cn=\" + (typeof kag.current.names); } catch(e) { d = d + \";cn=THROW\"; }"
             "try { d = d + \";cnu=\" + (kag.current.names === void); } catch(e) { d = d + \";cnu=THROW\"; }"
+            "try { d = d + \";imgs=\" + kag.mainConductor.__imgSeen; } catch(e) { d = d + \";imgs=THROW\"; }"
+            "try { d = d + \";tt=\" + kag.mainConductor.__tagTrace; } catch(e) { d = d + \";tt=THROW\"; }"
             "global.__galbox_kagdiag = d;";
         try {
             std::wstring w = Utf8ToWide(kKagDiagSnippet);
@@ -5326,6 +5335,14 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._histLines"
             "  + \",\" + kag.mainConductor._histFirst"
             "  + \",\" + kag.mainConductor._histDump"
+            // M126 诊断：解析层累计产出过多少个 image/img 标签
+            "  + \"|imgs=\" + kag.mainConductor.__imgSeen"
+            "  + \",\" + kag.mainConductor.__liCalls"
+            "  + \",\" + kag.mainConductor.__liSkipSt"
+            "  + \",\" + kag.mainConductor.__liSkipGid"
+            "  + \",\" + kag.mainConductor.__imgFails"
+            "  + \",\" + kag.mainConductor.__imgErrTxt"
+            "  + \",\" + kag.mainConductor.__imgThrow"
             // M31：槽位选择（面板开/模式/最近槽/已存在掩码）
             "  + \"|slot=\" + kag.mainConductor._slotOpen"
             "  + \",\" + kag.mainConductor._slotMode"

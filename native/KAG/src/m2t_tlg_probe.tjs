@@ -59,6 +59,22 @@ catch(e)
 
 global.m2tJpg = jok;
 
+// M126：autoPath。剧本里写的是裸名（"tlg5_37x21_bgra"），真文件在
+// bgimage/ 下 —— KAG 的 autoPath 是官方行为，宿主 decodeImage 必须照做，
+// 否则「有图也不显示」而诊断里只有一条 imageError。
+var aok = 0;
+try
+{
+	var al = new Layer(null, null);
+	al.loadImages("tlg5_37x21_bgra");
+	if(al.imageWidth == 37 && al.imageHeight == 21) aok = 1;
+}
+catch(e)
+{
+	aok = 0;
+}
+global.m2tAutoPath = aok;
+
 // M123：宏 + 位置参数 + `*` 的解析。KAG3 官方 demo 的 first.ks 里
 // `@loadbg storage="_24_5"` 展开成 `@image * layer=base`，`*` 必须落成
 // 调用方的 storage —— 否则「有剧本、有图，屏幕全黑」。
