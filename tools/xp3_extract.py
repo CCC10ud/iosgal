@@ -12,7 +12,7 @@
 
 用法：
   python3 tools/xp3_extract.py summary <data.xp3>
-  python3 tools/xp3_extract.py slice   <data.xp3> <outdir> [预算MB]
+  python3 tools/xp3_extract.py slice   <data.xp3> <outdir> [预算MB] [--scripts-only]
 
 切完把 shim 层叠进去（真包自带的 system/ 优先，缺的文件用骨架补）：
   cp native/KAG/src/system/GalBox*.tjs <outdir>/system/
@@ -199,7 +199,7 @@ SCRIPT_TOPS = ("system", "scenario", "(root)", "main", "k2compat")
 SCRIPT_EXT = (".tjs", ".ks", ".scn", ".asd", ".txt", ".ini", ".func")
 
 
-def slice_archive(path, outdir, budget_mb=60):
+def slice_archive(path, outdir, budget_mb=60, scripts_only=False):
     os.makedirs(outdir, exist_ok=True)
     base, entries = parse_index(path)
     budget = budget_mb * 1024 * 1024
@@ -211,7 +211,12 @@ def slice_archive(path, outdir, budget_mb=60):
         low = n.lower()
         top = n.split("/")[0] if "/" in n else "(root)"
         ok = False
-        if low.endswith(SCRIPT_EXT) and (top in SCRIPT_TOPS or "/" not in n):
+        if scripts_only and low.endswith(SCRIPT_EXT):
+            # 全量脚本模式：脚本只有文本/字节码，体积小但决定启动链走不走得通。
+            # 切片跑真包时最怕的就是「缺一个定义 menu 项的 .tjs」——
+            # 千恋＊万花 的 `helpWebMenuItem` 就是这么消失的。
+            ok = True
+        elif low.endswith(SCRIPT_EXT) and (top in SCRIPT_TOPS or "/" not in n):
             ok = True
         elif top in PER_DIR and taken.get(top, 0) < PER_DIR[top]:
             taken[top] = taken.get(top, 0) + 1
@@ -241,7 +246,8 @@ def main(argv=None):
         return 0
     if argv[:1] == ["slice"] and len(argv) >= 3:
         budget = int(argv[3]) if len(argv) > 3 else 60
-        return slice_archive(argv[1], argv[2], budget)
+        scripts_only = "--scripts-only" in argv
+        return slice_archive(argv[1], argv[2], budget, scripts_only)
     raise SystemExit(__doc__)
 
 

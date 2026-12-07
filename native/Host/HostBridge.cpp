@@ -4168,59 +4168,113 @@ static bool GalBoxResolveClassByName(const tjs_char *name, tTJSVariant *out) {
 }
 
 static bool LoadEngineShim(tTJS *engine) {
-    // 骨架是**系统层**，不是游戏资源 —— 所以内嵌进二进制（ShimSources.cpp，
-    // 由 tools/gen_shim_sources.py 从 native/KAG/src/system/GalBox*.tjs 生成）。
-    // 以前这里逐条 `IsExistentStorage()` 才装，于是**裸目录包一个 shim 都不装**，
-    // 千恋＊万花 切片的 `startup.tjs:8 Window.movieQualitySelectMenuItem = ...`
-    // 直接死在 `Member "Window" does not exist`。iOS 更不能要求用户往游戏目录里塞文件。
-    // 顺序有讲究：官方常量表用 TJS2 的 `const` 声明全局常量，必须**最先**装载
-    // —— 否则后面骨架里的 global.xxx = ... 与同名常量冲突。
+    // 骨架是**系统层**，不是游戏资源，所以从 M127 起**内嵌进二进制**
+    // （ShimSources.cpp，由 tools/gen_shim_sources.py 从
+    // native/KAG/src/system/GalBox*.tjs 生成）。
+    //
+    // 为什么要内嵌：以前逐条 `IsExistentStorage("system/GalBoxWindow.tjs")`
+    // 才装，于是**裸目录包一个 shim 都不装** —— 从 data.xp3 切出来的真包、
+    // 用户拖进来的游戏目录、iOS 上导入的文件夹，第一条
+    // `Window.movieQualitySelectMenuItem = ...` 就死在
+    // `Member "Window" does not exist`。不能让用户往游戏目录里塞文件。
+    //
+    // 为什么还保留「存储优先」这一支：M2e/M2f/M2g/M2h 的负向对照夹具是
+    // **删掉某一个 GalBox*.tjs** 来证明「没有它就退化成旧行为」。包里的
+    // system/ 只要出现任意一个 GalBox*.tjs，就说明这是夹具（真游戏不会带
+    // 这些文件），此时按老规矩逐文件从存储读，删掉哪个就少装哪个；
+    // 一个都没有时才是真实用户包，全部用内嵌。
     if (!engine) { gShimStatus = "error: no engine"; return false; }
-    const galbox::host::GalBoxShimSource *kShims = galbox::host::GalBoxShims();
-    const int kShimCount = galbox::host::GalBoxShimCount();
+    const char *noShim = std::getenv("GALBOX_NO_SHIM");
+    if (noShim && *noShim && std::strcmp(noShim, "0") != 0) {
+        gShimStatus = "disabled";
+        return false;
+    }
+    const galbox::host::GalBoxShimSource *shims = galbox::host::GalBoxShims();
+    const int shimCount = galbox::host::GalBoxShimCount();
+    bool packHasShim = false;
+    for (int i = 0; i < shimCount; ++i) {
+        if (galbox::host::IsExistentStorage(shims[i].path)) { packHasShim = true; break; }
+    }
     // tag 只在**真正装载成功**时进 status —— run #38 里 Window 骨架是语法
     // 错误，可状态串里照样出现了 "M2E3_WINDOW_SKELETON"，判据差点被骗过去。
     // 失败另进 failed，串在状态末尾的 "!failed:" 之后。
     std::string status;
     std::string failed;
-    for (int i = 0; i < kShimCount; ++i) {
-        const char *tag = kShims[i].tag;
-        std::wstring pathW = Utf8ToWide(kShims[i].path);
-        ttstr path(pathW.c_str());
-        // 内嵌源码是 UTF-8 字节串，tjs_char 是宽字符：必须先转宽再构造。
-        // 直接把 const char* 塞给 tTJSString 会按「每字节一个宽字符」解释，
-        // 编译出来的脚本必然语法错（第一次这么写时整条启动链静默死在 @register）。
-        std::wstring srcW = Utf8ToWide(kShims[i].src);
+    bool any = false;
+    for (int i = 0; i < shimCount; ++i) {
+        const char *path = shims[i].path;
+        const char *tag = shims[i].tag;
+        std::wstring pathW = Utf8ToWide(path);
+        ttstr pathT(pathW.c_str());
+        std::wstring srcW;
+        if (packHasShim) {
+            // 夹具模式：老行为，文件在才装。
+            if (!galbox::host::IsExistentStorage(path)) continue;
+            iTJSTextReadStream *st = TJSCreateTextStreamForRead(pathT, ttstr());
+            if (!st) { failed += failed.empty() ? "" : ";"; failed += tag; failed += ":open"; continue; }
+            tTJSString body;
+            try {
+                st->Read(body, 0);
+                st->Destruct();
+            } catch (...) {
+                try { st->Destruct(); } catch (...) {}
+                failed += failed.empty() ? "" : ";";
+                failed += tag;
+                failed += ":read";
+                continue;
+            }
+            any = true;
+            try {
+                engine->ExecScript(body.c_str(), NULL, NULL, pathT.c_str(), 0);
+                if (!status.empty()) status += "+";
+                status += tag;
+            } catch (const TJS::eTJSScriptError &e) {
+                std::string blk = e.GetBlockName() ? WideToUtf8(e.GetBlockName()) : "?";
+                std::ostringstream line;
+                line << e.GetSourceLine();
+                failed += failed.empty() ? "" : ";";
+                failed += tag; failed += ":"; failed += blk; failed += ":";
+                failed += line.str(); failed += ": ";
+                failed += WideToUtf8(e.GetMessage().c_str());
+            } catch (const TJS::eTJS &e) {
+                failed += failed.empty() ? "" : ";";
+                failed += tag; failed += ":";
+                failed += WideToUtf8(e.GetMessage().c_str());
+            } catch (...) {
+                failed += failed.empty() ? "" : ";";
+                failed += tag; failed += ":unknown";
+            }
+            continue;
+        }
+        // 真实包：用内嵌源码。内嵌串是 UTF-8 字节串而 tjs_char 是宽字符，
+        // 必须先转宽再构造 —— 直接把 const char* 塞给 tTJSString 会按
+        // 「每字节一个宽字符」解释，编出来的脚本必然语法错，整条启动链静默
+        // 死在 `tTJS construction threw @register`（stage 还没走到 shim）。
+        srcW = Utf8ToWide(shims[i].src);
         tTJSString body(srcW.c_str());
+        any = true;
         try {
-            engine->ExecScript(body.c_str(), NULL, NULL, path.c_str(), 0);
+            engine->ExecScript(body.c_str(), NULL, NULL, pathT.c_str(), 0);
             if (!status.empty()) status += "+";
             status += tag;
         } catch (const TJS::eTJSScriptError &e) {
-            // 语法错误必须带 block/line：run #38 里只看到一句
-            // "Syntax error (syntax error)"，定位不到是第几行，只能靠二分试。
             std::string blk = e.GetBlockName() ? WideToUtf8(e.GetBlockName()) : "?";
             std::ostringstream line;
             line << e.GetSourceLine();
-            if (!failed.empty()) failed += ";";
-            failed += tag;
-            failed += ":";
-            failed += blk;
-            failed += ":";
-            failed += line.str();
-            failed += ": ";
+            failed += failed.empty() ? "" : ";";
+            failed += tag; failed += ":"; failed += blk; failed += ":";
+            failed += line.str(); failed += ": ";
             failed += WideToUtf8(e.GetMessage().c_str());
         } catch (const TJS::eTJS &e) {
-            if (!failed.empty()) failed += ";";
-            failed += tag;
-            failed += ":";
+            failed += failed.empty() ? "" : ";";
+            failed += tag; failed += ":";
             failed += WideToUtf8(e.GetMessage().c_str());
         } catch (...) {
-            if (!failed.empty()) failed += ";";
-            failed += tag;
-            failed += ":unknown";
+            failed += failed.empty() ? "" : ";";
+            failed += tag; failed += ":unknown";
         }
     }
+    if (!any) { gShimStatus = "absent"; return false; }
     gShimStatus = status;
     if (!failed.empty()) {
         // 注意：`(cond ? "" : "!") + "failed:"` 是 `const char* + const char[8]`，
