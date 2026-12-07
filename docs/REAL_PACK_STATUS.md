@@ -152,3 +152,79 @@ KAG3 / KAGEX-无 UI 时代的包。
   `if (global.__gbUiShared !== void)` 这种写法本身就会抛；必须 `try` 包住。
 - `setCallMissing` 在这个引擎里是「打开 missing 旗标」，真正的兜底是对象自己的
   `function missing(name)`；只调前者不写后者，缺成员时还会再抛一层。
+
+## M129：真包第一次跑出「看得见的东西」——标题屏 + 可见文字
+
+这一轮把「真包能不能跑到有画面」从 0 变成 1。结论先写：
+
+```
+senren_full（千恋万花，42 MB 目录包）
+[fullplay] dir=/tmp/real_full taps=302 lines=1
+[fullplay] last=<开始游戏>
+textVisiblePeak=1  textFrames=1  bgs=image/sys/title_bg_cn.png
+st=&tf.start_storage   M2H_RESULT=OK
+```
+
+`taps=302` 说明推进被真的消费了；`last=<开始游戏>` 是**屏幕上真的出现过的一行字**
+（`textVisiblePeak=1` 是新增的「本局最多有几笔字会画到屏幕上」——快照取的是最后
+一帧，而 KAG 收尾会清屏，只看 `textVisibleOps` 永远是 0）。
+
+### 修掉的三件事（都是「报错流程自己把真错误盖住」）
+
+1. **`KAGParserEx.dll` 的两个 native 属性**。这个包的 `Conductor` 继承
+   `KAGParserEx`（`others/KAGParserEx.dll`，Windows 插件），
+   `MainWindow.onConductorReturn` 读 `conductor.callStackDepth`，
+   致命错误对话框读 `kag.curLineStr`。我们没有那个 DLL，于是**报错的时候再抛错**：
+
+   ```
+   Member "callStackDepth" does not exist     ← 盖住了 first.ks:1 的真实错误
+   Member "curLineStr" does not exist         ← 修完第一个，第二个接着盖
+   ```
+
+   两个都补成 `GalBoxKAGParser.tjs` 里的 property（`callStackDepth = __callDepth+1`，
+   `curLineStr` = 当前行原文）。补完之后真正跑到了剧本：
+   `sysscn/first.ks` → `[sysjump from="first" to="title"]` → `sysscn/title.ks`
+   → `&tf.start_storage` 等点击。
+2. **层可见性永远是 0**。`_syncVisual()` 在基类构造里就会被调一次，那时成员
+   初始化还没跑完，`opacity` 属性读出来是 0 ⇒ 场景图里**每一层**都被记成
+   「不可见 / 不透明度 0」，之后游戏只改几何不碰 opacity 的层就永远停在 0/0。
+   改成读后备成员 `_gbVisible` / `_gbOpacity`，拿不到数值时按原生默认（1 / 255）。
+3. **`GalBoxVisual.clear()` 只清像素不清 ops**。清屏后旧的 `drawText` 还留在
+   指令流里，下一帧铺图时旧字会跟着回来；顺带在清屏前把当前台词抄进
+   `gLastTextCache`，`GalBoxTJS2LastText()` 在场景图已清空时回落到它。
+
+### 现在卡在哪（给下一次接手的人）
+
+按下自绘的「开始游戏」之后（`kag.process("scenario/start.ks")`）：
+
+```
+scenario/start.ks:9  @next target=*after_mur eval="tf.afterstory==3"
+Member "init" does not exist   （先前是 Member "class" does not exist）
+```
+
+反汇编 `getCommandTarget` 看得很清楚：
+
+```
+00000083 gpi %2, elm.class     ; 读标签上的 **可选属性**
+00000090 cdeq %2, %0           ; 和 void 比 —— 缺了就是「没写这个属性」
+```
+
+即：KAG 的 `elm` 在真引擎里是**可以缺键的字典**，我们这边是普通对象，
+读不到就抛。已经写好但**默认关闭**的开关：`GALBOX_TAGLENIENT=1`（判定条件收紧到
+「对象自己有 `tagname`」）。打开后确实越过了 `class` / `init`，但下一步会撞上
+KAGEX 的配置注入：
+
+```
+读 tf.MusicTitleAutoHideTime → 值本身是一个 property getter 上下文
+→ 再读同一个 key → 自递归 → stack overflow（gdb 抓的栈是
+   PropGet→TJSDefaultPropGet→PropGet… 反复重入同一 getter）
+```
+
+已加**重入保护**（同一 getter 重入直接返回 void，`GALBOX_OP_RING=1` 时打
+`[getter-loop]`），但整局仍然卡住，说明「属性当作值存进字典再被当 getter 调」
+这条链本身还没对齐 TJS2 语义。下一步要查的是：**KAGEX 给 `tf` 做默认值注入
+时，`property` 描述符是怎么被搬进字典的**。
+
+新增诊断（都在 env 开关后）：
+`[stack] 0:global 1:… 2:getCommandTarget …`（取成员失败时的上下文栈）、
+`[getter-loop]`、`[eval] … hex=… stack=…`、tap 串里的 `|tb=ready,pressed,err,active,segerr`。

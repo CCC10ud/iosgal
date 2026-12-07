@@ -112,11 +112,25 @@ class Layer
 		var vis = 1;
 		try {
 			if (_forceVis == 1) vis = 1;
+			else if (typeof _gbVisible == "Integer") vis = _gbVisible ? 1 : 0;
 			else if (!visible) vis = 0;
 		} catch (e) {
 			vis = 1;
 		}
-		GalBoxVisual.setLayer(_gid, _parId, left, top, width, height, opacity, vis);
+		// M129：**不要读 `opacity` 属性**。基类构造里第一次 _syncVisual 时，
+		// 成员初始化还没跑完，`_gbOpacity` 是 void ⇒ 取整成 0 ⇒ 整个场景图
+		// 里每一层都被记成「不透明度 0、不可见」。之后游戏只改几何、不碰
+		// opacity 的那些层（标题按钮、消息层…）就永远停在 0/0：
+		// 真包已经画出「开始游戏」，快照里却是 textVisibleOps=0。
+		// 直接读后备成员，并在拿到非数值时按原生默认 255 处理。
+		var op = 255;
+		try {
+			if (typeof _gbOpacity == "Integer" || typeof _gbOpacity == "Real")
+				op = _gbOpacity;
+		} catch (e2) {
+			op = 255;
+		}
+		GalBoxVisual.setLayer(_gid, _parId, left, top, width, height, op, vis);
 	}
 
 

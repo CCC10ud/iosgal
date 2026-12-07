@@ -5562,6 +5562,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
             "  + \"|st=\" + st"
+            // M129 诊断：标题按钮按下去之后到底发生了什么。真包在标题页停住
+            // 时，第一件要分清的是「没按下」「按下但 start.ks 没跑起来」。
+            "  + \"|tb=\" + kag.mainConductor._titleBtnReady"
+            "  + \",\" + kag.mainConductor._titleBtnPressed"
+            "  + \",\" + kag.mainConductor._titleBtnErr"
+            "  + \",\" + kag.mainConductor._scnActive"
+            "  + \",\" + kag.mainConductor._scnSegErr"
             "  + \"|seg=\" + kag.mainConductor._scnSegCalls"
             "  + \"/\" + kag.mainConductor._scnSegEnd"
             "  + \":\" + kag.mainConductor._scnSegErr"

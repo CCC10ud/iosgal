@@ -96,6 +96,93 @@ catch(eSH) {}
 class KAGParser
 {
 
+	// M129：这是这个包（千恋）读的一个 **native 属性** —— 它来自
+	// `others/KAGParserEx.dll`（KAGParserEx，KAG 的扩展解析器 DLL），
+	// MainWindow.onConductorReturn 用 `conductor.callStackDepth == 1` 判断
+	// 「刚刚回到最外层」。我们载不到那个 DLL，于是这条路每次都会抛
+	//     Member "callStackDepth" does not exist
+	// 而且它是在**报错流程**里抛的，把真正的异常整个盖掉 —— 千恋的致命
+	// 对话框里永远只剩这一句，first.ks:1 的真实错误看不到。
+	//
+	// 语义近似：KAGParserEx 的 callStackDepth 是「当前场景 nesting 层数
+	// +1」（最外层 = 1）。我们的 __callDepth 就是 pending 的 call 栈深度，
+	// 加一即可对上。
+	property callStackDepth
+	{
+		getter { return __callDepth + 1; }
+	}
+
+	// M129：KAGParserEx 的另一个 native 属性。报错流程里
+	// MainWindow 会把「当前行原文」贴进致命对话框（`kag.curLineStr`），
+	// 我们这边没有它就是
+	//     Member "curLineStr" does not exist
+	// —— 又一次把真正的错误盖掉（上一轮被它挡掉的是 first.ks:1 的真实异常）。
+	// 语义：返回 curLine 所在那一行的**原始文本**（不含换行）。
+	property curLineStr
+	{
+		getter { return this.__scCurLineStr(); }
+	}
+
+	function __scCurLineStr()
+	{
+		try
+		{
+			if(typeof __scText != "String") return "";
+			var n = __scText.length;
+			var p = __scPos;
+			if(typeof p != "Integer" && typeof p != "Real") p = 0;
+			if(p < 0) p = 0;
+			if(p > n) p = n;
+			var a = 0;
+			var i = 0;
+			while(i < p)
+			{
+				var k = __scText.indexOf("\n", i);
+				if(typeof k != "Integer" || k < 0 || k >= p) break;
+				a = k + 1;
+				i = k + 1;
+			}
+			var e = __scText.indexOf("\n", p);
+			if(typeof e != "Integer" || e < 0) e = n;
+			var ln = __scText.substring(a, e);
+			if(typeof ln != "String") ln = "";
+			return ln;
+		}
+		catch(e9) { return ""; }
+	}
+
+	// M129b：KAGEX 的 Conductor 在**拼错误信息**时会读 `curLineStr`（当前
+	// 剧本行的原文），以前这个属性不存在，于是「报错流程本身抛异常」，
+	// 真正错在哪一行反而被盖掉（first.ks:1 的对话框里只有
+	// Member "curLineStr" does not exist）。官方 KAGParser 是原生类，
+	// 这个属性由 C++ 侧给；我们用脚本骨架补一个等价实现。
+	property curLineStr
+	{
+		getter
+		{
+			var s = __scText;
+			if(typeof s != "String") return "";
+			var p = __scPos;
+			if(typeof p != "Numeric") p = 0;
+			if(p > s.length) p = s.length;
+			if(p < 0) p = 0;
+			var a = p;
+			while(a > 0)
+			{
+				if(s.charAt(a - 1) == "\n") break;
+				a--;
+			}
+			var b = p;
+			var L = s.length;
+			while(b < L)
+			{
+				if(s.charAt(b) == "\n") break;
+				b++;
+			}
+			return s.substring(a, b);
+		}
+	}
+
 	function KAGParser()
 	{
 	}

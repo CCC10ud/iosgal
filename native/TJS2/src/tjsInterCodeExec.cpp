@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cstdio>
 #include "tjsCommHead.h"
+#include <vector>
 
 #include "tjsInterCodeExec.h"
 #include <cstdio>
@@ -39,6 +40,28 @@ const tjs_char *GalBoxCurCtx = NULL;
 // 而那里拿不到引擎指针（没有全局的 TJSGetEngine），所以在这里存一份。
 tTJS *GalBoxEngine = NULL;
 const tjs_char *GalBoxCurBlockName = NULL;
+// M129：上下文栈（只给诊断用）。取成员失败时打一条 [stack]，能直接看出
+// 「是谁在读这个成员」—— KAGEX 的 getEnvObject 读 `.class` 就靠它定位。
+const tjs_char *GalBoxCtxRing[64] = {0};
+const tjs_char **GalBoxCtxRingExtern() { return GalBoxCtxRing; }
+
+// M129：当前是否在「解析/分发一个标签」的调用链里。KAGEX 在这里把标签属性
+// 当**可选字段**读（`elm.class`、`elm.init` …），而 elm 在真引擎里是可缺键的
+// 字典。只在这条链上把「普通对象缺成员」放宽成 void —— 全量放宽会让启动后
+// 进入死循环（实测 900s 超时）。
+bool GalBoxInTagExtract()
+{
+	static const wchar_t *names[] = {
+		L"getCommandTarget", L"getEnvObject", L"checkTagExtract",
+		L"onTagExtract", L"checkNextTag", L"getNextParseTag",
+		L"checkExistentTag", L"execCommand", L"checkTag", NULL };
+	for(int i = 0; i < 64 && GalBoxCtxRing[i]; ++i)
+	{
+		for(int j = 0; names[j]; ++j)
+			if(!TJS_strcmp(GalBoxCtxRing[i], names[j])) return true;
+	}
+	return false;
+}
 // 给 tjsObject.cpp 用的取值入口（它在另一个编译单元里，直接 extern 变量
 // 会撞命名空间，函数更省事）。
 tTJS *GalBoxEngineExtern() { return GalBoxEngine; }
@@ -1113,7 +1136,11 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	struct GalBoxDepthGuard {
 		static int &Depth() { return GalBoxExecDepthRef(); }
 		GalBoxDepthGuard() { ++Depth(); }
-		~GalBoxDepthGuard() { --Depth(); }
+		~GalBoxDepthGuard() {
+			const int d = Depth() - 1;
+			if(d >= 0 && d < 64) GalBoxCtxRing[d] = NULL;
+			--Depth();
+		}
 	};
 	if(GalBoxDepthGuard::Depth() >= galboxDepthLimit)
 	{
@@ -1125,6 +1152,10 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	GalBoxCurCtx = Name;
 	GalBoxCurBlockName = Block ? Block->GetName() : NULL;
 	GalBoxEngine = Block->GetTJS();
+	{
+		const int d = GalBoxDepthGuard::Depth() - 1;
+		if(d >= 0 && d < 64) GalBoxCtxRing[d] = Name;
+	}
 	// GALBOX_DUMP_CTX=<子串>：反汇编名字含该子串的上下文，用来读真包字节码。
 	{
 		static const char *dumpctx = getenv("GALBOX_DUMP_CTX");
@@ -3380,8 +3411,19 @@ void tTJSInterCodeContext::Eval(tTJSVariant &val,
 		ttstr str(val);
 		// M87：eval 的内容是我们编译器要现编的源码，崩了要能看见是哪一段。
 		if(std::getenv("GALBOX_OP_RING"))
-			std::fprintf(stderr, "[eval] len=%d src=%.400ls\n",
+		{
+			// M129：同时打十六进制首字节 + 调用栈 —— 有些 eval 的 src 打出来是空
+			// （内存里的串被复用），只有看到栈才知道是谁在反复 eval。
+			std::fprintf(stderr, "[eval] len=%d src=%.400ls hex=",
 			             (int)str.length(), (const wchar_t*)str.c_str());
+			const tjs_char *pb = str.c_str();
+			for(int i = 0; i < 24 && pb && pb[i]; ++i)
+				std::fprintf(stderr, "%04x ", (unsigned)pb[i]);
+			std::fputs(" stack=", stderr);
+			for(int i = 0; i < 10 && GalBoxCtxRing[i]; ++i)
+				std::fprintf(stderr, "%ls,", (const wchar_t*)GalBoxCtxRing[i]);
+			std::fputc('\n', stderr);
+		}
 		if(!str.IsEmpty())
 		{
 			if(resneed)
@@ -3602,6 +3644,33 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 	{
 		if(ContextType == ctProperty)
 		{
+			// M129：**自递归的 getter**。真包里有一个 key（MusicTitleAutoHideTime）
+			// 的值就是这个 getter 上下文本身，读它会再读同一个 key ⇒ 无限递归，
+			// 512 层后抛 stack overflow，整条启动链死在这里（gdb 抓到的栈是
+			// PropGet→TJSDefaultPropGet→PropGet… 同一上下文反复重入）。
+			// 已经在这个 getter 里了就直接给 void —— 让调用方走「没有这个配置项」
+			// 的默认分支，比崩掉好。
+			{
+				static thread_local std::vector<const void *> gGetterStack;
+				const void *key = (const void *)PropGetter;
+				for(const void *p : gGetterStack)
+				{
+					if(p == key)
+					{
+						if(std::getenv("GALBOX_OP_RING"))
+							std::fprintf(stderr, "[getter-loop] %ls\n",
+							             Name ? (const wchar_t*)Name : TJS_W("?"));
+						if(result) result->Clear();
+						return TJS_S_OK;
+					}
+				}
+				struct Guard {
+					std::vector<const void *> &st;
+					Guard(std::vector<const void *> &s, const void *p) : st(s)
+					{ st.push_back(p); }
+					~Guard() { st.pop_back(); }
+				} guard(gGetterStack, key);
+			}
 			// executed as a property getter
 			if(PropGetter) {
 				// M79 诊断：getter 有没有真的写返回值。真包里 KAGWindow 取到
@@ -3610,8 +3679,10 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 				tjs_error ghr = PropGetter->FuncCall(0, NULL, NULL, &tmp, 0, NULL,
 					objthis);
 				if (gOpRingOn)
-					std::fprintf(stderr, "[vm] getter hr=%d type=%d\n",
-					             (int)ghr, (int)tmp.Type());
+					std::fprintf(stderr, "[vm] getter hr=%d type=%d ctx=%ls blk=%ls\n",
+					             (int)ghr, (int)tmp.Type(),
+					             (const wchar_t*)(GalBoxCurCtx ? GalBoxCurCtx : TJS_W("-")),
+					             (const wchar_t*)(GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("-")));
 				if (result) *result = tmp;
 				return ghr;
 			} else

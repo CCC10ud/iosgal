@@ -3,8 +3,8 @@ In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2
    19 | #endif ENABLE_DEBUGGER
       |        ^~~~~~~~~~~~~~~
 /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsObject.cpp: In static member function ‘static bool TJS::tTJSCustomObject::CallEnumCallbackForData(TJS::tjs_uint32, TJS::tTJSVariant**, TJS::tTJSVariantClosure&, TJS::iTJSDispatch2*, const TJS::tTJSCustomObject::tTJSSymbolData*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsObject.cpp:1313:12: warning: passing NULL to non-pointer argument 1 of ‘TJS::tjs_error TJS::tTJSVariantClosure::FuncCall(TJS::tjs_uint32, const tjs_char*, TJS::tjs_uint32*, TJS::tTJSVariant*, TJS::tjs_int, TJS::tTJSVariant**, TJS::iTJSDispatch2*) const’ [-Wconversion-null]
- 1313 |         if(TJS_FAILED(callback.FuncCall(NULL, NULL, NULL, &res,
+/home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsObject.cpp:1316:12: warning: passing NULL to non-pointer argument 1 of ‘TJS::tjs_error TJS::tTJSVariantClosure::FuncCall(TJS::tjs_uint32, const tjs_char*, TJS::tjs_uint32*, TJS::tTJSVariant*, TJS::tjs_int, TJS::tTJSVariant**, TJS::iTJSDispatch2*) const’ [-Wconversion-null]
+ 1316 |         if(TJS_FAILED(callback.FuncCall(NULL, NULL, NULL, &res,
       |            ^~~~~~~~~~
 In file included from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjs.h:17,
                  from /home/user/Doubao/chats/38457198959784450/repo/native/TJS2/src/tjsCommHead.h:43,

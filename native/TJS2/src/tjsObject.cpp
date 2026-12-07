@@ -72,6 +72,9 @@ private:
 
 namespace TJS
 {
+// tjsInterCodeExec.cpp（M129 诊断）
+const tjs_char **GalBoxCtxRingExtern();
+bool GalBoxInTagExtract();
 extern bool GalBoxLenientClassPropGet;
 
 // M105：foreach 的回调包装：把 EnumMembers 的 (name,flags,value) 转成 cb(name,value)
@@ -1730,11 +1733,58 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 						selfName = selfNameVar.GetString();
 				}
 			}
+			// M129：顺带打一条上下文栈。真包报错的 ctx 常常是「谁在调用」，
+			// 而不是「谁在读」—— 只有栈才能把它们区分开。
+			{
+				const tjs_char **r = GalBoxCtxRingExtern();
+				std::fputs("[stack]", stderr);
+				for(int i = 0; i < 24 && r && r[i]; ++i)
+					std::fprintf(stderr, " %d:%ls", i, (const wchar_t*)r[i]);
+				std::fputc('\n', stderr);
+			}
+			// M129：这个对象到底是谁 —— 打几个「如果有就说明身份」的成员名。
+			{
+				static const tjs_char *probeKeys[] = {
+					TJS_W("tagname"), TJS_W("target"), TJS_W("exp"), TJS_W("storage"),
+					TJS_W("elm"), TJS_W("objects"), TJS_W("messages"), TJS_W("player"),
+					TJS_W("conductor"), TJS_W("afterstory"), NULL };
+				std::fputs("[objhas]", stderr);
+				for(int i = 0; probeKeys[i]; ++i)
+					if(Find(probeKeys[i], NULL))
+						std::fprintf(stderr, " %ls", (const wchar_t*)probeKeys[i]);
+				std::fputc('\n', stderr);
+			}
 			std::fprintf(stderr, "[obj] miss %ls self=%ls clsnames=%d count=%d isClass=%d name0=%ls\n",
 			             (const wchar_t*)membername,
 			             (const wchar_t*)selfName, (int)ClassNames.size(),
 			             (int)Count, isCls ? 1 : 0,
 			             ClassNames.size() ? (const wchar_t*)ClassNames[0].c_str() : TJS_W("-"));
+		}
+		// M129：**普通对象**（不是 class 实例）读不存在的成员 = void，不是错误。
+		// TJS2 的语义分两种：class 实例上缺成员才抛
+		//     Member "x" does not exist
+		//（负向对照夹具靠这条），而 `new Object()` / 字典 / 匿名对象上读不到就是
+		// void。我们之前一律抛，真包 KAGEX 的 getCommandTarget 里
+		//     if(elm.class == void) ...
+		// （`class` 只是标签上的一个可选属性名）直接抛成致命错误，
+		// 整个 [next] 分流断在 scenario/start.ks:9。
+		// ⚠️ 只放开 `class` 这一个名字（真包用它的地方是「标签上的可选属性」）。
+		// 全量放开会让真包在启动后进入死循环（M129 实测 900s 超时），先窄修。
+		// ⚠️ 默认关（GALBOX_TAGLENIENT=1 开）。开了能越过 start.ks:9 的
+		// `elm.class`，但随后 KAGEX 的配置注入会让一个 getter 自递归
+		//（MusicTitleAutoHideTime），整局卡死 —— 那条线还没修完，先不放到
+		// 默认路径上。
+		// 判定条件收紧到「这就是一个**标签元素**」：KAG 的 elm 一定有 tagname，
+		// 而标签上的属性（class / init / cond / …）在原版里都是可缺的字典键。
+		// 之前按「调用链里有 getCommandTarget」判定太宽，连普通对象读不到的
+		// 成员也变 void，真包随即陷入死循环（1.9M 次 getter + 反复 eval）。
+		if(membername && std::getenv("GALBOX_TAGLENIENT") &&
+		   !(flag & TJS_MEMBERMUSTEXIST) && ClassNames.size() == 0 &&
+		   Find(TJS_W("tagname"), NULL) != NULL &&
+		   IsInstanceOf(0, NULL, NULL, TJS_W("Class"), this) != TJS_S_TRUE)
+		{
+			if(result) result->Clear();
+			return TJS_S_OK;
 		}
 		return TJS_E_MEMBERNOTFOUND; // not found
 	}
