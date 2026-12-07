@@ -57,6 +57,7 @@
 #include "ScnEngine.hpp"
 #include "KagEngine.hpp"
 #include "SpriteLoader.hpp"
+#include "TlgDecoder.h"
 
 #include <chrono>
 #include <ctime>
@@ -1899,8 +1900,38 @@ static bool WebpCanvasSize(const std::vector<unsigned char> &b, int *w, int *h) 
     return false;
 }
 
-struct PimgBlock { long off; long size; int w; int h; };
+// JPEG（基线/渐进都行）在 iOS 上由 ImageIO 解，宿主只需要读出画布尺寸，
+// 然后把原始字节交给平台 —— 和 WebP 块走同一条通路。
+// 之所以要支持：老 gal 的背景/事件图大量是 .jpg，有些还写着 .png 却是 JPEG。
+static bool JpegCanvasSize(const std::vector<unsigned char> &b, int *w, int *h) {
+    if (b.size() < 4 || b[0] != 0xFF || b[1] != 0xD8) return false;
+    size_t off = 2;
+    while (off + 4 <= b.size()) {
+        if (b[off] != 0xFF) { ++off; continue; }
+        unsigned char marker = b[off + 1];
+        if (marker == 0xFF) { ++off; continue; }
+        // 无长度的独立标记
+        if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            off += 2;
+            continue;
+        }
+        if (marker == 0xD9 || marker == 0xDA) return false;  // EOI / SOS 前没见到 SOF
+        unsigned len = ((unsigned)b[off + 2] << 8) | (unsigned)b[off + 3];
+        if (len < 2) return false;
+        // SOF0..SOF15，排除 DHT(C4)/JPG(C8)/DAC(CC)
+        if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 &&
+            marker != 0xCC) {
+            if (off + 9 > b.size()) return false;
+            *h = ((int)b[off + 5] << 8) | (int)b[off + 6];
+            *w = ((int)b[off + 7] << 8) | (int)b[off + 8];
+            return (*w > 0 && *h > 0);
+        }
+        off += 2 + len;
+    }
+    return false;
+}
 
+struct PimgBlock { long off; long size; int w; int h; };
 static bool ParsePimg(const std::vector<unsigned char> &b,
                       std::vector<std::string> *names,
                       std::vector<PimgBlock> *blocks) {
@@ -2863,6 +2894,9 @@ public:
             // M9：本作的背景写着 `.png`、内容却是 **RIFF/WEBP**（17 张里 15 张都
             // 这样，只有「画面_黒」是真的 PNG）。按扩展名挑解码器会一路报
             // not-png，画面永远黑着。改成先嗅字节头。
+            // M123：JPEG 同理 —— 宿主持有 ImageIO，没必要自带解码器；
+            // 只要读得出画布尺寸，就把原始字节交给平台（和 WebP 块同一条通路）。
+            bool isJpeg = bytes.size() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8;
             if (bytes.size() >= 16 && std::memcmp(bytes.data(), "RIFF", 4) == 0) {
                 int ww = 0, hh = 0;
                 if (!WebpCanvasSize(bytes, &ww, &hh)) {
@@ -2885,7 +2919,41 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)1);
                 return TJS_S_OK;
             }
-            img = DecodePNG(bytes);
+            if (isJpeg) {
+                int ww = 0, hh = 0;
+                if (!JpegCanvasSize(bytes, &ww, &hh)) {
+                    ++gImageFailures;
+                    gLastImageError = "jpeg:bad-header:" + storage;
+                    if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
+                    if (result) *result = tTJSVariant((tjs_int)0);
+                    return TJS_S_OK;
+                }
+                VisualLayer &L = it->second;
+                L.imgW = ww;
+                L.imgH = hh;
+                L.imagePath = storage;
+                L.image.clear();
+                L.imageB64.clear();
+                L.webpB64 = Base64Encode(bytes.data(), bytes.size());
+                ++L.imageRev;
+                ++gImagesDecoded;
+                gLastImageError.clear();
+                if (result) *result = tTJSVariant((tjs_int)1);
+                return TJS_S_OK;
+            }
+            // M123：TLG（TLG5/TLG6/TLG0 容器）是 Kirikiri 生态最常见的美术格式，
+            // galgame 资源站的「模拟器版」包里立绘/背景基本都是 .tlg。原版靠
+            // tvpgl 原生解码，我们这边必须自带一份，否则画面永远是空的。
+            if (TlgIsTlg(bytes.data(), bytes.size())) {
+                int tw = 0, th = 0;
+                std::string terr;
+                img.ok = TlgDecode(bytes, img.rgba, &tw, &th, &terr);
+                img.w = tw;
+                img.h = th;
+                if (!img.ok) img.err = "tlg:" + terr;
+            } else {
+                img = DecodePNG(bytes);
+            }
             if (!img.ok) {
                 ++gImageFailures;
                 gLastImageError = "decode:" + img.err + ":" + storage;

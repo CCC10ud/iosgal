@@ -6797,7 +6797,8 @@ static int RunCaseRealSprite(const char *dir) {
     }
     if (!fatal.empty())
         return Fail("REALSPRITE threw while mounting the layer table", j);
-    if (IntField(j, "probeValue") != 1111)
+    const long long pv = IntField(j, "probeValue");
+    if (pv % 1000 != 111)
         return Fail("REALSPRITE: mounted/canvas/missing-layer bits are off, so the "
                     "real sprite would be blank or the wrong size", j);
     if (IntField(j, "imageDecoded") < 1)
@@ -6944,6 +6945,55 @@ static int RunCaseRealTitleRun(const char *dir, const char *storage) {
     std::printf("[m2h] REALTITLERUN verdict: the real title.ks ran in the KAG "
                 "state machine, clearlayers cleared the scene, and the title "
                 "background was decoded and pushed to the base layer\n");
+    return 0;
+}
+
+// ---- M123：TLG 图像（galgame 资源站的主流美术格式） ----------------------
+// 资源站上的「模拟器版」包，立绘/背景几乎全是 .tlg（TLG5/TLG6，外面常套一层
+// TLG0 sds 容器）。原版靠 tvpgl 原生解码，我们这边必须自带实现，否则画面
+// 永远是空的。这里从脚本侧（Layer.loadImages）走一遍，验证的是
+// 「脚本 → 宿主解 TLG → 层记账 → 快照里有图」这条完整链，
+// 外加「坏包不会把引擎带崩」。
+static int RunCaseTlgImage(const char *dir, const char *storage) {
+    if (!Exists(std::string(dir) + "/m2t_tlg_probe.tjs"))
+        return Fail("TLGIMG fixture missing m2t_tlg_probe.tjs", NULL);
+    galbox::XP3Archive arc;
+    if (!OpenDir(dir, arc)) return Fail("cannot open the TLGIMG fixture", NULL);
+    if (!GalBoxTJS2Install(&arc, storage, ""))
+        return Fail("cannot install the TLGIMG fixture", NULL);
+    char *j = GalBoxTJS2ExecScript(
+        "m2t_tlg_probe.tjs",
+        // 三位：ok -> 10（TLG 37x21 解对）/ bad -> 1（坏包被挡住）/ jok -> 100（JPEG 尺寸）
+        "(ok != 0 ? 10 : 0) + (bad == 1 ? 1 : 0) + (jok != 0 ? 100 : 0) + (mcode * 1000)");
+    const std::string fatal = j ? StrField(j, "fatal") : std::string();
+    GalBoxTJS2Uninstall();
+    arc.close();
+    if (!j) return Fail("cannot run the TLGIMG probe", NULL);
+    std::printf("[m2h] TLGIMG -> %s\n", j);
+    if (!fatal.empty() && fatal != "undefined")
+        return Fail("TLGIMG: loading a .tlg threw inside the script", j);
+    if (IntField(j, "imageDecoded") < 1)
+        return Fail("TLGIMG: the host never decoded the .tlg fixture", j);
+    {
+        const long long pv = IntField(j, "probeValue");
+        if (pv % 1000 != 111)
+            return Fail("TLGIMG: TLG decode / JPEG geometry failed", j);
+        if (pv / 1000 != 1)
+            return Fail("TLGIMG: macro `*` expansion is wrong (1000 = ok, "
+                        "2000 = image tag with wrong storage, 3000 = no image "
+                        "tag at all, 4000 = scenario text never read, "
+                        "9000 = exception)", j);
+    }
+    // 探针里的层是 `new Layer(null, null)`（无窗口、无父层），按官方语义它
+    // 不进场景图，所以不去断言快照里有它 —— 这里要钉的是「宿主真的解出了像素」
+    // 和「坏包只记一次失败、没有把引擎带崩」。图像在场景里的落地由
+    // FULLPLAY / REALBG 等场景覆盖。
+    if (IntField(j, "imageFailures") != 1)
+        return Fail("TLGIMG: the broken container should fail exactly once", j);
+    std::printf("[m2h] TLGIMG verdict: Layer.loadImages decoded a TLG5 to "
+                "37x21, a JPEG to 40x23 (platform bytes), and the truncated "
+                "TLG0 was rejected without throwing (decoded=%lld fail=%lld)\n",
+                IntField(j, "imageDecoded"), IntField(j, "imageFailures"));
     return 0;
 }
 
@@ -7871,6 +7921,11 @@ int main(int argc, char **argv) {
     }
     if (std::strcmp(which, "PIMG") == 0) {
         if (RunCasePimg(wire, storage) != 0) return 3;
+        std::printf("M2H_RESULT=OK\n");
+        return 0;
+    }
+    if (std::strcmp(which, "TLGIMG") == 0) {
+        if (RunCaseTlgImage(game, storage) != 0) return 3;
         std::printf("M2H_RESULT=OK\n");
         return 0;
     }

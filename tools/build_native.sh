@@ -73,10 +73,18 @@ mkdir -p "$BUILD"
 TJS2_IOS_LIB="$ROOT/native/TJS2/build/libtjs2_ios.a"
 TJS2_HOST_OBJ="$ROOT/native/TJS2/build/HostStreams_ios.o"
 TJS2_BRIDGE_OBJ="$ROOT/native/TJS2/build/HostBridge_ios.o"
+# M123：TLG 解码器单独成 .o，和 HostBridge 一起 -force_load。
+TJS2_TLG_OBJ="$ROOT/native/TJS2/build/TlgDecoder_ios.o"
 OTHER_LDFLAGS_VALUE="-lz"
 TJS2_DEFS="GALBOX_M1C_DISABLED=1"
 if [ -f "$TJS2_IOS_LIB" ] && [ -f "$TJS2_HOST_OBJ" ] && [ -f "$TJS2_BRIDGE_OBJ" ]; then
-  OTHER_LDFLAGS_VALUE="-lz -liconv -force_load $TJS2_IOS_LIB $TJS2_HOST_OBJ $TJS2_BRIDGE_OBJ"
+  TLG_LDFLAG=""
+  if [ -f "$TJS2_TLG_OBJ" ]; then
+    TLG_LDFLAG=" $TJS2_TLG_OBJ"
+  else
+    echo "提示: 缺 TlgDecoder_ios.o，TLG 图片会解不出来（跑 tools/build_tjs2_ios.sh 补上）"
+  fi
+  OTHER_LDFLAGS_VALUE="-lz -liconv -force_load $TJS2_IOS_LIB $TJS2_HOST_OBJ $TJS2_BRIDGE_OBJ$TLG_LDFLAG"
   TJS2_DEFS="GALBOX_HAS_TJS2=1"
   echo "已启用 TJS2 iOS arm64 + 宿主层 (M1c): lib + HostStreams + HostBridge"
 elif [ -f "$TJS2_IOS_LIB" ]; then

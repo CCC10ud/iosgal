@@ -71,6 +71,14 @@ if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
 fi
 echo "[tjs2-ios] HostBridge_ios.o OK (M1c)"
 
+# M123：TLG 解码器（TLG5/TLG6/TLG0）。与 HostBridge 同 flags 编进独立 .o，
+# 由 build_native.sh 一起 -force_load 进 app。
+if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
+      -c "$HOST/TlgDecoder.cpp" -o "$OUT/TlgDecoder_ios.o" 2>"$OUT/tlg_ios.log"; then
+  echo "[tjs2-ios] TlgDecoder.cpp iOS 编译失败:"; cat "$OUT/tlg_ios.log"; exit 1
+fi
+echo "[tjs2-ios] TlgDecoder_ios.o OK (M123)"
+
 # M0（⑧ 第 0 步）：可复用 VM 外壳。M1 的宿主对象会挂到它上面，先保证这套
 # flags 下能编出 arm64 目标文件（不并进 libtjs2_ios.a，由 app 按需链接）。
 if [ -f "$ENGINE/TJS2Runtime.cpp" ]; then

@@ -209,10 +209,40 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1c.cpp" ]; then
   fi
   echo "[tjs2] HostBridge.o OK"
 
+  # M123：TLG 解码器（TLG5/TLG6/TLG0 容器）
+  if ! clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
+        -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
+        -c "$HOST/TlgDecoder.cpp" -o "$OUT/TlgDecoder.o" 2>"$OUT/tlg.log"; then
+    echo "[tjs2] TlgDecoder 编译失败:"; cat "$OUT/tlg.log"; exit 1
+  fi
+  echo "[tjs2] TlgDecoder.o OK (M123)"
+
+  # M123：解码器回归 —— 用「编码前的原始像素」当基准，逐像素比对。
+  # 夹具是 TLG5（4/3/1 通道 + 非 8 对齐尺寸），由参考实现 libtlg-rs 编码生成。
+  if [ -f "$ROOT/samples/tlg/tlg5_37x21_bgra.tlg" ]; then
+    if ! clang++ -std=c++14 -O1 -g "$ROOT/tools/tlg_test.cpp" "$HOST/TlgDecoder.cpp" \
+          -lz -o "$OUT/tlg_test" 2>"$OUT/tlg_test.log"; then
+      echo "[tjs2] tlg_test 编译失败:"; cat "$OUT/tlg_test.log"; exit 1
+    fi
+    TLG_OK=1
+    for spec in "tlg5_37x21_bgra 4" "tlg5_129x17_gray 1" "tlg5_8x8_bgra 4"; do
+      set -- $spec
+      OUT_TLG=$("$OUT/tlg_test" "$ROOT/samples/tlg/$1.tlg" "$OUT/$1.png" \
+                "$ROOT/samples/tlg/$1.raw" "$2" 2>&1)
+      echo "$OUT_TLG" | sed 's/^/[tjs2]   /'
+      echo "$OUT_TLG" | grep -q "verify=OK" || TLG_OK=0
+    done
+    if [ "$TLG_OK" = "1" ]; then
+      echo "[tjs2] M123 TLG 解码器逐像素比对通过（TLG5 4/3/1 通道 + 非 8 对齐）"
+    else
+      echo "[tjs2] M123 TLG 解码器比对失败"; exit 1
+    fi
+  fi
+
   echo "[tjs2] M1c: 编译并运行冒烟自测（eval / Array.load / Array.save / 卸载）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m1c.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m1c.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m1c" 2>"$OUT/link_m1c.log"; then
     OUTPUT_M1C=$("$OUT/tjs2test_m1c" "$ROOT/dist/fixtures/demo-game.xp3" "$OUT" 2>&1)
@@ -246,7 +276,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1_visual.cpp" ] \
   echo "[tjs2] M1v: 编译并运行 Window/Layer 场景图自测"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m1_visual.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m1_visual.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m1v" 2>"$OUT/link_m1v.log"; then
     OUTPUT_M1V=$("$OUT/tjs2test_m1v" "$M1V_GAME" "$OUT" 2>&1)
@@ -299,7 +329,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2a.cpp" ] \
   echo "[tjs2] M2a: 编译并运行官方 KAG3 脚本自测（Scripts.execStorage）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2a.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2a.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2a" 2>"$OUT/link_m2a.log"; then
     OUTPUT_M2A=$("$OUT/tjs2test_m2a" "$M2A_GAME" "$OUT" 2>&1)
@@ -340,7 +370,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2b.cpp" ] \
   echo "[tjs2] M2b: 编译并运行 Storages autoPath / Shift-JIS 自测"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2b.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2b.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2b" 2>"$OUT/link_m2b.log"; then
     OUTPUT_M2B=$("$OUT/tjs2test_m2b" "$M2B_GAME" "$OUT" 2>&1)
@@ -396,7 +426,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2c.cpp" ] \
   echo "[tjs2] M2c: 编译并运行官方 Initialize.tjs 原文自测（System / Debug）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2c.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2c.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2c" 2>"$OUT/link_m2c.log"; then
     OUTPUT_M2C=$("$OUT/tjs2test_m2c" "$M2C_A" "$M2C_B" "$OUT" 2>&1)
@@ -449,7 +479,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2d.cpp" ] \
   echo "[tjs2] M2d: 编译并运行正则自测（RegExp 语义 + 官方 createAppLock 正则）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2d.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2d.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2d" 2>"$OUT/link_m2d.log"; then
     OUTPUT_M2D=$("$OUT/tjs2test_m2d" "$M2D_A" "$M2D_B" "$OUT" 2>&1)
@@ -529,7 +559,7 @@ PYEOF
   echo "[tjs2] M2e: 编译并运行全量系统脚本自测（清单 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2e.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2e.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2e" 2>"$OUT/link_m2e.log"; then
     OUTPUT_M2E=$("$OUT/tjs2test_m2e" "$M2E_GAME" "$M2E_MIN" "$OUT" 2>&1)
@@ -585,7 +615,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2f.cpp" ] \
   echo "[tjs2] M2f: 编译并运行 Layer 骨架自测（继承 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2f.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2f.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2f" 2>"$OUT/link_m2f.log"; then
     OUTPUT_M2F=$("$OUT/tjs2test_m2f" "$M2F_GAME" "$M2F_NOSHIM" "$OUT" 2>&1)
@@ -633,7 +663,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2g.cpp" ] \
   echo "[tjs2] M2g: 编译并运行 Window 骨架自测（继承 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2g.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2g.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2g" 2>"$OUT/link_m2g.log"; then
     OUTPUT_M2G=$("$OUT/tjs2test_m2g" "$M2G_GAME" "$M2G_NOWIN" "$OUT" 2>&1)
@@ -693,6 +723,14 @@ if [ -f "$HOST/test_m2h.cpp" ] && [ -d "$M2G_GAME" ] \
   # 的「跨过 MenuItem」就是恒真式自证。
   M2H_NOMENU="$OUT/m2h_nomenu"
   rm -rf "$M2H_NOMENU"
+  # M123：TLG 图像夹具 —— 探针脚本 + 真 .tlg + 一个坏包（截断的 TLG0 头）
+  cp "$KAG/src/m2t_tlg_probe.tjs" "$M2H_GAME/m2t_tlg_probe.tjs"
+  mkdir -p "$M2H_GAME/tlg"
+  cp "$ROOT/samples/tlg/tlg5_37x21_bgra.tlg" "$M2H_GAME/tlg/tlg5_37x21_bgra.tlg"
+  cp "$ROOT/samples/tlg/photo_40x23.jpg" "$M2H_GAME/tlg/photo_40x23.jpg"
+  # 宏 + 位置参数 + `*` 的解析夹具（与 KAG3 官方 demo first.ks 同形）
+  cp "$KAG/src/m2t_macro_case.ks" "$M2H_GAME/m2t_macro_case.ks"
+  printf 'TLG0.0\000sds\032\001\002\003' > "$M2H_GAME/tlg/broken.tlg"
   cp -R "$M2H_GAME" "$M2H_NOMENU"
   rm -f "$M2H_NOMENU/system/GalBoxMenu.tjs"
   if [ -f "$M2H_NOMENU/system/GalBoxMenu.tjs" ]; then
@@ -2618,7 +2656,7 @@ PYEOF
   echo "[tjs2] M2e-5: 编译并运行自测（官方 Config.tjs / 二次执行诊断 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2h.cpp" "$OUT/HostBridge.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2h.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2h" 2>"$OUT/link_m2h.log"; then
     # 每个场景**独立进程**跑：run #40 出现过「同进程内第二次执行会破坏官方
@@ -2830,7 +2868,7 @@ KSEOF2
   fi
 
 
-    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN REALPLAY REALTAP REALUTF16 REALTITLE REALTITLERUN REALTEXT REALJUMP REALLOOPGUARD REALFG REALSPRITE REALSCN PIMG MACRO XP3 LEAK LEAK2 REALGAME3 DIAG GAMEISO KSPARSE KSPLAY XP3PLAY XP3DEMO TRANS REG SYSHOOK BC BCCHAIN BCENTRY; do
+    for M2H_CASE in A B NOMENU NOSTYLE NOTIMER NOFONT NOKAGPARSER NOASYNCTRIGGER NODEBUGLEVEL NOHITTYPE NOHITTHRESHOLD NOIMAGESIZE NOSIZETOIMAGESIZE NODRAWFACE NOFILLRECT NOCURSOR NONAME NOFOCUSABLE NOSIZE NOIMAGEMODIFIED NOCOLORRECT NOSHOWPARENTHINT NOCURSORX NOMIDI NOWAVE NOVIDEO NOWINLEFT NOPAUSED NOPAN NOMODE NOEVALSTORAGE NOVISIBLE NOLOOP NOFRAME NOAUDIOSTREAM NOSEGSTART NOSEGEND NOPERIOD NORESINT NOCURSTOR NOCURLINE NOGETNEXT NOTAG44 NOTAG45 GEO NOPUMP NODRAWTEXT NOTAG49 NOLVOID NOHOLDALPHA NOADJUSTGAMMA NOCLEARSTACK NOBRINGTOFRONT NOCLICKSKIP NOSCENARIOGUARD SCNPARSE NOSCNPARSE SCNWIRE NOLOADSCEN TLGIMG REALPLAY REALTAP REALUTF16 REALTITLE REALTITLERUN REALTEXT REALJUMP REALLOOPGUARD REALFG REALSPRITE REALSCN PIMG MACRO XP3 LEAK LEAK2 REALGAME3 DIAG GAMEISO KSPARSE KSPLAY XP3PLAY XP3DEMO TRANS REG SYSHOOK BC BCCHAIN BCENTRY; do
       OUTPUT_M2H=$(GALBOX_BUNDLE="$M2H_GAME" "$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN" 2>&1)
       diag_crash "M2h-$M2H_CASE" "$?" "$OUT/tjs2test_m2h" "$M2H_CASE" "$M2H_GAME" "$M2H_CTRL" "$OUT" "$M2H_NOMENU" "$M2H_NOSTYLE" "$M2H_NOTIMER" "$M2H_NOFONT" "$M2H_NOKAGPARSER" "$M2H_NOASYNCTRIGGER" "$GALBOX_KAG_XP3" "$M2H_NODEBUGLEVEL" "$M2H_NOHITTYPE" "$M2H_NOHITTHRESHOLD" "$M2H_NOIMAGESIZE" "$M2H_NOSIZETOIMAGESIZE" "$M2H_NODRAWFACE" "$M2H_NOFILLRECT" "$M2H_NOCURSOR" "$M2H_NONAME" "$M2H_NOFOCUSABLE" "$M2H_NOSIZE" "$M2H_NOIMAGEMODIFIED" "$M2H_NOCOLORRECT" "$M2H_NOSHOWPARENTHINT" "$M2H_NOCURSORX" "$M2H_NOMIDI" "$M2H_NOWAVE" "$M2H_NOVIDEO" "$M2H_NOWINLEFT" "$M2H_NOPAUSED" "$M2H_NOPAN" "$M2H_NOMODE" "$M2H_NOVISIBLE" "$M2H_NOLOOP" "$M2H_NOFRAME" "$M2H_NOAUDIO" "$M2H_NOSEG" "$M2H_NOSEGEND" "$M2H_NOPERIOD" "$M2H_NORESINT" "$M2H_NOCURSTOR" "$M2H_NOCURLINE" "$M2H_NOGETNEXT" "$M2H_NOTAG44" "$M2H_NOTAG45" "$M2H_NODRAWTEXT" "$M2H_NOTAG49" "$M2H_NOLVOID" "$M2H_NOHOLDALPHA" "$M2H_NOADJUSTGAMMA" "$M2H_NOCLEARSTACK" "$M2H_NOBRINGTOFRONT" "$M2H_NOCLICKSKIP" "$M2H_NOGUARD" "$M2H_SCN" "$M2H_NOSCNPARSE" "$M2H_WIRE" "$M2H_NOLOADSCEN"
       echo "$OUTPUT_M2H" | sed 's/^/[tjs2]   /'
