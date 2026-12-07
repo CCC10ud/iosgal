@@ -924,6 +924,13 @@ class KAGParser
 					if((q0 == "\"" || q0 == "'") && q1 == q0)
 						v = v.substring(1, v.length - 2);
 				}
+				// M129：**属性值可以是表达式**。KAG 的写法是 `&tf.start_storage`
+				// / `&f.xxx`，前缀 `&` 表示「把后面的当表达式求值」。以前原样
+				// 存成字符串，于是标题页 `[jump storage=&tf.start_storage]`
+				// 真的去找一个叫 `&tf.start_storage` 的文件 —— 真包的表现就是
+				// curStorage 字面停在 `&tf.start_storage`，游戏永远进不去。
+				if(v != "" && v.substring(0, 1) == "&")
+					v = this.__scEvalValue(v.substring(1, v.length - 1));
 				dic[k] = v;
 			}
 			i++;
@@ -1033,6 +1040,24 @@ class KAGParser
 		catch(e1) {}
 		try { return eval(str) ? 1 : 0; }
 		catch(e) { __ifErrs++; __ifErrMsg = "" + e.message; return 0; }
+	}
+
+	// M129：求值并**保留值**（`&` 前缀的属性用）。__scEvalExp 只回真假，
+	// 这里要的是字符串/数字本身。
+	function __scEvalValue(exp)
+	{
+		if(exp === void) return "";
+		var str = "" + exp;
+		if(str == "") return "";
+		try {
+			var r = Scripts.eval(str);
+			if(r === void || r === null) return "";
+			return r;
+		} catch(e1) {
+			__ifErrs++;
+			__ifErrMsg = "&" + str + ":" + e1.message;
+			return "";
+		}
 	}
 
 	// 跳到同一层的 else / elseif（stopAtElse=1）或 endif（stopAtElse=0）。

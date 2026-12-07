@@ -228,3 +228,52 @@ KAGEX 的配置注入：
 新增诊断（都在 env 开关后）：
 `[stack] 0:global 1:… 2:getCommandTarget …`（取成员失败时的上下文栈）、
 `[getter-loop]`、`[eval] … hex=… stack=…`、tap 串里的 `|tb=ready,pressed,err,active,segerr`。
+
+## M129c：走进剧本 —— start.ks 的 143 个标签，和两个「语义级」缺口
+
+M129 修完报错流程之后，按下开始游戏只会撞下一层。这一轮连修两处**语义**问题，
+真包的推进深度从 `tags=52 / st=&tf.start_storage`（停在标题页）变成：
+
+```
+tags=143   st=start.ks   titleErr=""   M2H_RESULT=OK
+```
+
+### 1. 属性值可以是表达式（`&` 前缀）
+
+KAG 的写法是 `[jump storage=&tf.start_storage]`，`&` 表示「后面这一段是表达式」。
+我们以前把整串原样当字符串存，于是真包表现成：
+
+```
+st=&tf.start_storage        ← 真的去找一个叫 "&tf.start_storage" 的文件
+```
+
+修在 `GalBoxKAGParser.tjs` 的 `__scTag`：属性值以 `&` 开头就 `Scripts.eval` 求值
+（新增 `__scEvalValue`，和只回真假的 `__scEvalExp` 分开）。修完标题页那条
+`[sysjump]` 立刻正确跳到 `start.ks`。
+
+### 2. property 上下文的**自递归**
+
+`scenario/start.ks` 一跑起来就卡死在 KAGEX 的配置注入上，gdb 抓到的栈是：
+
+```
+PropGet(0x…c0120) → FuncCall(0x…08720) → GetPropertyDirect("MusicTitleAutoHideTime")
+→ PropGet(0x…c0120) → …（512 层后 stack overflow）
+```
+
+`tf.MusicTitleAutoHideTime` 的值就是它**自己的 property 上下文**：读它进 getter，
+getter 里又读同一个 key。真引擎里这不会无限递归（求值到默认值就停），我们先做
+**重入守卫**：同一个属性上下文重入直接返回 void（`GALBOX_OP_RING=1` 时打
+`[getter-loop]`，真包一局命中 10 次）。守卫之后 `start.ks` 的
+`[next target=*after_mur eval="tf.afterstory==3"]` 这串分流全部走完，无错误。
+
+### 这一轮之后，「能玩」距离还有多远
+
+- **本样本已经跑到它的边界**：`samples/senren_full` 只解出了系统脚本
+  （`sysscn/`、`system/`、`main/` 里的 .tjs），`scenario/` 下只有
+  macro / parsermacro / replay / start 四个文件，真游戏脚本
+  （`001・アーサー王ver1.07.ks` 等）**不在样本里**。所以
+  `[ゲーム開始 storage="001・…"]` 这一步在样本上必然空转 —— 要验证「进游戏」
+  必须换完整的 `data.xp3`（Windows 侧 `D:\galbox\game-assets\open\data.xp3`）。
+- 剩下真正要补的两块：**PSD UI 栈**（uipsd/*.pimg，标题菜单、存读档界面）和
+  **E-mote**（千恋的动作立绘，`motionplayer.dll`）。前者决定「像不像原版」，
+  后者决定「立绘动不动」，都不影响「剧本能不能读下去」。

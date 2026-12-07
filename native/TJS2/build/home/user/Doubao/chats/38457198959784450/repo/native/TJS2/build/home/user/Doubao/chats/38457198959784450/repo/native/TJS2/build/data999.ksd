@@ -295,7 +295,7 @@
   "clickSkipEnabled" => 1,
   "chUserMode" => 1,
   "quaking" => 0,
-  "storeTime" => 1796662458000,
+  "storeTime" => 1796664000000,
   "autoWCWaits" => (const) [
   ],
   "restoreEnabled" => 1,

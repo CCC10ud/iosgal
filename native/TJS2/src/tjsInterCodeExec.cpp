@@ -3401,6 +3401,29 @@ void tTJSInterCodeContext::TypeOf(tTJSVariant &val)
 	}
 }
 //---------------------------------------------------------------------------
+// M129：属性上下文的重入守卫。见 tTJSInterCodeContext::PropGet 里的说明。
+namespace {
+struct GalBoxPropReentry
+{
+	static std::vector<const void *> &Stack()
+	{
+		static thread_local std::vector<const void *> s;
+		return s;
+	}
+	bool dup;
+	explicit GalBoxPropReentry(const void *p) : dup(false)
+	{
+		std::vector<const void *> &s = Stack();
+		for(const void *q : s) if(q == p) { dup = true; return; }
+		s.push_back(p);
+	}
+	~GalBoxPropReentry()
+	{
+		if(!dup) Stack().pop_back();
+	}
+};
+} // namespace
+//---------------------------------------------------------------------------
 void tTJSInterCodeContext::Eval(tTJSVariant &val,
 	iTJSDispatch2 * objthis, bool resneed)
 {
@@ -3626,6 +3649,23 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 	if(!GetValidity())
 		return TJS_E_INVALIDOBJECT;
 
+	// M129：**属性上下文自递归**。真包里 `tf.MusicTitleAutoHideTime` 的值就是
+	// 它自己的 property 上下文：读它 → 进 getter → getter 里再读同一个 key →
+	// 再进同一个 getter，512 层后抛 stack overflow，整条启动链死在这儿。
+	// （gdb 栈：PropGet(0x…c0120) → FuncCall(0x…08720) → GetPropertyDirect →
+	//  PropGet(0x…c0120) …）
+	// 重入时直接给 void，让调用方走「没配这一项」的默认分支。
+	GalBoxPropReentry galboxPropReentry(this);
+	if(ContextType == ctProperty && galboxPropReentry.dup)
+	{
+		if(std::getenv("GALBOX_OP_RING"))
+			std::fprintf(stderr, "[getter-loop] prop=%ls block=%ls\n",
+			             Name ? (const wchar_t*)Name : TJS_W("?"),
+			             Block ? (const wchar_t*)Block->GetName() : TJS_W("?"));
+		if(result) result->Clear();
+		return TJS_S_OK;
+	}
+
 	// M95：骨架缺的「类级」成员。真包 MainWindow/Action/Initialize 里有多处
 	// ClassName.drawDevice 这种读法（官方这些类上有该成员），我们骨架只声明了
 	// 实例字段，类对象上读不到就整条链断。这里给类上下文兜一个 0（假值，
@@ -3644,33 +3684,6 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 	{
 		if(ContextType == ctProperty)
 		{
-			// M129：**自递归的 getter**。真包里有一个 key（MusicTitleAutoHideTime）
-			// 的值就是这个 getter 上下文本身，读它会再读同一个 key ⇒ 无限递归，
-			// 512 层后抛 stack overflow，整条启动链死在这里（gdb 抓到的栈是
-			// PropGet→TJSDefaultPropGet→PropGet… 同一上下文反复重入）。
-			// 已经在这个 getter 里了就直接给 void —— 让调用方走「没有这个配置项」
-			// 的默认分支，比崩掉好。
-			{
-				static thread_local std::vector<const void *> gGetterStack;
-				const void *key = (const void *)PropGetter;
-				for(const void *p : gGetterStack)
-				{
-					if(p == key)
-					{
-						if(std::getenv("GALBOX_OP_RING"))
-							std::fprintf(stderr, "[getter-loop] %ls\n",
-							             Name ? (const wchar_t*)Name : TJS_W("?"));
-						if(result) result->Clear();
-						return TJS_S_OK;
-					}
-				}
-				struct Guard {
-					std::vector<const void *> &st;
-					Guard(std::vector<const void *> &s, const void *p) : st(s)
-					{ st.push_back(p); }
-					~Guard() { st.pop_back(); }
-				} guard(gGetterStack, key);
-			}
 			// executed as a property getter
 			if(PropGetter) {
 				// M79 诊断：getter 有没有真的写返回值。真包里 KAGWindow 取到
