@@ -73,3 +73,25 @@ GALBOX_REALPACK=/tmp/slice GALBOX_BUNDLE=/tmp/slice \
 - `[fullplay] visual json=` 里的 `picturedLayers` / `picturedInWindow` / `textFrames`
   （**最终画面**；`executed` 里的 `imageDecoded` 是启动脚本跑完那一刻的快照，之后解码的不计入）
 - stderr 的 `[execStorage] caught <name> -> msg=… block=… line=…`（**真凶**）
+
+## 2026-12-07 更新：切片才是真凶，补全脚本后链路大幅前推
+
+把 `data.xp3` 里**全部脚本**（220 个 .tjs / 16 个 ini / 34 个 ks / 36 个 func /
+104 个 txt，去掉 149 MB 的 SCN 二进制，共 1.9 MB）切出来覆盖到切片上
+（`samples/senren_full`，42 MB，220 个 .tjs），同一条 REALPACK 命令：
+
+- 改前（279 文件切片）：停 `Config.tjs:650 helpWebMenuItem`
+- 改后（全脚本）：**Config.tjs 过了**，官方 system 脚本 65 个读完，
+  KAGEX 的 `AfterInit.tjs`、`sysscn/react.tjs`、`quickmenu.tjs` 都开始执行，
+  最后停在 `quickmenu.tjs:1` 的
+  `EventProxyLayer: レイヤ customがありません`（我们的 EventProxyLayer 没有
+  「custom 层」的概念）
+- 随后**段错误退出**（exit 139，`GalBoxCrashHandler` 一句都没打出来）——
+  这是新发现的产品级 bug：真包一报错就整进程崩，iOS 上会直接闪退。
+
+结论修正：`helpWebMenuItem` / `CurrentLanguageTag` 不是「引擎语义不对」，
+而是**切片缺文件**。之前 279 文件里根本没有定义它们的脚本。
+后续验真包一律用 `xp3_extract.py slice … --scripts-only` 补齐脚本
+（或直接用 `samples/senren_full`）。
+
+下一个要修的顺序：① 崩溃（任何报错都不许闪退）② `EventProxyLayer` 的层模型。
