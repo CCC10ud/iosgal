@@ -75,6 +75,9 @@ TJS2_HOST_OBJ="$ROOT/native/TJS2/build/HostStreams_ios.o"
 TJS2_BRIDGE_OBJ="$ROOT/native/TJS2/build/HostBridge_ios.o"
 # M123：TLG 解码器单独成 .o，和 HostBridge 一起 -force_load。
 TJS2_TLG_OBJ="$ROOT/native/TJS2/build/TlgDecoder_ios.o"
+# M127：骨架 .tjs 内嵌表（gen_shim_sources.py 生成）。缺了它 HostBridge 链接不上
+# GalBoxShims()，整包会退化成「无 TJS2」——所以和 TLG 一样单独 -force_load。
+TJS2_SHIM_OBJ="$ROOT/native/TJS2/build/ShimSources_ios.o"
 OTHER_LDFLAGS_VALUE="-lz"
 TJS2_DEFS="GALBOX_M1C_DISABLED=1"
 if [ -f "$TJS2_IOS_LIB" ] && [ -f "$TJS2_HOST_OBJ" ] && [ -f "$TJS2_BRIDGE_OBJ" ]; then
@@ -84,7 +87,13 @@ if [ -f "$TJS2_IOS_LIB" ] && [ -f "$TJS2_HOST_OBJ" ] && [ -f "$TJS2_BRIDGE_OBJ" 
   else
     echo "提示: 缺 TlgDecoder_ios.o，TLG 图片会解不出来（跑 tools/build_tjs2_ios.sh 补上）"
   fi
-  OTHER_LDFLAGS_VALUE="-lz -liconv -force_load $TJS2_IOS_LIB $TJS2_HOST_OBJ $TJS2_BRIDGE_OBJ$TLG_LDFLAG"
+  SHIM_LDFLAG=""
+  if [ -f "$TJS2_SHIM_OBJ" ]; then
+    SHIM_LDFLAG=" $TJS2_SHIM_OBJ"
+  else
+    echo "提示: 缺 ShimSources_ios.o，裸目录包会装不上骨架（跑 tools/build_tjs2_ios.sh 补上）"
+  fi
+  OTHER_LDFLAGS_VALUE="-lz -liconv -force_load $TJS2_IOS_LIB $TJS2_HOST_OBJ $TJS2_BRIDGE_OBJ$TLG_LDFLAG$SHIM_LDFLAG"
   TJS2_DEFS="GALBOX_HAS_TJS2=1"
   echo "已启用 TJS2 iOS arm64 + 宿主层 (M1c): lib + HostStreams + HostBridge"
 elif [ -f "$TJS2_IOS_LIB" ]; then

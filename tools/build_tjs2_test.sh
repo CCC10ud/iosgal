@@ -202,6 +202,16 @@ fi
 # iOS 侧只负责「用同一套 flags 编译 + 链接进 app」。
 if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1c.cpp" ]; then
   echo "[tjs2] M1c: 编译 app 侧适配层 HostBridge.cpp"
+  # M127：骨架 .tjs 内嵌进二进制（ShimSources.cpp 由 tools/gen_shim_sources.py
+  # 从 native/KAG/src/system/GalBox*.tjs 生成）。骨架变了就必须重新生成，
+  # 否则二进制里装的是旧骨架 —— 这里先生成再编，顺序不能反。
+  python3 "$ROOT/tools/gen_shim_sources.py" >/dev/null || { echo "[tjs2] gen_shim_sources.py 失败"; exit 1; }
+  if ! clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
+        -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
+        -c "$HOST/ShimSources.cpp" -o "$OUT/ShimSources.o" 2>"$OUT/shim_src.log"; then
+    echo "[tjs2] ShimSources 编译失败:"; cat "$OUT/shim_src.log"; exit 1
+  fi
+  echo "[tjs2] ShimSources.o OK"
   if ! clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
         -c "$HOST/HostBridge.cpp" -o "$OUT/HostBridge.o" 2>"$OUT/host_m1c.log"; then

@@ -58,6 +58,7 @@
 #include "KagEngine.hpp"
 #include "SpriteLoader.hpp"
 #include "TlgDecoder.h"
+#include "ShimSources.h"
 
 #include <chrono>
 #include <ctime>
@@ -4167,70 +4168,34 @@ static bool GalBoxResolveClassByName(const tjs_char *name, tTJSVariant *out) {
 }
 
 static bool LoadEngineShim(tTJS *engine) {
-    // 每个骨架一个文件。状态串记录**实际装了哪些**，于是「只装了 Layer」
-    // 与「Layer + Window 都装了」在诊断里能分开（M2e-3 的负向对照要用）。
+    // 骨架是**系统层**，不是游戏资源 —— 所以内嵌进二进制（ShimSources.cpp，
+    // 由 tools/gen_shim_sources.py 从 native/KAG/src/system/GalBox*.tjs 生成）。
+    // 以前这里逐条 `IsExistentStorage()` 才装，于是**裸目录包一个 shim 都不装**，
+    // 千恋＊万花 切片的 `startup.tjs:8 Window.movieQualitySelectMenuItem = ...`
+    // 直接死在 `Member "Window" does not exist`。iOS 更不能要求用户往游戏目录里塞文件。
     // 顺序有讲究：官方常量表用 TJS2 的 `const` 声明全局常量，必须**最先**装载
     // —— 否则后面骨架里的 global.xxx = ... 与同名常量冲突。
-    static const char *kShims[] = {
-        "system/GalBoxConsts.tjs",  // M2e-4：官方常量表（摘自 ScriptMgnIntf.cpp）
-        "system/GalBoxFont.tjs",    // M2e-10：Layer.font 用到的 Font 骨架（Layer 构造会 new Font）
-        "system/GalBoxLayer.tjs",   // M2e-2
-        "system/GalBoxWindow.tjs",  // M2e-3
-        "system/GalBoxPad.tjs",     // M2e-6：UpdateConfig.tjs 配置升级路径
-        "system/GalBoxMenu.tjs",    // M2e-7：Menus.tjs 的 MenuItem / Menu 骨架
-        "system/GalBoxTimer.tjs",   // M2e-9：MainWindow.tjs 的 Timer 骨架
-        "system/GalBoxKAGParser.tjs", // M2e-11：Conductor.tjs 的 KAGParser 父类骨架
-        "system/GalBoxAsyncTrigger.tjs", // M2e-12：Conductor.tjs 的 AsyncTrigger 骨架
-        "system/GalBoxSound.tjs",   // M2e-25：BGM.tjs 的 MIDISoundBuffer 骨架
-        "system/GalBoxMovie.tjs",   // M2e-27：Movie.tjs 的 VideoOverlay 骨架
-    };
-    static const char *kTags[] = {
-        "M2E4_OFFICIAL_CONSTS",
-        "M2E10_FONT_SKELETON",
-        "M2E2_LAYER_SKELETON",
-        "M2E3_WINDOW_SKELETON",
-        "M2E6_PAD_SKELETON",
-        "M2E7_MENU_SKELETON",
-        "M2E9_TIMER_SKELETON",
-        "M2E11_KAGPARSER_SKELETON",
-        "M2E12_ASYNCTRIGGER_SKELETON",
-        "M2E25_SOUND_SKELETON",
-        "M2E27_MOVIE_SKELETON",
-    };
     if (!engine) { gShimStatus = "error: no engine"; return false; }
+    const galbox::host::GalBoxShimSource *kShims = galbox::host::GalBoxShims();
+    const int kShimCount = galbox::host::GalBoxShimCount();
     // tag 只在**真正装载成功**时进 status —— run #38 里 Window 骨架是语法
     // 错误，可状态串里照样出现了 "M2E3_WINDOW_SKELETON"，判据差点被骗过去。
     // 失败另进 failed，串在状态末尾的 "!failed:" 之后。
     std::string status;
     std::string failed;
-    bool any = false;
-    for (size_t i = 0; i < sizeof(kShims) / sizeof(kShims[0]); ++i) {
-        if (!galbox::host::IsExistentStorage(kShims[i])) continue;
-        any = true;
-        std::wstring pathW = Utf8ToWide(kShims[i]);
+    for (int i = 0; i < kShimCount; ++i) {
+        const char *tag = kShims[i].tag;
+        std::wstring pathW = Utf8ToWide(kShims[i].path);
         ttstr path(pathW.c_str());
-        iTJSTextReadStream *st = TJSCreateTextStreamForRead(path, ttstr());
-        if (!st) {
-            if (!failed.empty()) failed += ";";
-            failed += kTags[i];
-            failed += ":open";
-            continue;
-        }
-        tTJSString body;
-        try {
-            st->Read(body, 0);
-            st->Destruct();
-        } catch (...) {
-            try { st->Destruct(); } catch (...) {}
-            if (!failed.empty()) failed += ";";
-            failed += kTags[i];
-            failed += ":read";
-            continue;
-        }
+        // 内嵌源码是 UTF-8 字节串，tjs_char 是宽字符：必须先转宽再构造。
+        // 直接把 const char* 塞给 tTJSString 会按「每字节一个宽字符」解释，
+        // 编译出来的脚本必然语法错（第一次这么写时整条启动链静默死在 @register）。
+        std::wstring srcW = Utf8ToWide(kShims[i].src);
+        tTJSString body(srcW.c_str());
         try {
             engine->ExecScript(body.c_str(), NULL, NULL, path.c_str(), 0);
             if (!status.empty()) status += "+";
-            status += kTags[i];
+            status += tag;
         } catch (const TJS::eTJSScriptError &e) {
             // 语法错误必须带 block/line：run #38 里只看到一句
             // "Syntax error (syntax error)"，定位不到是第几行，只能靠二分试。
@@ -4238,7 +4203,7 @@ static bool LoadEngineShim(tTJS *engine) {
             std::ostringstream line;
             line << e.GetSourceLine();
             if (!failed.empty()) failed += ";";
-            failed += kTags[i];
+            failed += tag;
             failed += ":";
             failed += blk;
             failed += ":";
@@ -4247,16 +4212,15 @@ static bool LoadEngineShim(tTJS *engine) {
             failed += WideToUtf8(e.GetMessage().c_str());
         } catch (const TJS::eTJS &e) {
             if (!failed.empty()) failed += ";";
-            failed += kTags[i];
+            failed += tag;
             failed += ":";
             failed += WideToUtf8(e.GetMessage().c_str());
         } catch (...) {
             if (!failed.empty()) failed += ";";
-            failed += kTags[i];
+            failed += tag;
             failed += ":unknown";
         }
     }
-    if (!any) { gShimStatus = "absent"; return false; }
     gShimStatus = status;
     if (!failed.empty()) {
         // 注意：`(cond ? "" : "!") + "failed:"` 是 `const char* + const char[8]`，

@@ -65,6 +65,13 @@ echo "[tjs2-ios] HostStreams_ios.o OK"
 
 # Milestone 1c：app 侧纯 C 适配层，与 HostStreams.cpp 用完全相同的 flags，
 # 避免 ObjC++ target 直接 include 官方 tjs.h 时编译开关不一致。
+# M127：骨架 .tjs 内嵌（同上，test 脚本里生成的那份直接复用）
+python3 "$ROOT/tools/gen_shim_sources.py" >/dev/null || { echo "[tjs2-ios] gen_shim_sources.py 失败"; exit 1; }
+if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
+      -c "$HOST/ShimSources.cpp" -o "$OUT/ShimSources_ios.o" 2>"$OUT/shim_src_ios.log"; then
+  echo "[tjs2-ios] ShimSources.cpp iOS 编译失败:"; cat "$OUT/shim_src_ios.log"; exit 1
+fi
+echo "[tjs2-ios] ShimSources_ios.o OK (M127)"
 if ! xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
       -c "$HOST/HostBridge.cpp" -o "$OUT/HostBridge_ios.o" 2>"$OUT/bridge_ios.log"; then
   echo "[tjs2-ios] HostBridge.cpp iOS 编译失败:"; cat "$OUT/bridge_ios.log"; exit 1
