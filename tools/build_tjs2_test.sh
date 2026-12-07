@@ -252,7 +252,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1c.cpp" ]; then
   echo "[tjs2] M1c: 编译并运行冒烟自测（eval / Array.load / Array.save / 卸载）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m1c.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m1c.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m1c" 2>"$OUT/link_m1c.log"; then
     OUTPUT_M1C=$("$OUT/tjs2test_m1c" "$ROOT/dist/fixtures/demo-game.xp3" "$OUT" 2>&1)
@@ -286,7 +286,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m1_visual.cpp" ] \
   echo "[tjs2] M1v: 编译并运行 Window/Layer 场景图自测"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m1_visual.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m1_visual.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m1v" 2>"$OUT/link_m1v.log"; then
     OUTPUT_M1V=$("$OUT/tjs2test_m1v" "$M1V_GAME" "$OUT" 2>&1)
@@ -339,7 +339,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2a.cpp" ] \
   echo "[tjs2] M2a: 编译并运行官方 KAG3 脚本自测（Scripts.execStorage）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2a.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2a.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2a" 2>"$OUT/link_m2a.log"; then
     OUTPUT_M2A=$("$OUT/tjs2test_m2a" "$M2A_GAME" "$OUT" 2>&1)
@@ -380,7 +380,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2b.cpp" ] \
   echo "[tjs2] M2b: 编译并运行 Storages autoPath / Shift-JIS 自测"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2b.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2b.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2b" 2>"$OUT/link_m2b.log"; then
     OUTPUT_M2B=$("$OUT/tjs2test_m2b" "$M2B_GAME" "$OUT" 2>&1)
@@ -436,7 +436,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2c.cpp" ] \
   echo "[tjs2] M2c: 编译并运行官方 Initialize.tjs 原文自测（System / Debug）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2c.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2c.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2c" 2>"$OUT/link_m2c.log"; then
     OUTPUT_M2C=$("$OUT/tjs2test_m2c" "$M2C_A" "$M2C_B" "$OUT" 2>&1)
@@ -489,7 +489,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2d.cpp" ] \
   echo "[tjs2] M2d: 编译并运行正则自测（RegExp 语义 + 官方 createAppLock 正则）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2d.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2d.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2d" 2>"$OUT/link_m2d.log"; then
     OUTPUT_M2D=$("$OUT/tjs2test_m2d" "$M2D_A" "$M2D_B" "$OUT" 2>&1)
@@ -569,7 +569,7 @@ PYEOF
   echo "[tjs2] M2e: 编译并运行全量系统脚本自测（清单 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2e.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2e.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2e" 2>"$OUT/link_m2e.log"; then
     OUTPUT_M2E=$("$OUT/tjs2test_m2e" "$M2E_GAME" "$M2E_MIN" "$OUT" 2>&1)
@@ -625,7 +625,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2f.cpp" ] \
   echo "[tjs2] M2f: 编译并运行 Layer 骨架自测（继承 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2f.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2f.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2f" 2>"$OUT/link_m2f.log"; then
     OUTPUT_M2F=$("$OUT/tjs2test_m2f" "$M2F_GAME" "$M2F_NOSHIM" "$OUT" 2>&1)
@@ -673,7 +673,7 @@ if [ -f "$HOST/HostBridge.cpp" ] && [ -f "$HOST/test_m2g.cpp" ] \
   echo "[tjs2] M2g: 编译并运行 Window 骨架自测（继承 / 启动链 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2g.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2g.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2g" 2>"$OUT/link_m2g.log"; then
     OUTPUT_M2G=$("$OUT/tjs2test_m2g" "$M2G_GAME" "$M2G_NOWIN" "$OUT" 2>&1)
@@ -2669,7 +2669,7 @@ PYEOF
   echo "[tjs2] M2e-5: 编译并运行自测（官方 Config.tjs / 二次执行诊断 / 负向对照）"
   if clang++ -std=c++14 -O1 -g -fexceptions -DTJS2_POSIX \
         -I"$STUB" -I"$SRC" -I"$HOST" -I"$ROOT/native/Engine" -include "$COMPAT" \
-        "$HOST/test_m2h.cpp" "$OUT/HostBridge.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
+        "$HOST/test_m2h.cpp" "$OUT/HostBridge.o" "$OUT/ShimSources.o" "$OUT/TlgDecoder.o" "$OUT/HostStreams.o" "$OUT/ScnEngine.o" "$OUT/KagEngine.o" "$OUT/SpriteLoader.o" "$OUT/CharacterSprite.o" \
         "$OUT/XP3Archive.o" "$OUT/libtjs2.a" \
         -lz $ICONV_LIB -lpthread -o "$OUT/tjs2test_m2h" 2>"$OUT/link_m2h.log"; then
     # 每个场景**独立进程**跑：run #40 出现过「同进程内第二次执行会破坏官方
