@@ -43,6 +43,12 @@ struct KagNode {
     std::vector<KagRun> runs; // rich-text runs for dialogue nodes
     std::string storage;    // bg / image file
     std::string layer;      // image layer
+    // M124：这条 Image 节点来自 `@fg`（立绘层）还是 `@image`（任意层，包括
+    // 贴整图到 base 的背景/边框）。序列化回 KAG 文本时区别对待：立绘走
+    // [fg dress/face] 的选层逻辑，普通图走 [image storage layer]。
+    // KAG3 官方 demo 的 messageframe 就是 `@image * layer=base` ——
+    // 以前一律当立绘，于是整张图被静默丢掉（imageDecoded 恒 0）。
+    bool spriteTag = false;
     // Transition that should be used when this node replaces the picture on
     // screen: "crossfade" / "universal" / "mosaic" / "ripple", 0 ms = hard cut.
     // The compiled scenario carries it next to the image change; dropping it

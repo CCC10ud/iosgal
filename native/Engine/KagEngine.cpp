@@ -403,7 +403,11 @@ KagScript parseKag(const std::string& text) {
                 else if (lower == "er") { n.type = KagType::Erase; }
                 else if (lower == "reset" || lower == "resetvars") n.type = KagType::ResetVars;
                 else if (lower == "bg") { n.type = KagType::Bg; n.storage = a["storage"]; }
-                else if (lower == "image" || lower == "fg") { n.type = KagType::Image; n.storage = a["storage"]; n.layer = a.count("layer") ? a["layer"] : "0"; }
+                else if (lower == "image" || lower == "fg") {
+                    n.type = KagType::Image; n.storage = a["storage"];
+                    n.layer = a.count("layer") ? a["layer"] : "0";
+                    n.spriteTag = (lower == "fg");
+                }
                 else if (lower == "jump") { n.type = KagType::Jump; n.target = a["target"]; n.callStorage = a.count("storage") ? a["storage"] : ""; }
                 else if (lower == "if") { n.type = KagType::CondJump; n.expr = a["exp"]; }
                 else if (lower == "endif") { n.type = KagType::Noop; n.text = "__endif__"; }

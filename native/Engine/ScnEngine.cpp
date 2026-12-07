@@ -1167,9 +1167,18 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             out += KgEscape(n.text) + "\n";
             break;
         case KagType::Image: {
-            // M6：剧情立绘。宿主管线里 storage 已换成 KAG 的 storage 基名
-            // （"fgimage/３ムラサメ/ムラサメa"），spriteParams 只剩 "dress|face"。
             if (n.storage.empty()) break;
+            // M124：`@image layer=base`（整图贴到 base 层：消息框边框、事件 CG、
+            // 背景）以前**一律**被改写成 [fg ... dress/face]，也就是当成一条
+            // 立绘 —— 名字对不上就静默丢掉，屏幕上永远没有图，imageDecoded
+            // 恒 0，失败计数也是 0（看不出问题）。带 spriteParams 或来自
+            // `@fg` 的才是立绘，其余按原 layer 还原成 [image]。
+            if (!n.spriteTag && n.spriteParams.empty()) {
+                out += "[image storage=" + KgQuote(n.storage);
+                if (!n.layer.empty()) out += " layer=" + KgQuote(n.layer);
+                out += "]\n";
+                break;
+            }
             out += "[fg storage=" + KgQuote(n.storage);
             std::string sp = n.spriteParams;
             size_t bar = sp.find('|');
