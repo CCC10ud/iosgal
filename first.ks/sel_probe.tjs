@@ -1,0 +1,19 @@
+Scripts.execStorage("startup.tjs");
+global.selLoad = 0; global.selTags = 0; global.selErr = "";
+try {
+  var c = kag.mainConductor;
+  c.__scLoadEnabled = 1;
+  c.__jumpLimit = 6;
+  // 再把标签分发交给 KAG —— 选完以后宿主按标签拨游标续播。
+  global.selNodes = GalBoxVisual.loadKagScriptSeg("seltest.ks");
+  global.selLoad = c.loadScenario("seltest.ks");
+  c._scnActive = 1;
+  c._scnSegCalls = 0; c._scnSegEnd = 0; c._scnSegErr = "";
+  while(true) {
+    var t = c.getNextTag();
+    if(t === void) break;
+    global.selTags++;
+    c.onTag(t);
+  }
+} catch(eT) { global.selErr = "" + eT.message;
+  try { System.inform("SELERR " + eT.message); } catch(eI) {} }

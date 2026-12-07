@@ -1,0 +1,21 @@
+var t = Storages.readText("scenario/utf16.ks");
+global.__u16Len = t.length;
+var n = 0; var p = 0;
+while(true)
+{
+    var q = t.indexOf("createCallConfigFile", p);
+    if(q < 0) break;
+    n++; p = q + 1;
+}
+global.__u16Ccf = n;
+global.__u16Jp = (t.indexOf("マクロ読み込み") >= 0) ? 1 : 0;
+global.__u16Repl = (t.indexOf("�") >= 0) ? 1 : 0;
+global.__u16Start = t.substring(0, 10);
+var cr = 0; var k = 0;
+while(true)
+{
+    var q2 = t.indexOf("\r", k);
+    if(q2 < 0) break;
+    cr++; k = q2 + 1;
+}
+global.__u16Cr = cr;

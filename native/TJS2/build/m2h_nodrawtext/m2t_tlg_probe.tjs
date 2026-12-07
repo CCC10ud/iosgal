@@ -1,0 +1,115 @@
+// m2t_tlg_probe.tjs — M123 TLG 解码探针（GalBox 自写，**非官方**）
+//
+// 目的：从**真实脚本路径**（Layer.loadImages）去载一张 .tlg，验证宿主把
+// TLG 解成了真像素，而不是"打开成功但零尺寸"。
+//
+// 为什么不能只靠单元测试：HostBridge 里 TLG 只是图像装载分支里的一个 if，
+// 单元测试覆盖不到「脚本 → loadImages → 原生层记账 → 快照」这条链。
+// galgame 资源站的包几乎全是 .tlg，这条链断了就等于"看不见"。
+//
+// 判据：
+//   global.m2tOk  = 1  → 37x21 的 TLG5 解出来的 imageWidth/imageHeight 正确
+//   global.m2tBad = 1  → 坏包（截断的 TLG0 头）不会解出图像、也不抛异常
+// 两个都为 1 才说明"能解 + 坏包不崩"。
+
+var ok = 0;
+var bad = 0;
+var w = 0;
+var h = 0;
+
+try
+{
+	var lay = new Layer(null, null);
+	lay.loadImages("tlg/tlg5_37x21_bgra.tlg");
+	w = lay.imageWidth;
+	h = lay.imageHeight;
+	if(w == 37 && h == 21) ok = 1;
+}
+catch(e)
+{
+	ok = 0;
+}
+
+try
+{
+	var bro = new Layer(null, null);
+	bro.loadImages("tlg/broken.tlg");
+	// 解不出来时官方语义是「层上无图」，imageWidth 保持 0
+	bad = (bro.imageWidth == 0) ? 1 : 0;
+}
+catch(e)
+{
+	// 抛异常也算"坏包被挡住"，但正常情况下宿主应该返回 0 而不是抛
+	bad = 1;
+}
+
+// M123：JPEG 走平台 ImageIO 解码（宿主只读尺寸 + 透传字节），
+// 老 gal 的背景大量是 .jpg，这条通路必须成立。
+var jok = 0;
+try
+{
+	var jl = new Layer(null, null);
+	jl.loadImages("tlg/photo_40x23.jpg");
+	if(jl.imageWidth == 40 && jl.imageHeight == 23) jok = 1;
+}
+catch(e)
+{
+	jok = 0;
+}
+
+global.m2tJpg = jok;
+
+// M126：autoPath。剧本里写的是裸名（"tlg5_37x21_bgra"），真文件在
+// bgimage/ 下 —— KAG 的 autoPath 是官方行为，宿主 decodeImage 必须照做，
+// 否则「有图也不显示」而诊断里只有一条 imageError。
+var aok = 0;
+try
+{
+	var al = new Layer(null, null);
+	al.loadImages("tlg5_37x21_bgra");
+	if(al.imageWidth == 37 && al.imageHeight == 21) aok = 1;
+}
+catch(e)
+{
+	aok = 0;
+}
+global.m2tAutoPath = aok;
+
+// M123：宏 + 位置参数 + `*` 的解析。KAG3 官方 demo 的 first.ks 里
+// `@loadbg storage="_24_5"` 展开成 `@image * layer=base`，`*` 必须落成
+// 调用方的 storage —— 否则「有剧本、有图，屏幕全黑」。
+// 夹具 m2t_macro_case.ks 与官方 demo 的写法同形。
+var mcode = 0;
+try
+{
+	var p = new KAGParser();
+	p.open("m2t_macro_case.ks");
+	var i = 0;
+	var imgN = 0;
+	var imgSt = "";
+	while(i < 200)
+	{
+		var t = p.getNextTag();
+		i++;
+		// void 表示「这一步没有标签」（宏定义被吞、注释、空行都这样），
+		// 不是结束 —— 官方 getNextTag 的 void 也是这个语义。
+		if(t === void) continue;
+		if(t.tagname == "image")
+		{
+			imgN++;
+			imgSt = (t.storage === void) ? "VOID" : t.storage;
+			break;
+		}
+	}
+	if(imgN > 0) mcode = (imgSt == "_24_5") ? 1 : 2;
+	else mcode = 3;
+}
+catch(e)
+{
+	mcode = 9;
+}
+global.m2tMacro = mcode;
+global.m2tOk = ok;
+global.m2tBad = bad;
+global.m2tW = w;
+global.m2tH = h;

@@ -1,0 +1,6 @@
+global.__galboxAutoLoad = 1;
+global.__galboxAutoAdvance = 1;
+Scripts.execStorage("startup.tjs");
+global.__scnBExc = "";
+try { kag.process("scenario/start_b.ks"); }
+catch(eBB) { global.__scnBExc = "" + eBB.message; }

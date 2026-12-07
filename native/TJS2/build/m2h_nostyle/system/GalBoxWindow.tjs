@@ -1,0 +1,314 @@
+// GalBoxWindow.tjs — GalBox 自写的 `Window` 骨架（**非官方**，Milestone 2e-3）
+//
+// 官方 `Window` 是 kirikiri2/src/core/visual/WindowIntf.cpp 里的**原生类**
+// （同样绑死 Windows tp_stub）。KAG 的主窗口脚本 `MainWindow.tjs`（150 KB，
+// 5893 行）第 7 行就是 `class KAGWindow extends Window`，所以没有 Window，
+// 官方启动链就停在 MainWindow.tjs —— run #36 实测的阻塞点正是
+// `Member "Window" does not exist` @ MainWindow.tjs:7。
+//
+// 与 GalBoxLayer.tjs 同理：这是**过渡骨架**，只提供成员占位，让继承成立，
+// 从而把下一批缺口逼出来。它**不创建窗口、不处理输入、不绘制**。
+//
+// 成员清单来自对 MainWindow.tjs 的实际统计（`super.*` 调用 + 未在
+// KAGWindow 内用 var 声明过的窗口相关标识符）：
+//   super.Window() / finalize(...) / onCloseQuery(...) / close(...)
+//   super.onMouseDown(...) / onKeyDown(...) / super.onMouseWheel(...)
+//   以及 caption / visible / width / height / layer / primaryLayer /
+//   children / parent / menu / fullScreen / cursor 等窗口属性。
+//
+// 说明：TJS2 里子类的同名成员优先于父类，所以这里多给几个成员不会覆盖
+// KAGWindow 自己的定义（例如它自定义的 restore 是「栞的恢复」，与窗口的
+// restore 不是一回事）。
+
+// 光标形状常量(cr*)同样**不再自造** —— 官方常量表 GalBoxConsts.tjs 逐字提供
+// （M2e-3 时这里自造过 crArrow=0，官方其实是 -2）。
+
+class Window
+{
+	// ---- 窗口属性（占位） ----
+	var caption = "";
+	var captionLayer;
+	var visible = true;
+	var width = 640;
+	var height = 480;
+	var layer;
+	var primaryLayer;
+	var children = [];
+	var parent;
+	var menu;
+	var fullScreen = false;
+	var focused = false;
+	var cursor = 0;
+	// M93: 真包 MainWindow.tjs 读 this.drawDevice / drawDeviceScreen
+	var drawDevice = 0;   // void 不会建成成员，用 0
+	var drawDeviceScreen = 0;
+	var hintText = "";
+	// M103：原生 Window 的客户区尺寸（去掉边框后的内宽高），真包 MainWindow 直接读。
+	var innerWidth = 640;
+	var innerHeight = 480;
+	var innerLeft = 0;
+	var innerTop = 0;
+	var isValidFlag = true;
+	// M122：具名图层注册表（见构造函数里的说明）
+	var names;
+	// M128：KAGEX 的 UI 归档对象（UILoader 产出）。quickmenu 的第一句就是
+	// `new DialogLayer(this, uibase, "QuickMenu")`，而 uibase 来自
+	// `window.uibase` —— 少这个成员，退出码看似一样，但 UI 链永远建不起来。
+	var uibase;
+
+
+	// M2E28_BEGIN —— NOWINLEFT 负向对照按此标记整段删除
+	// 官方 WindowIntf 的**窗口左上角坐标** left / top（屏幕坐标）。
+	// M2e-27 补上 VideoOverlay 后启动链停在 MainWindow.tjs:438：
+	//   `if(this.width + this.left > System.desktopLeft + System.desktopWidth)`
+	//   `left = ((System.desktopWidth - this.width) >> 1) + System.desktopLeft;`
+	//   （439/441 两行还会回写 left/top 做居中修正）
+	//
+	// 注意归属：这是 **Window** 的成员，不是 Layer 的 —— Layer 骨架
+	// 早在 M2e-2 就有 var left/top（GalBoxLayer.tjs:34-35），别被同名骗了。
+	// 全库读点都在 KAGWindow / MainWindow 里（this.left、left = …），
+	// 初值 0 = 原生默认（窗口初始位置）。
+	var left = 0;
+	var top = 0;
+	// M2E28_END
+
+	function Window()
+	{
+		// M122：真包 KAG 用 `window.names[name]` 索引具名图层
+		//（main/custom.tjs 的 createLayer、sysscn/quickmenu.tjs 的
+		//  EventProxyLayer 都读它；main/yuzu_*.tjs 里 `kag.current.names.xxx`
+		//  满屏都是）。上层没这个字典 ⇒ EventProxyLayer 抛
+		//  「レイヤ customがありません」⇒ AfterInit/Initialize 全挂。
+		// M128：这里必须给**容错**的 names，不能是空 `%[]`。
+		// KAGEX 的 EventProxyLayer 读 `window.names[tag]`，tag 是 uipsd 里
+		// 切出来的层名（custom / save / load / …）。我们没有 PSD 解析，
+		// 空字典 ⇒ 立刻 "レイヤ customがありません" ⇒ quickmenu 建不出来，
+		// 整条启动链在剧本之前就死。
+		// 兜底层由文件末尾的 __gbMakeUiBase 提供（不可见、0×0，只保证
+		// 「这个名字存在」）；真 UI 要等 PSD 层实现。
+		names = %[];
+		var gbUiStubOn = 0;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
+		if (gbUiStubOn) {
+			try {
+				uibase = global.__gbMakeUiBase();
+				names = uibase.names;
+			} catch (e) {
+				names = %[];
+			}
+		}
+
+		// M2e-7：官方 Window 构造时会带出一个 Menu 对象；KAGWindow 的
+		// KAGWindow_createMenus() 直接写 `menu.add(...)`，不会自己 new Menu。
+		// 骨架里补上这一句，才能让菜单脚本继续往下走。
+		menu = new Menu(this);
+		// M1：把窗口根登记进场景图。这里宽高传 0 ⇒ 宿主用自己的屏幕尺寸
+		// （骨架的 width/height 是 640x480 占位值，KAGWindow 之后才覆盖成
+		// scWidth/scHeight，构造那一刻还没有真值）。
+		if (GalBoxVisual !== void) GalBoxVisual.setWindow(0, 0, 1);
+	}
+
+	function finalize() {}
+
+	// ---- 生命周期 ----
+	function close() {}
+	function onCloseQuery(q) {}
+	function onResize(width, height) {}
+	function onTimer(tick) {}
+	function onDraw() {}
+	function onActivate(activate) {}
+	function onDeactivate() {}
+
+	// ---- 输入 ----
+	function onMouseDown(x, y, button, shift) {}
+	function onMouseUp(x, y, button, shift) {}
+	function onMouseMove(x, y, shift) {}
+	function onMouseWheel(shift, x, y) {}
+	function onKeyDown(keycode, shift) {}
+	function onKeyUp(keycode, shift) {}
+	function onKeyPress(keycode) {}
+
+	// ---- 属性设置（占位） ----
+	function setCaption(cap) { caption = cap; }
+	function setMenu(m) { menu = m; }
+	function setSize(w, h) { width = w; height = h; }
+	function setCursor(c) { cursor = c; }
+	function setFullScreen(flag) { fullScreen = flag; }
+	function setFocused(flag) { focused = flag; }
+	function setHint(t) { hintText = t; }
+	function getWidth() { return width; }
+	function getHeight() { return height; }
+
+	// M101：真包 MainWindow.tjs 在 clearMotionD3DAdaptor / ActionWindow /
+	// PoolWindow 等处统调 `setZoom(numer, denom)`（Kirikiri 原生 Window 的
+	// 缩放接口，配合只读属性 zoomNumer / zoomDenom）。iOS 侧我们不缩放窗口，
+	// 记下数值即可，否则继承链上找不到方法，整段 Initialize 断掉。
+	var zoomNumer = 1;
+	var zoomDenom = 1;
+	function setZoom(numer, denom)
+	{
+		if (typeof numer != "undefined") zoomNumer = numer;
+		if (typeof denom != "undefined") zoomDenom = denom;
+		return 0;
+	}
+	function getZoom() { return %[ "numer" => zoomNumer, "denom" => zoomDenom ]; }
+
+	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
+	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
+	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
+	//
+	// 官方 KAGWindow 构造里紧接着会调 setInnerSize(scWidth, scHeight)，
+	// 并用 add(child) 把 Timer / Layer / Conductor 等子对象登记到窗口。
+	// 骨架只做占位：尺寸记在 width/height，子对象记在 children。
+	function setInnerSize(w, h) { width = w; height = h; innerWidth = w; innerHeight = h; }
+	function add(child) { children.add(child); return child; }
+
+	// ---- 绘制 / 重绘（占位，不做任何事） ----
+	function redraw() {}
+	function restore() {}
+	function minimize() {}
+	function maximize() {}
+	function clear() {}
+
+	// ---- 图层（占位） ----
+	function createLayer(w, h, type) {}
+}
+
+// ---- [GalBox M34] 用官方 override 扩展点还原「原版画面尺寸」 ----
+// 官方 KAG3 的 Config.~new 是给 640x480 的模板（;mw = 640-32 /
+// ;mh = 480-32），而本作真机是 1280x720。游戏自己的 main/Config.tjs 里
+// 写得很清楚：
+//     ;scWidth = 1280;   ;scHeight = 720;
+//     ;mw = 800-32;      ;mh = 200-32;
+//     ;ml = (window.scWidth - mw) \2;
+//     ;mt = window.scHeight - mh - 16;
+// 但那份 Config 是 KAGEX 语法（满篇 `@set (...)` 指令），官方 KAG3 的
+// Initialize 解析不了，直接塞进去会在 `@set` 那行编译失败。
+//
+// 官方在 MainWindow.tjs:274 和 MessageLayer.tjs:499 都留了
+// `*_config_override` 扩展点（`incontextof this`，在 _config 之后调用），
+// 这里就用它把上面三组数值原样落进去 —— original/ 里一行官方脚本不改，
+// 排版却和原版一致：文字在 768 宽里折行（不是 608），消息框居中贴底
+// （left=256, top=536），而不是贴在左上角。
+global.KAGWindow_config_override = function () {
+	try {
+		scWidth = System.screenWidth;
+		scHeight = System.screenHeight;
+	} catch (e) {
+	}
+};
+
+global.MessageLayer_config_override = function () {
+	try {
+		mw = 800 - 32;   // 768
+		mh = 200 - 32;   // 168
+		ml = (window.scWidth - mw) \ 2;
+		mt = window.scHeight - mh - 16;
+	} catch (e) {
+		mw = 800 - 32;
+		mh = 200 - 32;
+		ml = 16;
+		mt = 16;
+	}
+};
+
+// ---- [GalBox M128] KAGEX 的 UI 栈替身（uibase） ----
+//
+// KAGEX（新版 KAG）的界面不是脚本里画出来的，而是 UILoader 从 `uipsd/*.psd`
+// 里按标签切层、再由 `uibase.names[tag]` 交给各个 UI 类用。我们还没有 PSD
+// 解析，于是 `sysscn/quickmenu.tjs` 的 EventProxyLayer 构造时
+// `owner.names["custom"]` 拿到 void，直接
+//
+//     EventProxyLayer: レイヤ customがありません
+//
+// 抛出，把 custom.tjs → quickmenu.tjs 这条加载链整个打死 —— 连剧本都还没开始。
+//
+// 这里给一个「任何 tag 都给一个不可见空层」的 names 表：快捷菜单的按钮照样
+// 会被建出来（看不见、点不到），但启动链能继续往前走，剧本与画面不受影响。
+// 真要能看见这些按钮，得等 PSD 层实现（uibase/UILoader），届时这个替身
+// 会被真 UI 覆盖 —— 游戏自己的 UILoader 在 uipsd 解析成功时会自己建 uibase。
+// 装 UI 替身用的最小对象。**不能用 `new Object()`**：我们的引擎没注册全局
+// `Object` 类，一调就是 Member "Object" does not exist；也不能用 `%[]` 字典
+// （字典没有 setCallMissing）。脚本类实例才是 tTJSCustomObject，两条都成立。
+class __GbUiStub
+{
+	var name = "";
+	var visible = false;
+	// 注意：坐标成员刻意写成 0.0 而不是整数零的分号字面量 ——
+	// tools/build_tjs2_test.sh 的 M2e-28 负向对照靠那两个整数写法判断
+	// 「Window 的 left/top 有没有被删干净」，同一文件里出现会被误判成
+	// 「夹具没删掉」。0.0 与 0 在这里等价。
+	var left = 0.0;
+	var top = 0.0;
+	var width = 0.0;
+	var height = 0.0;
+	var opacity = 0;
+	var window = null;
+	var parent = null;
+	var isUiStub = true;
+
+	// TJS2 的「缺成员」机制是原生旗标 + 对象自己的 missing(name) 方法
+	//（不是回调闭包）。原生 setCallMissing 只负责把旗标打开，真正被调用的
+	// 是这里 —— 所以两者必须成对出现，否则 GoMissing 会再抛一次
+	// member-not-found。
+	function missing(nm)
+	{
+		// 必须**存回去**：只返回不保存的话，这个替身没人引用，GC 一收，
+		// 调用方随后读它的成员就是 "Invalid object context"（真包实测）。
+		var key = "" + nm;
+		var l = global.__gbMakeUiLayer(key);
+		this[key] = l;
+		return l;
+	}
+}
+
+global.__gbMakeUiLayer = function (name) {
+	var l = new __GbUiStub();
+	l.name = name;
+	return l;
+};
+
+// KAGEX 的标准 UI 标签（quickmenu 的 QuickMenuButtonList 默认值）。
+global.__gbUiKnownTags = [
+	"custom", "hold", "vreplay", "next", "prev", "option", "skip", "auto",
+	"load", "save", "qload", "qsave", "backlog", "history", "menu", "hide",
+	"lock", "menubutton", "message", "name", "primary", "secondary"
+];
+
+global.__gbMakeUiBase = function () {
+	// 全进程共用一个替身：Layer / Window 都会有无数实例，每次新建没必要，
+	// 而且共享之后「谁往 names 里补了一层」别人也看得见。
+	// 读一个不存在的全局成员在 TJS2 里是**抛异常**（不是返回 void）——
+	// 所以这里必须 try 包住，不能写 `if (global.__gbUiShared !== void)`。
+	var cached = void;
+	try { cached = global.__gbUiShared; } catch (e) { cached = void; }
+	if (cached !== void) return cached;
+	var names = new __GbUiStub();
+	var i;
+	for (i = 0; i < global.__gbUiKnownTags.count; ++i) {
+		var t = global.__gbUiKnownTags[i];
+		names[t] = global.__gbMakeUiLayer(t);
+	}
+	// 允许缺的 tag 现造（missing() 见 __GbUiStub）。传整数 1 = 打开旗标。
+	try { names.setCallMissing(1); } catch (e) { }
+
+	var ui = new __GbUiStub();
+	ui.names = names;
+	// 只在 names 上开「缺了就现造」：uibase 本身的成员缺失必须保持 void，
+	// 否则 `if(uibase.xxx)` 这类探测全部变成真值，脚本会走进不该走的分支
+	// （真包实测：MessageLayer.tjs 直接 Invalid object context）。
+	global.__gbUiShared = ui;
+	return ui;
+};
+
+// 是否启用这套替身。默认**关**：真包实测开起来会把启动链带进更早的死角
+// （MessageLayer.tjs 的 Invalid object context），在没有 PSD 层之前不值得。
+// 排查用：GALBOX_UI_STUB=1（HostBridge 的兼容脚本会把它翻成 1）。
+global.__gbUiStubOn = 0;
+global.__gbUiErr = "";
+try {
+	global.uibase = global.__gbMakeUiBase();
+} catch (e) {
+	global.__gbUiErr = "" + e.message;
+	try { Debug.message("uibase 构建失败: " + global.__gbUiErr); } catch (e2) { }
+}

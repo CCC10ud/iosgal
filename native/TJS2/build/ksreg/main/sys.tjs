@@ -1,0 +1,2 @@
+global.__reg2 = 0;
+kag.tagHandlers["mytag2"] = function(elm) { global.__reg2 = 9; return 0; };

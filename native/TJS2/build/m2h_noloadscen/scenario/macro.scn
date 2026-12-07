@@ -1,0 +1,5 @@
+@macro name=pair
+[ch text="A"][l]
+@endmacro
+@pair
+@pair

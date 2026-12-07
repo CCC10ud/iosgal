@@ -397,10 +397,16 @@ class Layer
 		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
 		// 不这样做，quickmenu 的构造器第一句就是
 		// `EventProxyLayer: レイヤ customがありません`。
-		try {
-			uibase = global.__gbMakeUiBase();
-			names = uibase.names;
-		} catch (e) {
+		// 读不存在的全局成员会抛，必须 try 包住（Layer 骨架可能单独被加载，
+		// 那时 GalBoxWindow.tjs 里的 __gbUiStubOn 根本不存在 —— M2f 夹具就是）。
+		var gbUiStubOn = 0;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
+		if (gbUiStubOn) {
+			try {
+				uibase = global.__gbMakeUiBase();
+				names = uibase.names;
+			} catch (e) {
+			}
 		}
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。

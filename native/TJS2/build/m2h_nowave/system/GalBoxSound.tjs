@@ -1,0 +1,89 @@
+// GalBoxSound.tjs — GalBox 自写的 `MIDISoundBuffer` 骨架（**非官方**，Milestone 2e-25）
+//
+// 官方 `MIDISoundBuffer` 是 kirikiri2/src/core/sound/MidiSoundBuffer.cpp 里的
+// **原生类**（绑死 Windows MIDI API）。KAG 的音频脚本 `BGM.tjs` 第 114 行：
+//
+//   class KAGMIDISoundBuffer extends MIDISoundBuffer, KAGSoundBuffer
+//
+// 没有 MIDISoundBuffer，BGM.tjs 的类定义链就断在这 —— M2e-24 补上
+// cursorX/cursorY 后，run 44216212216 实测的阻塞点正是
+// `Member "MIDISoundBuffer" does not exist` @ BGM.tjs:114。
+// 这是启动链**首次跳出 Layer/Window 视觉领域**，进入音频类领域。
+//
+// 与 GalBoxWindow.tjs 同理：这是**过渡骨架**，只让类名可解析（global 上有
+// 类对象）、基类构造可调用，把下一批缺口（fade / stop / status / midiOut 等
+// 成员，见 BGM.tjs:65/74/77/87/287 对 sbclass 的调用）逼出来。
+// 它**不发声、不碰 MIDI 设备**。WaveSoundBuffer / CDDASoundBuffer 同族类
+// 等 BGM/SE 执行路径实测需要时再补（一个里程碑跨一个停点）。
+
+// M2E25_BEGIN —— NOMIDI 负向对照按**文件级**删除（同 M2e-7/11/12 模式）：
+// 整个 GalBoxSound.tjs 不放进夹具，必须复现 MIDISoundBuffer@BGM.tjs:114。
+class MIDISoundBuffer
+{
+	var owner;
+	// M2E29A_BEGIN —— NOPAUSED 负向对照按此标记整段删除
+	// 官方 SoundBufferIntf 的**暂停位** paused（bool）。真实使用点在
+	// BGM.tjs:585 `dic.paused = buf1.paused;`（store() 存状态）与
+	// BGM.tjs:309 `buf.paused = paused;`（playBuffer）—— 注意这是对
+	// **类实例**的属性访问，缺了就抛 MemberNotFound（与 M2e-28 发现的
+	// `this.xxx` 代理返回 void 不同）、链路真实停止。
+	var paused = false;
+	// M2E29A_END
+	// M2E66_BEGIN —— MIDI 缓冲的收尾面
+	// `BGM.changeDevice("Wave")` 先 freeBuffers()（`invalidate buf1`），
+	// 而 invalidate 要求对象上有 finalize —— MIDI 骨架缺它时实测报
+	// `Member "finalize" does not exist`，切设备整条失败。
+	// GalBox 只支持 Wave；这里补齐收尾/停止面，让切设备这条路能走完。
+	var __storage = "";
+	var __playing = "";
+	var __loop = false;
+	var __volume = 0;
+	var __samplePos = 0;
+	property looping
+	{
+		getter { return __loop; }
+		setter(v) { __loop = v ? true : false; }
+	}
+	property volume
+	{
+		getter { return __volume; }
+		setter(v) { __volume = v; }
+	}
+	property samplePosition
+	{
+		getter { return __samplePos; }
+		setter(v) { __samplePos = v; }
+	}
+	function open(storage) { __storage = (storage === void) ? "" : "" + storage; return 1; }
+	function play() { __playing = __storage; }
+	function stop() { __playing = ""; }
+	function stopFade() {}
+	function finalize() {}
+	// M2E66_END
+
+	function MIDISoundBuffer(o)
+	{
+		owner = o;
+	}
+}
+// M2E25_END
+
+
+// PhaseVocoder —— Kirikiri 的变速变调处理器（原生插件 audio）。
+// 真包 WaveSoundBuffer 构造里 `new PhaseVocoder()` 拿它做语音变速，
+// 我们不处理音频，给个能 new、能 process 的空壳即可，避免构造链断掉。
+class PhaseVocoder
+{
+	var pitch = 1.0;
+	var frequency = 1.0;
+	var speed = 1.0;
+	var fillMode = 0;
+	var windowSize = 1024;
+	var overSampling = 24;
+	function PhaseVocoder() {}
+	function process(dest, src, start, count) { return 0; }
+	function clear() {}
+	function setPitch(v) { pitch = v; return 0; }
+	function setFrequency(v) { frequency = v; return 0; }
+	function setSpeed(v) { speed = v; return 0; }
+}

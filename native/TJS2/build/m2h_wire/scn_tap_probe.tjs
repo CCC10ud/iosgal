@@ -1,0 +1,22 @@
+global.__galboxAutoLoad = 1;
+Scripts.execStorage("startup.tjs");
+global.__scnExc = "";
+try { kag.process("scenario/start.ks"); }
+catch(e0) { global.__scnExc = "" + e0.message; }
+try { GalBoxVisual.seekScnCursor(100); } catch(eSk) {}
+global.__svC1 = GalBoxVisual.scnSegCursor();
+global.__svOk = GalBoxVisual.saveScnProgress();
+global.__svC2 = GalBoxVisual.scnSegCursor();
+global.__ldRet = GalBoxVisual.loadScnProgress();
+global.__svC3 = GalBoxVisual.scnSegCursor();
+global.__hasSv = GalBoxVisual.hasScnSave();
+global.__slotOk = 0;
+try { GalBoxVisual.saveScnProgress(2); } catch(eSl0) {}
+global.__slotHas = GalBoxVisual.hasScnSave(2);
+global.__slotRet = GalBoxVisual.loadScnProgress(2);
+global.__slotCur = GalBoxVisual.scnSegCursor();
+if(global.__slotHas == 1 && global.__slotRet == global.__svC1 && global.__slotCur == global.__svC1) global.__slotOk = 1;
+global.__tcRet = 0;
+global.__tcErr = "";
+try { global.__tcRet = kag.mainConductor._titleContinue(); }
+catch(eTC) { global.__tcErr = "" + eTC.message; }

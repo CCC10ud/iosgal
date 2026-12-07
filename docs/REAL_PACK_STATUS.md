@@ -132,3 +132,23 @@ GALBOX_REALPACK=/tmp/slice GALBOX_BUNDLE=/tmp/slice \
 建出真的快捷菜单；M128 保证的是「UI 缺了也不闪退、不静默死」，以及后续真 UI
 落地时不用再动这条链。下一个真正提分母的方向是两个：做 PSD 层，或先扩
 KAG3 / KAGEX-无 UI 时代的包。
+
+### M128 补记：替身默认关闭的原因（实测）
+
+把 `uibase` 替身接进 `Layer` / `Window` 之后，真包的链路**没有变好，反而更早死**：
+
+- 开替身：`scriptsRead 211 → 124`，停在 `MessageLayer.tjs:1` 的
+  `Invalid object context`（替身对象被 GC 收掉 / 被当成真层用，都属于这一类）
+- 关替身（默认）：回到 `quickmenu.tjs:1` 的 `EventProxyLayer: レイヤ customがありません`，
+  由 M128 的降级策略接住，继续往后跑
+
+所以替身做成**开关**：`GALBOX_UI_STUB=1` 才打开（`global.__gbUiStubOn`），
+默认 0。留着它是因为下一步真做 PSD 层时，这套「tag → 不可见层」的骨架正好是
+接的地方；现在打开只会把问题推到更晦涩的地方。
+
+顺带记两条 TJS2 语义坑（都踩过）：
+
+- **读一个不存在的全局成员是抛异常，不是返回 void** —— 所以
+  `if (global.__gbUiShared !== void)` 这种写法本身就会抛；必须 `try` 包住。
+- `setCallMissing` 在这个引擎里是「打开 missing 旗标」，真正的兜底是对象自己的
+  `function missing(name)`；只调前者不写后者，缺成员时还会再抛一层。

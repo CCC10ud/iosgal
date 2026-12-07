@@ -1,0 +1,2 @@
+global.__galboxAutoLoad = 1;
+Scripts.execStorage("startup.tjs");

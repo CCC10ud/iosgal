@@ -4895,6 +4895,12 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 " \"setSpeed\" => function(v) { return 0; } ] ]; } catch(e) {}\n");
             try {
                 engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
+                // M128：KAGEX 的 uibase 替身默认关闭（见 GalBoxWindow.tjs 里
+                // __gbUiStubOn 的说明）。排查 UI 链时用 GALBOX_UI_STUB=1 打开。
+                if (std::getenv("GALBOX_UI_STUB")) {
+                    engine->ExecScript(TJS_W("global.__gbUiStubOn = 1;"), NULL, NULL,
+                                       TJS_W("GalBoxUiStubOn"), 0);
+                }
                 if (std::getenv("GALBOX_OP_RING")) {
                     try {
                         tTJSVariant v;

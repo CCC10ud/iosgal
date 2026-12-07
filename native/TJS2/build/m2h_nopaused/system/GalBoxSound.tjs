@@ -1,0 +1,197 @@
+// GalBoxSound.tjs — GalBox 自写的 `MIDISoundBuffer` 骨架（**非官方**，Milestone 2e-25）
+//
+// 官方 `MIDISoundBuffer` 是 kirikiri2/src/core/sound/MidiSoundBuffer.cpp 里的
+// **原生类**（绑死 Windows MIDI API）。KAG 的音频脚本 `BGM.tjs` 第 114 行：
+//
+//   class KAGMIDISoundBuffer extends MIDISoundBuffer, KAGSoundBuffer
+//
+// 没有 MIDISoundBuffer，BGM.tjs 的类定义链就断在这 —— M2e-24 补上
+// cursorX/cursorY 后，run 44216212216 实测的阻塞点正是
+// `Member "MIDISoundBuffer" does not exist` @ BGM.tjs:114。
+// 这是启动链**首次跳出 Layer/Window 视觉领域**，进入音频类领域。
+//
+// 与 GalBoxWindow.tjs 同理：这是**过渡骨架**，只让类名可解析（global 上有
+// 类对象）、基类构造可调用，把下一批缺口（fade / stop / status / midiOut 等
+// 成员，见 BGM.tjs:65/74/77/87/287 对 sbclass 的调用）逼出来。
+// 它**不发声、不碰 MIDI 设备**。WaveSoundBuffer / CDDASoundBuffer 同族类
+// 等 BGM/SE 执行路径实测需要时再补（一个里程碑跨一个停点）。
+
+// M2E25_BEGIN —— NOMIDI 负向对照按**文件级**删除（同 M2e-7/11/12 模式）：
+// 整个 GalBoxSound.tjs 不放进夹具，必须复现 MIDISoundBuffer@BGM.tjs:114。
+class MIDISoundBuffer
+{
+	var owner;
+	// M2E66_BEGIN —— MIDI 缓冲的收尾面
+	// `BGM.changeDevice("Wave")` 先 freeBuffers()（`invalidate buf1`），
+	// 而 invalidate 要求对象上有 finalize —— MIDI 骨架缺它时实测报
+	// `Member "finalize" does not exist`，切设备整条失败。
+	// GalBox 只支持 Wave；这里补齐收尾/停止面，让切设备这条路能走完。
+	var __storage = "";
+	var __playing = "";
+	var __loop = false;
+	var __volume = 0;
+	var __samplePos = 0;
+	property looping
+	{
+		getter { return __loop; }
+		setter(v) { __loop = v ? true : false; }
+	}
+	property volume
+	{
+		getter { return __volume; }
+		setter(v) { __volume = v; }
+	}
+	property samplePosition
+	{
+		getter { return __samplePos; }
+		setter(v) { __samplePos = v; }
+	}
+	function open(storage) { __storage = (storage === void) ? "" : "" + storage; return 1; }
+	function play() { __playing = __storage; }
+	function stop() { __playing = ""; }
+	function stopFade() {}
+	function finalize() {}
+	// M2E66_END
+
+	function MIDISoundBuffer(o)
+	{
+		owner = o;
+	}
+}
+// M2E25_END
+
+// M2E26_BEGIN —— NOWAVE 负向对照按此标记整段删除
+// 官方 WaveSoundBuffer 是 kirikiri2/src/core/sound/WaveSoundBuffer.cpp 里的
+// 原生类（WAV/OGG 解码 + 播放，绑死 Windows 音频 API）。两处用名：
+//   SE.tjs:4   `class SESoundBuffer extends WaveSoundBuffer`（效果音基类）
+//   BGM.tjs:95 `class KAGWaveSoundBuffer extends WaveSoundBuffer, KAGSoundBuffer`
+//   SE.tjs:19  `super.WaveSoundBuffer(owner);`（super 链调基类构造）
+// M2e-25 补上 MIDISoundBuffer 后启动链停在 SE.tjs:4。
+//
+// 同 MIDISoundBuffer：过渡骨架，只让类名可解析 + 构造可调；
+// play / stop / status / volume / fade 等成员等实测停点再补。
+class WaveSoundBuffer
+{
+	var owner;
+	// M2E30_BEGIN —— NOPAN 负向对照按此标记整段删除
+	// 官方 SE.tjs:213-223 定义了 `property pan`（setter 写 super.pan = x*1000，
+	// getter 读 super.pan \ 1000）—— 即**基类** WaveSoundBuffer 上要有 pan，
+	// 单位 1/1000（-1000 左 / 0 中 / 1000 右）。A 场景实测停点：
+	// `Member "pan" does not exist @ SE.tjs:221`。
+	//
+	// ⚠️ 必须用 **property** 而不是 var（run 44319521519 实测）：
+	// 光写 `var pan = 0;` 时 `super.pan` 仍然解析不到（本引擎的 super 代理
+	// 只走类对象上的访问器/方法，不暴露实例字段），A 照样停在 221。
+	// 改成 var 存储 + property 访问器后 super 链才能读到。
+	// 只给 Wave 一份：MIDI 侧目前无证据（BGM 用 audioBalance），等实测再补。
+	var panValue = 0;
+	property pan
+	{
+		getter { return panValue; }
+		setter(v) { panValue = v; }
+	}
+	// M2E30_END
+	// M2E65_BEGIN —— BGM/SE 生命周期面
+	// 官方 BGM.playBuffer（BGM.tjs:233）与 SE.play（SE.tjs:31）会对缓冲区调
+	// open(storage) / play() / stop() / looping / volume / paused / labels /
+	// samplePosition / stopFade；缺一个就在 try 里被吞成
+	// `BGM の停止に失敗しました : Member "stop" does not exist`（本地实测）。
+	// 骨架不真出声（音频后端留给后续接入），但必须把**状态**收下来：
+	// playingStorage 让上层能断言「这条 bgm/se 真的走到了播放」。
+	var __storage = "";
+	var __playing = "";
+	var __openCalls = 0;
+	var __playCalls = 0;
+	var __stopCalls = 0;
+	var __loop = false;
+	var __volume = 0;
+	var __samplePos = 0;
+	var labels = %[];
+	// M98: 官方 WaveSoundBuffer.status —— BGM.tjs:88 读 sbclass.status 做状态机。
+	// 我们不真出声，但状态必须对：没打开就 stop，打开且播放中就 play。
+	property status
+	{
+		getter
+		{
+			if (__playing == "") return "stop";
+			return paused ? "pause" : "play";
+		}
+	}
+
+	property playingStorage
+	{
+		getter { return __playing; }
+	}
+	property looping
+	{
+		getter { return __loop; }
+		setter(v) { __loop = v ? true : false; }
+	}
+	property volume
+	{
+		getter { return __volume; }
+		setter(v) { __volume = v; }
+	}
+	property samplePosition
+	{
+		getter { return __samplePos; }
+		setter(v) { __samplePos = v; }
+	}
+	property storageName
+	{
+		getter { return __storage; }
+	}
+	function open(storage)
+	{
+		__storage = (storage === void) ? "" : "" + storage;
+		__openCalls++;
+		return 1;
+	}
+	// M12：出声。官方 SE.tjs/BGM.tjs 都是 open(storage) → play()，所以把
+	// GalBoxSound.play 挂在 play() 上就够：宿主按 storage 前缀分到 playse /
+	// playbgm / playvoice，平台侧进的是 KAG 那条链同一个混音器。
+	// 平台没有音频层时（Linux 自测）宿主只记数，不抛。
+	function play()
+	{
+		__playing = __storage;
+		__playCalls++;
+		try { GalBoxSound.play(__storage, __volume, __loop ? 1 : 0); } catch(e) {}
+	}
+	function stop()
+	{
+		__playing = "";
+		__stopCalls++;
+		try { GalBoxSound.stop(__storage); } catch(e) {}
+	}
+	function stopFade() {}
+	function fade(to, time, wait = true) { __volume = to; }
+	function onFadeCompleted() {}
+	function onStatusChanged() {}
+	function finalize() {}
+	// M2E65_END
+
+	function WaveSoundBuffer(o)
+	{
+		owner = o;
+	}
+}
+// M2E26_END
+
+// PhaseVocoder —— Kirikiri 的变速变调处理器（原生插件 audio）。
+// 真包 WaveSoundBuffer 构造里 `new PhaseVocoder()` 拿它做语音变速，
+// 我们不处理音频，给个能 new、能 process 的空壳即可，避免构造链断掉。
+class PhaseVocoder
+{
+	var pitch = 1.0;
+	var frequency = 1.0;
+	var speed = 1.0;
+	var fillMode = 0;
+	var windowSize = 1024;
+	var overSampling = 24;
+	function PhaseVocoder() {}
+	function process(dest, src, start, count) { return 0; }
+	function clear() {}
+	function setPitch(v) { pitch = v; return 0; }
+	function setFrequency(v) { frequency = v; return 0; }
+	function setSpeed(v) { speed = v; return 0; }
+}

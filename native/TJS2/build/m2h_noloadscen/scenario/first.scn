@@ -1,0 +1,4 @@
+; コメント行
+@bg storage="bg01" time=100
+*start
+ゆず「おはよう」[l][r]

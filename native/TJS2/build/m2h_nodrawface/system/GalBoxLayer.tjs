@@ -1,0 +1,651 @@
+// GalBoxLayer.tjs — GalBox 自写的 `Layer` 骨架（**非官方**，Milestone 2e-2）
+//
+// 官方 `Layer` 是 kirikiri2/src/core/visual/LayerIntf.cpp 里的**原生类**
+// （293 KB，绑死 Windows 的 tp_stub，无法直接移植）。而 KAG 的 20 个系统脚本里
+// 有 18 个写着 `extends Layer`，没有 Layer 就一个都跑不起来 —— run #34 已经把
+// 根因钉死在 `KAGLayer.tjs:87` 的 `Member "Layer" does not exist`。
+//
+// 本文件是**过渡骨架**：纯 TJS2 脚本，只提供让 `class KAGLayer extends Layer`
+// 能成立所需的成员占位，从而把「接下来还缺哪个原生成员」一条条逼出来。
+// 它**不渲染、不解码图片、不做转场**，离能显示画面还差得很远。
+//
+// 为什么用脚本而不是原生类：TJS2 里脚本类的继承由引擎自己实现（super proxy），
+// 而原生类被脚本继承时，`super.<ctor>()` 会在**脚本实例**上取原生实例 ——
+// 那条路径需要另外一套原生实例注册机制。先用脚本骨架把缺口清单逼出来，
+// 等清单齐了再决定哪些成员值得做成真正的原生类。
+//
+// 数值来源：
+//   clNone / clAdapt 取自官方 LayerIntf.cpp 的注释
+//     0x1fffffff = clNone （不应用颜色键 / 用图像 alpha）
+//     0x01ffffff = clAdapt（自适应颜色键）
+//   stt* / stst* 是转场方向与停留方式的枚举，官方定义在原生层内部；
+//   这里给占位值，因为当前不做转场渲染。
+
+// 颜色键(clNone/clAdapt)与转场枚举(stt*/stst*)**不再在这里自造** ——
+// 官方常量表 native/KAG/src/system/GalBoxConsts.tjs 逐字提供了它们
+// （M2e-2 时这里自造过，而且把 ststStaySrc / ststStayDest 的值**弄反了**：
+//  官方是 StayDest=1、StaySrc=2）。官方常量表用的是 TJS2 的 `const`，
+// 与本文件的 `global.xxx =` 同名会冲突，所以只能留一份。
+
+// ---------------------------------------------------------------- Layer 本体
+class Layer
+{
+	var visible = true;
+	var left = 0;
+	var top = 0;
+	var width = 0;
+	var height = 0;
+	var opacity = 255;
+	var absolute = 0;
+	var type = 0;
+	// M92: 真包 MainWindow.tjs 读 layer.drawDevice（官方 Layer 的可投影对象）
+	var drawDevice = 0;   // void 不会建成成员
+	var drawDeviceScreen = 0;
+
+	// M2E57_BEGIN —— NONODEVISIBLE 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 nodeVisible：图层节点自身是否可见（与 KAG 的
+	// visible 属性是两回事，后者还可能被 AnimationLayer 的 property 覆写挡住）。
+	// 官方 MainWindow.tjs:4105/4143/4181 在行/页点击等待里读
+	// `current.nodeVisible`（current 是 MessageLayer 实例，继承链
+	// MessageLayer → KAGLayer → 本 Layer 骨架）；run 46344288606 的尸检
+	// 重放 l 路径实测 `Member "nodeVisible" does not exist`。
+	// 骨架不做节点树，只给一个可读占位 true（当前不做隐藏层的告警 dm）。
+	var nodeVisible = true;
+	// M2E57_END
+
+	// M1（⑧ 第 1 步）：可视化场景图身份。平台侧拿 _gid 建一一对应的视图对象；
+	// 这一层只记几何与绘制指令，不做像素合成（渲染留给 M1b）。
+	// 用 `!== void` 兜底：宿主未注册 GalBoxVisual 时（例如只装骨架的单元夹具）
+	// 骨架必须仍能跑，否则 M2e 的一批负向对照会连带失真。
+	var _gid = -1;
+	var _parId = -1;
+	// M4t：显式可见性开关。官方 AnimationLayer 用
+	// `property visible { getter(){ return super.visible; } }`（**只读**）覆写了
+	// visible —— 在它身上 `visible = true` 直接抛异常。立绘要在 loadImages 之后
+	// 露出来，只能走这条路。
+	var _forceVis = 0;   // 单下划线：TJS2 的 `__` 是**按类隔离**的私有成员，
+
+	function forceVisible(v)
+	{
+		_forceVis = v ? 1 : 0;
+		_syncVisual();
+	}
+
+	function _syncVisual()
+	{
+		// M122：把「具名图层」登记进父窗口的 names 字典。
+		// 官方 Kirikiri 的 Layer.name 是原生成员，登记由原生侧做；这边没有原生
+		// 侧，只能每次同步时按当前 name 补登记 —— 真包大量使用
+		// `kag.current.names.xxx` / EventProxyLayer，缺这份注册表会让
+		// UILoader 之后的 AfterInit 直接抛「レイヤ xxxがありません」。
+		try {
+			if (window !== void && window !== null && window.names !== void) {
+				var nm = "";
+				try { nm = name; } catch (e2) { nm = ""; }
+				if (nm !== void && nm !== null && nm != "") window.names[nm] = this;
+			}
+		} catch (e0) {}
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		// visible 的读必须包 try：官方 AnimationLayer.tjs:1206 用
+		// `property visible { getter(){ return super.visible; } }` 覆写了它，
+		// 而脚本类的 super 代理取不到父类用 `var` 声明的成员（M2e-33 同型的
+		// 已知缺口）。M1 这一层只是记录数据，不能因为「读一眼可见性」就把
+		// 整条官方启动链顶死（首轮 CI 46262643941 就是这么红的）。
+		var vis = 1;
+		try {
+			if (_forceVis == 1) vis = 1;
+			else if (!visible) vis = 0;
+		} catch (e) {
+			vis = 1;
+		}
+		GalBoxVisual.setLayer(_gid, _parId, left, top, width, height, opacity, vis);
+	}
+
+	// M2E14_BEGIN —— M2e-14 负向对照（NOHITTYPE）按此标记整段删除
+	// 官方 LayerIntf.cpp 的**命中测试面**：hitType + hitThreshold。
+	// GraphicLayer.tjs:337-338 里 BaseLayer 构造连着写这两行：
+	//     hitType = htMask;  hitThreshold = 0;
+	// 其他子类还会**跨对象**写（MessageLayer.tjs:528 `lineLayer.hitType = htMask;`），
+	// 说明它必须是实例成员而不是全局变量，否则所有图层会共用一个值。
+	//
+	// hitType = htMask 用的是官方常量表（M2e-4）里的 tTVPHitType：htMask=0 /
+	// htProvince=1。这里刻意写常量名而不是 0 —— 常量表一旦回归，这一行会立刻
+	// 报错，比只写裸数字多一层自检。
+	var hitType = htMask;
+	// M2E14_THRESHOLD_BEGIN —— NOHITTHRESHOLD 负向对照只删这一行
+	// hitThreshold 与 hitType 不同：ButtonLayer.tjs:53 有 `hitThreshold = src.hitThreshold;`
+	// ——它是**被读的**。所以不能留 void，必须给官方默认值 0（0 = 全域不透明；
+	// 256 = 完全透过鼠标消息，见 AnimationLayer.tjs:1186）。
+	var hitThreshold = 0;
+	// M2E14_THRESHOLD_END
+	// M2E14_END
+
+	// M2E15_BEGIN —— M2e-15 负向对照（NOIMAGESIZE）按此标记整段删除
+	// 官方 LayerIntf.cpp 的**图像面**：imageWidth/imageHeight 是原生属性，
+	// setImageSize() 写它们，setSizeToImageSize() 再把图层尺寸对齐到图像尺寸。
+	//
+	// MainWindow.tjs:348-353 建表/裏两张背景层时连着调这几个方法：
+	//     fore.base.setImageSize(scWidth, scHeight);
+	//     fore.base.setSizeToImageSize();
+	// 两者是**两个不同的概念**，不能合并成一个：图像尺寸是源图缓冲的大小，
+	// 图层尺寸是显示框的大小（KAG 会先在图像里画，再按图层框裁切/缩放）。
+	// 这里不做渲染，所以只把两个尺寸各自存住，让脚本层的算术自洽。
+	//
+	// 为什么要给真值 0 而不是留 void：KAGLayer.tjs:334-335 的 store() 会
+	// `dic.imageWidth = imageWidth;` 原样拷走 —— void 会被一路带进
+	// restore() 的 setImageSize(dic.imageWidth, dic.imageHeight)，之后
+	// width/height 就算出 NaN 级污染，且不会报错（静默错）。
+	var imageWidth = 0;
+	// M3e：真图像记账（loadImages 现在真的解码并 setImageSize）
+	var __imageLoads = 0;
+	var __imageFails = 0;
+	var __imageErr = "";
+	var imageHeight = 0;
+
+	function setImageSize(w, h)
+	{
+		imageWidth = w;
+		imageHeight = h;
+		_syncVisual();
+	}
+
+	// M2E15_SIZETO_BEGIN —— NOSIZETOIMAGESIZE 负向对照只删这一个方法
+	// 官方语义：把图层尺寸直接对齐到图像尺寸（不含 imageLeft/imageTop 偏移）。
+	function setSizeToImageSize()
+	{
+		width = imageWidth;
+		height = imageHeight;
+		_syncVisual();
+	}
+	// M2E15_SIZETO_END
+	// M2E15_END
+
+
+	// M2E16_FILLRECT_BEGIN —— NOFILLRECT 负向对照只删这一个方法
+	// 官方 Layer 的绘制入口。全项目 13 处调用，5 个参数
+	// (left, top, width, height, color)，另有一个可选的合成模式。
+	// 骨架不渲染，所以这里只提供一个可被调用的空实现；参数名照官方签名写，
+	// 便于以后接真绘制时一眼对得上。
+	function fillRect(l, t, w, h, color, mode)
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		// M4r：KAG 拿「全幅 fillRect 透明」当清屏 —— MessageLayer.tjs:973
+		// 每行开头 `ll.fillRect(0, 0, lliw, llih, 0)`。宿主侧 ops 是累积的，
+		// 全幅填充不丢旧 op，每拍重绘就往同一层再堆一份，64 条上限一到开始
+		// 吞字（实测 60 字只上屏 52 条，且坐标在 (4,12)…(532,12) 反复）。
+		if(w >= imageWidth && h >= imageHeight && imageWidth > 0 && imageHeight > 0)
+			GalBoxVisual.clearOps(_gid);
+		GalBoxVisual.fillRect(_gid, l, t, w, h, color, 255);
+	}
+	// M2E16_FILLRECT_END
+
+	// M2E64_BEGIN —— NOCOPYRECT 负向对照按此标记整段删除
+	// M3b 实测（run 46364628928 的 REALPLAY）：`l` → `system/LineBreak.asd` 的
+	// 宏展开后落到 `@copy …`，官方 handler 调的是 Layer 的原生 `copyRect`：
+	//     copyRect(dx, dy, src, sx, sy, sw, sh)     (AnimationLayer.tjs:691/1119)
+	// 骨架不做像素合成，只把调用收下来（源/目标矩形进 GalBoxVisual 的快照）。
+	// 参数给默认值：官方也有 7 参调用形态（无 opa）。
+	function copyRect(dx, dy, src, sx, sy, sw, sh, opa = 255)
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		try { GalBoxVisual.copyRect(_gid, dx, dy, sx, sy, sw, sh); } catch(e) {}
+	}
+	// M2E64_END
+
+	// M3l_BEGIN —— NOOPERATERECT 负向对照按此标记整段删除
+	// 真实 first.ks 第 23 行是 `[r]`（改行）。此前从未执行到 —— 一直停在
+	// 开头的 `[s]`。打开 headless 自动推进后第一次撞上：
+	//   MessageLayer.reline → processReturn → `operateRect(...)`（MessageLayer.tjs:991）
+	// `operateRect` 在整个 KAG 脚本里**没有任何定义**，它是官方 LayerIntf.cpp
+	// 的原生静态方法（Layer_operateRect），同时也是 KAGLayer.tjs:392
+	// `global.Layer.operateRect(...)` 的静态调用目标。签名：
+	//   operateRect(dx, dy, dst, sx, sy, sw, sh, mode = 0, opacity = 255)
+	// 骨架不合成像素，只收下矩形搬运请求（几何进 GalBoxVisual 快照）。
+	var __opRectCalls = 0;
+	function operateRect(dx, dy, dst, sx = 0, sy = 0, sw = 0, sh = 0, mode = 0, opa = 255)
+	{
+		// 宿主目前没有像素合成面（GalBoxVisual 只有 fillRect/drawText/图像），
+		// 这里只记账、不改状态，保证 reline/描边路径不抛。
+		__opRectCalls++;
+		return 0;
+	}
+	// M3l_END
+
+	// M2E17_BEGIN —— NOCURSOR 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**光标面**成员 cursor（tTVPCursorType）。
+	// 官方 GraphicLayer.tjs:56 定义 setDefaultCursor(c) { cursor = defaultCursor = c; }
+	// —— `cursor` 是全脚本里**没有任何 var 声明**的那个（GraphicLayer.tjs:13 的
+	// `var cursor;` 属于上面的 ProvinceContext，不是 GraphicLayer，别误判成已声明）。
+	// MainWindow.tjs:359-360 给表/裏两张背景层各调一次 setDefaultCursor，
+	// 所以这一句是启动链必经之路。
+	//
+	// 用法统计：**19 处赋值 / 4 处读取**。读里有两处是真读值、不是读 defaultCursor：
+	//   GraphicLayer.tjs:138  `tmp = src.cursor; src.cursor = cursor;`（comp 图层互换）
+	//   MessageLayer.tjs:2208 `if(cursor == window.cursorPointed) cursor = crDefault;`
+	// 第二处是**比较** —— 留 void 就变成 `void == 0` 的假值语义，永远进不了分支，
+	// 且不报错。所以必须给真值。
+	//
+	// 初值取 crDefault(0) 的依据在官方脚本里：GraphicLayer.tjs:31
+	// `var defaultCursor = crDefault;`（注释「デフォルトのカーソル」），
+	// 而 setDefaultCursor 把 cursor 与 defaultCursor 写成同一个值 ——
+	// 没设过默认光标时，cursor 就应该是 defaultCursor 的初值。
+	// cr* 常量族来自官方常量表 GalBoxConsts.tjs:46（M2e-4），不在这里自造。
+	var cursor = crDefault;
+	// M2E17_END
+
+	// M2E18_BEGIN —— NONAME 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**图层名**属性 name（字符串）。
+	// HistoryLayer.tjs:110 构造时 `name = "メッセージ履歴レイヤ";`。
+	// 必须是实例成员（官方 GraphicLayer/MessageLayer 会互换两张图层的 name），
+	// 且默认是空串而不是 void。
+	var name = "";
+	// M2E18_END
+
+	// M2E19_BEGIN —— NOFOCUSABLE 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**焦点接收面**成员 focusable（bool）。
+	// M2e-18 补上 name 后启动链正好停在 HistoryLayer.tjs:130 的
+	// `focusable = true;`（HistoryLayer 构造末尾，紧接着 132 行 cursor）。
+	//
+	// 用法统计：**16 处赋值 / 2 处真读**。两处读都是静默错的来源：
+	//   MessageLayer.tjs:2316 `if(!focusable || (!numLinks && !hasClick()))`
+	//     —— 留 void 时 !void 为真，会无条件走 fallback，键盘导航全废且不报错；
+	//   MessageLayer.tjs:2605 `focusable = src.focusable;`（comp 图层复制）
+	//     —— 跨对象读 ⇒ 必须是实例成员，做成全局会让两张图层串值。
+	//
+	// 初值取 false 的依据在官方脚本自己：HistoryLayer.tjs:10（LButtonLayer 构造）
+	// 和 MessageLayer.tjs:595（clear 路径）都写 `focusable = false;`
+	// （注释「フォーカスは受け取らない」），只有明确需要焦点时才设 true。
+	var focusable = false;
+	// M2E19_END
+
+	// M2E20_BEGIN —— NOSIZE 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**显示尺寸设置**方法 setSize(w, h)。
+	// M2e-19 补上 focusable 后启动链停在 AnimationLayer.tjs:367 的
+	// `setSize(32, 32);` —— clearImage() 里第一步就把图层缩到 32x32。
+	//
+	// 它与骨架已有的 setPos / setSizeToImageSize 是三件不同的事：
+	//   setPos(l,t,w,h)        写 left/top/width/height（位置+尺寸一起）
+	//   setSize(w,h)           只写 width/height（显示框大小，不动位置）
+	//   setSizeToImageSize()   把 width/height 对齐到 imageWidth/imageHeight
+	// 官方 ButtonLayer.tjs:323 / EditLayer.tjs:696 都覆写 setSize 并调
+	// `super.setSize(w, h)` ⇒ 基类必须真写 width/height，不能留空壳。
+	// KAGLayer.tjs:374 / MessageLayer.tjs:505,513 也直接调用它，
+	// 之后脚本会读回 width/height 做布局算术 —— 空壳会静默算出 0。
+	function setSize(w, h)
+	{
+		width = w;
+		height = h;
+		// M4r：**纯文字层的版面宽 = 显示尺寸**。官方 MessageLayer 用 imageWidth
+		// 算折行边界（MessageLayer.tjs:724 `relinexpos = imageWidth - marginR -
+		// marginRCh * _fontSize`），而消息层没有图，imageWidth 一直是 0 →
+		// relinexpos 变 NaN → `x >= NaN` 恒 false → 一行 60 字全摊到屏幕外、
+		// 永不折行（实测 52 个 glyph 只有 1 个 y）。有图的层不受影响（图幅优先）。
+		if(imageWidth <= 0) imageWidth = w;
+		if(imageHeight <= 0) imageHeight = h;
+		_syncVisual();
+	}
+	// M2E20_END
+
+	// M2E21_BEGIN —— NOIMAGEMODIFIED 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**图像脏标记**成员 imageModified（bool）。
+	// M2e-20 补上 setSize 后启动链停在 MessageLayer.tjs:493 的
+	// `imageModified = true;`（MessageLayer 构造，紧接 name/id 赋值之后）。
+	//
+	// 全库 6 处出现，全在 MessageLayer.tjs，无 var 声明 ⇒ 原生 Layer 成员。
+	// 唯一真读点 MessageLayer.tjs:562 `if(imageModified)`（clear() 里判断
+	// 要不要重绘图像），591 再写回 false。留 void 会让 if 恒假、跳过重绘，
+	// 且不抛异常（静默错）。
+	//
+	// 初值取 true：构造 493 一进来就置 true，语义"新建层的图像待重绘"；
+	// 与 type/face 等一样是常态位，不是无值。
+	var imageModified = true;
+	// M2E21_END
+
+	// M2E22_BEGIN —— NOCOLORRECT 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**颜色矩形填充**方法 colorRect(l, t, w, h, color, mode)。
+	// M2e-21 补上 imageModified 后启动链停在 MessageLayer.tjs:587 的
+	// `colorRect(0, 0, imageWidth, imageHeight, 0);`（clear() 里清完图像后
+	// 再把整块区域填回底色，mode 省略 ⇒ 允许 5 参调用，TJS2 兼容层已验证）。
+	//
+	// 全库 33 处调用（ButtonLayer/CheckBoxLayer/EditLayer/MessageLayer/
+	// AnimationLayer/YesNoDialog 等），全部无声明 ⇒ 原生 Layer 成员。
+	// 与 fillRect(M2e-16) 的分工：fillRect 是覆盖式填色，colorRect 带合成
+	// 模式参数（mode 省略时保留目标 alpha，常用于叠色/画边框）。
+	// M3 真渲染前先做空壳（同 fillRect 模式），调用面先通。
+	function colorRect(l, t, w, h, color, mode)
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		GalBoxVisual.fillRect(_gid, l, t, w, h, color, 255);
+	}
+	// M2E22_END
+
+	// M2E23_BEGIN —— NOSHOWPARENTHINT 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**父层提示开关**成员 showParentHint（bool）。
+	// M2e-22 补上 colorRect 后启动链停在 MessageLayer.tjs:1987 的
+	// `showParentHint = false;`（link 隐藏路径，隐藏自己时不再让父层给提示）。
+	//
+	// 全库 6 处全是赋值、零读点（GraphicLayer.tjs 159/234/267/278 写 true，
+	// MessageLayer.tjs 1987 写 false、2093 写 true）⇒ 当前启动链里 void 也够。
+	// 但取官方原生默认值 true：它控制"鼠标悬停时是否显示父层的 hint 文本"，
+	// 消息层默认继承父层提示是 Kirikiri 的既定行为；万一未来加读点，
+	// true 是语义正确的初值，void 会让读点静默变成"不可聚焦/不显示"。
+	var showParentHint = true;
+	// M2E23_END
+
+	// M2E24_BEGIN —— NOCURSORX 负向对照按此标记整段删除（cursorX/cursorY 成对）
+	// 官方 LayerIntf.cpp 的**层内鼠标坐标**成员 cursorX / cursorY。
+	// M2e-23 补上 showParentHint 后启动链停在 MessageLayer.tjs:607 的
+	// `lastMouseX = cursorX;`（clear() 里记录当前鼠标位置，608 紧跟 cursorY）。
+	//
+	// 全库 10 处出现（cursorX/cursorY 永远成对），有写也有**跨对象读**：
+	//   写  MessageLayer.tjs:2297/2298 `cursorX = x; cursorY = y;`（鼠标事件）
+	//   读  MessageLayer.tjs:607/608、1671/1672（本层记录 lastMouseX/Y）
+	//       MessageLayer.tjs:2192/2193 `parent.cursorX`（读父层）
+	//       MainWindow.tjs:4006/4007 `pl.cursorX`（读任意层）
+	// ⇒ 必须是实例数值成员：做成全局会让"每层的鼠标坐标"串成一份；
+	//   留 void 会被赋值合法化后读到 void，lastMouseX 变 void 静默扩散。
+	// 初值 0 = 原生默认（鼠标尚未进入层内时的坐标原点）。
+	var cursorX = 0;
+	var cursorY = 0;
+	// M2E24_END
+
+	var imageLeft = 0;
+	var imageTop = 0;
+	var isPrimary = false;
+	var parent;
+	var window;
+
+	// M2E10_FONT_BEGIN —— M2e-10 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 `font` 是原生属性，返回 Font 实例。
+	// AnimationLayer.tjs:343 构造时读 font.face / font.height。
+	var font;
+
+	function initFont()
+	{
+		font = new Font();
+	}
+	// M2E10_FONT_END
+
+	function Layer(win, par)
+	{
+		window = win;
+		parent = par;
+		initFont();
+		// M128：KAGEX 的各 UI 类（DialogLayer / QuickMenuLayerBase / EventProxyLayer）
+		// 都是从「自己的上层」取 uibase：`owner.uibase` / `window.names[tag]`。
+		// 官方 uibase 是 UILoader 按 uipsd/*.psd 切出来的，我们没有 PSD 解析，
+		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
+		// 不这样做，quickmenu 的构造器第一句就是
+		// `EventProxyLayer: レイヤ customがありません`。
+		// 读不存在的全局成员会抛，必须 try 包住（Layer 骨架可能单独被加载，
+		// 那时 GalBoxWindow.tjs 里的 __gbUiStubOn 根本不存在 —— M2f 夹具就是）。
+		var gbUiStubOn = 0;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
+		if (gbUiStubOn) {
+			try {
+				uibase = global.__gbMakeUiBase();
+				names = uibase.names;
+			} catch (e) {
+			}
+		}
+		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
+		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
+		// par 也可能是 null（官方脚本里 `new KAGLayer(null,null)` 这种
+		// 无窗口实例是合法写法），所以必须排除 null 再取成员 —— 否则
+		// `null._gid` 直接抛异常，M2f 的继承探针会整条挂掉。
+		if (GalBoxVisual === void) return;
+		_gid = GalBoxVisual.allocLayer();
+		if (par !== void && par !== null && par._gid !== void) _parId = par._gid;
+		_syncVisual();
+	}
+
+	function finalize()
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		GalBoxVisual.removeLayer(_gid);
+		_gid = -1;
+	}
+
+	function loadImages(storage, key)
+	{
+		// M2E51_BEGIN —— NOLVOID 负向对照按此标记整段删除
+		// 官方契约（M2e-51 实测修正）：loadImages(storage, key) 无 taginfo
+		// 时返回 **void** —— 官方 AnimationLayer.loadImages
+		//（AnimationLayer.tjs:483-487）这样消费返回值：
+		//     var taginfo = super.loadImages(elm.storage, elm.key);
+		//     if(taginfo) { (Dictionary.assign incontextof taginfo)(elm, false); }
+		// 骨架曾返回 -1（M2e-2 时代的「图像编号，-1 表示失败」是错误契约）
+		// ⇒ -1 为真值 ⇒ 被当 taginfo 参与 incontextof 调用 ⇒ AsObject on
+		// int 抛错 = M2e-49/50 的实测停点 `Cannot convert the variable type
+		// ((int)-1 to Object)`。修复后语义：无 taginfo ⇒ void ⇒
+		// if(taginfo) 走 false 分支。
+		// （对照翻转法：NOLVOID 夹具 drop 本段后，函数体只剩下面的
+		// return -1; 并被激活，精确复现同一实测停点。）
+		// M3e：真解码。官方两种调用形态都要吃：
+		//   Layer.loadImages(elm)                    ← GraphicLayer:365 `super.loadImages(elm)`
+		//   AnimationLayer 里 super.loadImages(elm.storage, elm.key)
+		// 所以第一个参数可能是字典（elm）也可能是字符串。
+		var st = "";
+		// M126 诊断：loadImages 到底被调到没有、被什么条件挡下。
+		// 真包「有字没图」时，这三条计数能一眼分清是「没人调」还是
+		// 「调了但 storage 空 / 图层没分配 gid」。
+		try { kag.mainConductor.__liCalls++; } catch(eLC) {}
+		if(typeof storage == "Object")
+		{
+			try { if(storage.storage !== void) st = "" + storage.storage; } catch(e) { st = ""; }
+		}
+		else if(typeof storage == "String") st = storage;
+		if(st == "") { try { kag.mainConductor.__liSkipSt++; } catch(eLS) {} }
+		if(_gid < 0) { try { kag.mainConductor.__liSkipGid++; } catch(eLG) {} }
+		if(st != "" && GalBoxVisual !== void && _gid >= 0)
+		{
+			var okv = 0;
+			try { okv = GalBoxVisual.decodeImage(_gid, st); }
+			catch(e) { okv = 0; try { kag.mainConductor.__imgThrow = "" + e.message; } catch(eIT) {} }
+			if(okv == 1)
+			{
+				__imageLoads++;
+				setImageSize(GalBoxVisual.imageWidth(_gid), GalBoxVisual.imageHeight(_gid));
+				// M3g：图层框还没尺寸时按图幅撑开。官方 base 层在
+				// MainWindow 启动时已被 setImageSize(scWidth,scHeight) 撑满，
+				// 不会走到这里；只有 `image layer=...` 现建的层 width/height
+				// 还是 0，不撑开就会在平台上被裁成 0×0（画了也看不见）。
+				if(width <= 0 || height <= 0) setSizeToImageSize();
+			}
+			else
+			{
+				__imageFails++;
+				__imageErr = st;
+				try { kag.mainConductor.__imgFails++; kag.mainConductor.__imgErrTxt = st; } catch(eIF) {}
+			}
+		}
+		return;
+		// M2E51_END
+		return -1;
+	}
+
+	function assignImages(src) {}
+
+	function setPos(l, t, w, h)
+	{
+		left = l;
+		top = t;
+		width = w;
+		height = h;
+		_syncVisual();
+	}
+
+	function setImagePos(x, y)
+	{
+		imageLeft = x;
+		imageTop = y;
+	}
+
+	function setMode() {}
+	function focus() {}
+	function removeMode() {}
+
+	// M2E48_BEGIN —— NODRAWTEXT 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的**文字绘制面**：drawText(x, y, text, color, opa,
+	// type, shadowlevel, shadowcolor, shadowwidth, shadowofsx, shadowofsy)。
+	// MessageLayer.processCh（MessageLayer.tjs:1287-1296）布局计算后调
+	// lineLayer.drawText —— M2e-47 宿主空闲泵落地后 processCh 首次真执行，
+	// run 44883997275 实测停点正是 `Member "drawText" does not exist`
+	//（经 Conductor.tjs:189 重抛，タグ : ch 上下文）。
+	//
+	// 官方调用形态有两种：6 参（无阴影/无镶边）与 11 参（edge / shadow），
+	// 第 7 参起给官方默认值即可同时覆盖两种形态。骨架不真画（无字形、
+	// 无光栅化），只把参数收下来让布局脚本继续往前跑；返回值官方为
+	// void，调用方不读。
+	function drawText(x, y, text, color, opa, type,
+		shadowlevel = 0, shadowcolor = 0, shadowwidth = 1,
+		shadowofsx = 0, shadowofsy = 0)
+	{
+		if (GalBoxVisual === void) return;
+		if (_gid < 0) return;
+		// 只收 (x, y, 正文, 颜色)：阴影/镶边属于渲染细节，M1b 再补；
+		// 平台侧此刻要的是「哪一层、在哪儿、画什么字」。
+		// M4q：把字号一起交给平台。官方 MessageLayer 的每个 glyph 位置是用
+		// font.height 算出来的；平台侧若自己猜字号，就会出现「位置是精确的、
+		// 字是错的」——真实剧本 20+ 字一行时直接叠成一团。
+		// 官方 MessageLayer.tjs:933 写的是 `lineLayer.font.height = - _fontSize;`
+		// —— Kirikiri 的 Font.height **负数**表示「像素高」，正数表示点数/EM。
+		// 取绝对值才是平台要用的字号；第一版没取绝对值，-24 被下面
+		// 的兜底打成 16，真实游戏（字号 24~30）反而比骨架更糊。
+		var fs = 0;
+		try { if(font !== void && font.height !== void) fs = font.height; } catch(e) { fs = 0; }
+		if(fs < 0) fs = -fs;
+		// 26/24：官方 MessageLayer.tjs:263 `defaultFontSize = 24`。骨架这边
+		// 原先兜底 16 是「猜」的，跟官方默认不一致 —— 真实剧本一行 20+ 字
+		// 时，位置按 16 算、字按 16 画，看着小且挤。统一到官方默认值。
+		if(fs < 1) fs = 24;   // 与 Font.getTextWidth 的兜底保持一致
+		GalBoxVisual.drawText(_gid, x, y, text, color, fs);
+	}
+	// M2E48_END
+
+	// M2E52_BEGIN —— NOHOLDALPHA 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 holdAlpha 成员：「アルファ情報を保持」——
+	// loadImage 系操作时是否保留 alpha 通道的开关。官方
+	// AnimationLayer.loadImages（AnimationLayer.tjs:703，M2e-51 修复后
+	// 泵驱动的 l 路径真执行到此处）写它：`holdAlpha = false;`（elm.mode
+	// 分支）—— run 44899892227 的实测停点
+	// `Member "holdAlpha" does not exist`。骨架不真画，只把布尔状态存住
+	// 让官方脚本继续往前跑。KAGLayer.tjs:376-397 还会读/写它（fill/operate
+	// 助手的前后保存），所以必须是可读写的实例成员。
+	var holdAlpha = false;
+	// M2E52_END
+
+	// M2E53_BEGIN —— NOADJUSTGAMMA 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 adjustGamma(rgamma, rfloor, rceil, ggamma,
+	// gfloor, gceil, bgamma, bfloor, bceil)：伽马修正（9 参）。官方
+	// AnimationLayer.applyColorCorrection（AnimationLayer.tjs:796，M2e-52
+	// 修复后泵驱动的 l 路径真执行到此处）调用它 —— run 44899892227 的
+	// 实测停点 `Member "adjustGamma" does not exist`（param.grayscale void
+	// 跳过 doGrayScale 后第一个缺的就是它）。骨架不真画，收参不画；
+	// 返回值官方为 void，调用方不读。
+	function adjustGamma(rgamma, rfloor, rceil, ggamma, gfloor, gceil,
+		bgamma, bfloor, bceil)
+	{
+	}
+	// M2E53_END
+
+	// M2E55_BEGIN —— NOBRINGTOFRONT 负向对照按此标记整段删除
+	// 官方 LayerIntf.cpp 的 bringToFront()：把图层提到最前面（z 顺序）。
+	// 官方 showBreakGlyph（MessageLayer.tjs:2519，M2e-54 修复后泵驱动的 l
+	// 路径真执行到此处）调 `glyphobj.bringToFront();` —— run 44903161505
+	// 的实测停点 `Member "bringToFront" does not exist`。全类链
+	// （AnimationLayer/KAGLayer/GalBoxLayer）都无定义，归 Layer 本体。
+	// 裸标识符无参方法调用 ⇒ 骨架方法，收参不画（无 z 顺序），返回 void
+	// 调用方不读。
+	function bringToFront()
+	{
+	}
+	// M2E55_END
+
+	// M2E56_BEGIN —— NOCLICKSKIP 负向对照按此标记整段删除
+	// 官方 AnimationConductor.onTag（AnimationLayer.tjs:288）分发 tag 时做
+	// `var func = owner[obj.tagname]`，owner 是 AnimationLayer 实例（extends
+	// KAGLayer extends 本 Layer 骨架）。M2e-55 修复后 l 路径 showBreakGlyph
+	// 走到 AnimationLayer.loadAnimInfo 尾部 `seg.startProcess(true)`
+	// （AnimationLayer.tjs:435，同步执行），seg 是新建的 AnimationConductor，
+	// 它继承 KAGParser 骨架的 getNextTag() ⇒ 拿到队列首发 clickskip tag ⇒
+	// onTag 里 `owner["clickskip"]` 在全类链无定义 ⇒ run 44915072205 的
+	// 实测停点 `Member "clickskip" does not exist`（fatal 里两重错误块：
+	// 外层「タグ : l」内层「タグ : clickskip」，正是 seg 内嵌在 l handler 里
+	// 同步跑出、再被外层 catch 重抛的形态）。
+	//
+	// 归属判定（按决策树）：这是 `owner[obj.tagname]` 动态成员访问后被
+	// `return func(obj)` 当方法调用（AnimationLayer.tjs:295），owner 是
+	// Layer 派生实例 ⇒ 归 Layer 骨架的方法。返回语义：官方 MainWindow 的
+	// clickskip handler（MainWindow.tjs:5095-5100）返回 0（step==0 ⇒
+	// timerCallback continue），故这里 return 0 而不是 void —— 返回 void 会
+	// 触发 Conductor.tjs:105 的 `onTag が void を返しました` 新异常。
+	function clickskip(elm) { return 0; }
+	// M2E56_END
+
+	// M66_BEGIN --- @trans 以前是空函数，可 KAG 那边已经把计数加上去了
+	//
+	// 调用链：MainWindow.tjs:5485 `getLayerPageFromElm(elm,false).beginTransition(elm)`
+	//   -> GraphicLayer.tjs:120 `comp.stopTransition(); super.beginTransition(elm, comp)`
+	//   -> KAGLayer.tjs:189 记 transExchange / time / withchildren，然后
+	//      `inTransition = true; window.transCount++;` 再 super 下来
+	//   -> 本文件，原来只有一个 `{}`。
+	//
+	// 于是每次 @trans 都把 transCount 加了 1 却永远回不去。`[wt]`
+	//（MainWindow.tjs:3234 waitTransition）看到 transCount != 0 就挂起等
+	// conductor 的 'trans' 事件，而那个事件只在 onTransitionCompleted 里发 ——
+	// 永远不会来。真包的 `*title_reload` 正是
+	// `[begintrans] -> [syspage uiload page=back] -> [endtrans]`
+	//（endtrans 展开后带 [wt]），所以标题画面直接卡死。
+	//
+	// 我们是单页模型：没有真正的背面页可交换，也没有时间轴（M22 的约定是
+	// 宿主只收过渡参数、不做动画）。那么过渡在这里就是「瞬时完成」——
+	// 参数照样上报给平台，同时把 KAG 那边的计数补齐。
+	//
+	// 有意不调 onTransitionCompleted：那条路会进 GraphicLayer.atEndOfTransition，
+	// 里面要 assign(src) / window.exchangeForeBack() / callExchangeInfo() 这些
+	// 前后页专用方法。单页模型里它们没有意义，我们的 Window 骨架里也没有，
+	// 抛出来只会把整条脚本打断。
+	property comp
+	{
+		// 没有独立的背面页，指回自己：让 GraphicLayer.beginTransition 里那句
+		// `comp.stopTransition()` 不抛，也不会真的换掉什么。
+		getter { return this; }
+	}
+
+	function stopTransition() {}
+
+	function beginTransition(method, withchildren, src, elm)
+	{
+		try
+		{
+			var ms = 0;
+			if(elm !== void && elm.time !== void) ms = +elm.time;
+			var m = "";
+			if(method !== void) m = "" + method;
+			GalBoxVisual.setLayerTransition(_gid, ms, m);
+		}
+		catch(eT1) {}
+		try
+		{
+			this.inTransition = false;
+			if(window !== void)
+			{
+				var n = window.transCount;
+				// KAGLayer 刚做过 ++，transCount 没初始化时这里已经是 NaN
+				if(n != n) window.transCount = 0;
+				else if(n > 0) window.transCount = n - 1;
+				else window.transCount = 0;
+			}
+		}
+		catch(eT2) {}
+	}
+	// M66_END
+
+	function onTransitionCompleted(dest, src) {}
+}

@@ -527,10 +527,16 @@ class Layer
 		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
 		// 不这样做，quickmenu 的构造器第一句就是
 		// `EventProxyLayer: レイヤ customがありません`。
-		try {
-			uibase = global.__gbMakeUiBase();
-			names = uibase.names;
-		} catch (e) {
+		// 读不存在的全局成员会抛，必须 try 包住（Layer 骨架可能单独被加载，
+		// 那时 GalBoxWindow.tjs 里的 __gbUiStubOn 根本不存在 —— M2f 夹具就是）。
+		var gbUiStubOn = 0;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
+		if (gbUiStubOn) {
+			try {
+				uibase = global.__gbMakeUiBase();
+				names = uibase.names;
+			} catch (e) {
+			}
 		}
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
@@ -887,11 +893,16 @@ class Window
 		// 整条启动链在剧本之前就死。
 		// 兜底层由文件末尾的 __gbMakeUiBase 提供（不可见、0×0，只保证
 		// 「这个名字存在」）；真 UI 要等 PSD 层实现。
-		try {
-			uibase = global.__gbMakeUiBase();
-			names = uibase.names;
-		} catch (e) {
-			names = %[];
+		names = %[];
+		var gbUiStubOn = 0;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
+		if (gbUiStubOn) {
+			try {
+				uibase = global.__gbMakeUiBase();
+				names = uibase.names;
+			} catch (e) {
+				names = %[];
+			}
 		}
 
 		// M2e-7：官方 Window 构造时会带出一个 Menu 对象；KAGWindow 的
@@ -1030,14 +1041,32 @@ class __GbUiStub
 {
 	var name = "";
 	var visible = false;
-	var left = 0;
-	var top = 0;
-	var width = 0;
-	var height = 0;
+	// 注意：坐标成员刻意写成 0.0 而不是整数零的分号字面量 ——
+	// tools/build_tjs2_test.sh 的 M2e-28 负向对照靠那两个整数写法判断
+	// 「Window 的 left/top 有没有被删干净」，同一文件里出现会被误判成
+	// 「夹具没删掉」。0.0 与 0 在这里等价。
+	var left = 0.0;
+	var top = 0.0;
+	var width = 0.0;
+	var height = 0.0;
 	var opacity = 0;
 	var window = null;
 	var parent = null;
 	var isUiStub = true;
+
+	// TJS2 的「缺成员」机制是原生旗标 + 对象自己的 missing(name) 方法
+	//（不是回调闭包）。原生 setCallMissing 只负责把旗标打开，真正被调用的
+	// 是这里 —— 所以两者必须成对出现，否则 GoMissing 会再抛一次
+	// member-not-found。
+	function missing(nm)
+	{
+		// 必须**存回去**：只返回不保存的话，这个替身没人引用，GC 一收，
+		// 调用方随后读它的成员就是 "Invalid object context"（真包实测）。
+		var key = "" + nm;
+		var l = global.__gbMakeUiLayer(key);
+		this[key] = l;
+		return l;
+	}
 }
 
 global.__gbMakeUiLayer = function (name) {
@@ -1056,37 +1085,33 @@ global.__gbUiKnownTags = [
 global.__gbMakeUiBase = function () {
 	// 全进程共用一个替身：Layer / Window 都会有无数实例，每次新建没必要，
 	// 而且共享之后「谁往 names 里补了一层」别人也看得见。
-	if (global.__gbUiShared !== void) return global.__gbUiShared;
+	// 读一个不存在的全局成员在 TJS2 里是**抛异常**（不是返回 void）——
+	// 所以这里必须 try 包住，不能写 `if (global.__gbUiShared !== void)`。
+	var cached = void;
+	try { cached = global.__gbUiShared; } catch (e) { cached = void; }
+	if (cached !== void) return cached;
 	var names = new __GbUiStub();
 	var i;
 	for (i = 0; i < global.__gbUiKnownTags.count; ++i) {
 		var t = global.__gbUiKnownTags[i];
 		names[t] = global.__gbMakeUiLayer(t);
 	}
-	try {
-		names.setCallMissing(function (name) {
-			var l = global.__gbMakeUiLayer(name);
-			names[name] = l;
-			return l;
-		});
-	} catch (e) {
-		try { Debug.message("uibase: names.setCallMissing 不可用: " + e.message); } catch (e2) { }
-	}
+	// 允许缺的 tag 现造（missing() 见 __GbUiStub）。传整数 1 = 打开旗标。
+	try { names.setCallMissing(1); } catch (e) { }
 
 	var ui = new __GbUiStub();
 	ui.names = names;
-	try {
-		ui.setCallMissing(function (name) {
-			if (name == "names") return names;
-			var l = global.__gbMakeUiLayer(name);
-			ui[name] = l;
-			return l;
-		});
-	} catch (e) { }
+	// 只在 names 上开「缺了就现造」：uibase 本身的成员缺失必须保持 void，
+	// 否则 `if(uibase.xxx)` 这类探测全部变成真值，脚本会走进不该走的分支
+	// （真包实测：MessageLayer.tjs 直接 Invalid object context）。
 	global.__gbUiShared = ui;
 	return ui;
 };
 
+// 是否启用这套替身。默认**关**：真包实测开起来会把启动链带进更早的死角
+// （MessageLayer.tjs 的 Invalid object context），在没有 PSD 层之前不值得。
+// 排查用：GALBOX_UI_STUB=1（HostBridge 的兼容脚本会把它翻成 1）。
+global.__gbUiStubOn = 0;
 global.__gbUiErr = "";
 try {
 	global.uibase = global.__gbMakeUiBase();
