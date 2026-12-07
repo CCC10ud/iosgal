@@ -391,6 +391,17 @@ class Layer
 		window = win;
 		parent = par;
 		initFont();
+		// M128：KAGEX 的各 UI 类（DialogLayer / QuickMenuLayerBase / EventProxyLayer）
+		// 都是从「自己的上层」取 uibase：`owner.uibase` / `window.names[tag]`。
+		// 官方 uibase 是 UILoader 按 uipsd/*.psd 切出来的，我们没有 PSD 解析，
+		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
+		// 不这样做，quickmenu 的构造器第一句就是
+		// `EventProxyLayer: レイヤ customがありません`。
+		try {
+			uibase = global.__gbMakeUiBase();
+			names = uibase.names;
+		} catch (e) {
+		}
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
 		// par 也可能是 null（官方脚本里 `new KAGLayer(null,null)` 这种

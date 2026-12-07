@@ -691,6 +691,85 @@ public:
     }
 };
 
+// ---- M128：KAGEX 的 UI 容错层 ----------------------------------------------
+//
+// 「千恋＊万花」这类 KAGEX（新版 KAG）作品把界面交给 `system/UILoader.tjs`：
+// 它从 `uipsd/*.psd`（PSD 源文件，靠 psd.dll 解析）里按标签切层，结果塞进
+// `uiload()` 返回对象的 `names` 字典，之后 `sysscn/quickmenu.tjs` 拿
+// `uibase.names[tag]` 建快捷菜单按钮。我们没有 PSD 解析，`names` 是空的，
+// 于是 quickmenu 的构造器直接
+//
+//     EventProxyLayer: レイヤ customがありません
+//
+// 抛出，`sysscn/react.tjs` 整条启动链被打死 —— 剧本一句都还没读。
+//
+// 取舍：给 `names` 装一个「取不到就现造一个不可见空层」的 call-missing。
+// 快捷菜单的按钮会被照常建出来（看不见、点不到），启动链能继续走到剧本。
+// 这不是长久的做法 —— 真 UI 要等 PSD 层（uibase/UILoader）实现，届时游戏
+// 自己会把 names 填满，这个兜底自然用不上。
+//
+// 为什么挂在「UILoader.tjs 执行完之后」：`uiload` 是它定义的全局函数，
+// 定义之前包装没有意义；而调用方（react.tjs）在这之后才跑。
+static void MaybeInstallUiTolerance(const ttstr &justExecuted) {
+    static bool installed = false;
+    if (installed || !gActiveEngine) return;
+    std::string n = WideToUtf8(justExecuted.c_str());
+    if (n.size() < 12) return;
+    if (n.compare(n.size() - 12, 12, "UILoader.tjs") != 0) return;
+
+    static const char *kPatch =
+        "global.__gbUiMakeLayer = function (tag) {\n"
+        "  var l = void;\n"
+        "  try { l = new Layer(global.window, null); } catch (e) { l = null; }\n"
+        "  if (l === null) { try { l = new Layer(null, null); } catch (e) { return void; } }\n"
+        "  try { l.name = tag; } catch (e) {}\n"
+        "  try { l.visible = false; } catch (e) {}\n"
+        "  try { l.left = 0; l.top = 0; l.width = 0; l.height = 0; } catch (e) {}\n"
+        "  try { l.opacity = 0; } catch (e) {}\n"
+        "  return l;\n"
+        "};\n"
+        "global.__gbUiTolerate = function (holder) {\n"
+        "  if (holder === void || holder === null) return holder;\n"
+        "  var names = void;\n"
+        "  try { names = holder.names; } catch (e) { return holder; }\n"
+        "  if (names === void || names === null) return holder;\n"
+        "  try {\n"
+        "    names.setCallMissing(function (tag) {\n"
+        "      var l = global.__gbUiMakeLayer(tag);\n"
+        "      if (l !== void) { try { names[tag] = l; } catch (e) {} }\n"
+        "      return l;\n"
+        "    });\n"
+        "  } catch (e) {}\n"
+        "  return holder;\n"
+        "};\n"
+        "global.__gbUiWrap = function (fname) {\n"
+        "  var f = void;\n"
+        "  try { f = global[fname]; } catch (e) { return; }\n"
+        // 注意：**不能**用 `typeof f != \"function\"` 判 —— 我们的 TJS2
+        // typeof 对函数也返回 \"Object\"，那样永远判不出函数，包装形同虚设
+        // （M128 第一次就踩了这个：日志显示 uiload 是 Object，于是直接 return）。
+        "  if (f === void || f === null) return;\n"
+        "  var orig = f;\n"
+        // 我们的 TJS2 没有 `arguments`（第一个版本就是死在
+        // `Member \"arguments\" does not exist`），只能把参数列出来转发。
+        "  global[fname] = function (a1,a2,a3,a4,a5,a6) {\n"
+        "    var r = orig(a1,a2,a3,a4,a5,a6);\n"
+        "    try { global.__gbUiTolerate(r); } catch (e) {}\n"
+        "    return r;\n"
+        "  };\n"
+        "};\n"
+        "global.__gbUiWrap(\"uiload\");\n"
+        "global.__gbUiWrap(\"uiloadSystem\");\n";
+    try {
+        ttstr code(kPatch);
+        gActiveEngine->ExecScript(code.c_str(), NULL, NULL, TJS_W("GalBoxUiTolerance"), 0);
+        installed = true;
+        std::fprintf(stderr, "[uiload] tolerance installed after %s\n", n.c_str());
+    } catch (...) {
+        std::fprintf(stderr, "[uiload] tolerance patch threw\n");
+    }
+}
+
 class tTJSNC_Scripts : public tTJSNativeClass {
 public:
     tTJSNC_Scripts() : tTJSNativeClass(TJS_W("Scripts")) {
@@ -923,6 +1002,9 @@ public:
                             gFatalLine = -1;
                             gFatalException.clear();
                             gLastScriptError.clear();
+                            // KAGEX 的 UI 链：UILoader.tjs 一跑完就给
+                            // `uiload` / `uiloadSystem` 套一层容错（见函数注释）。
+                            MaybeInstallUiTolerance(name);
                             return TJS_S_OK;
                         }
                     }
@@ -936,9 +1018,72 @@ public:
                              WideToUtf8(name.c_str()).c_str(),
                              gFatalMessage.c_str(), gFatalBlock.c_str(),
                              (long long)gFatalLine, gFatalException.c_str());
+                // M128：「UI 层缺失」不该杀死整个游戏。
+                //
+                // KAGEX 的启动链是 boot → Initialize → AfterInit → react.tjs，
+                // 后面每一层都是 `execStorage(下一层)`。react.tjs 里会先把快捷
+                // 菜单、存档 UI、CG 鉴赏这些 KAGEX 组件建起来，其中任何一句
+                // `EventProxyLayer: レイヤ xxxがありません`（UI 层来自 uipsd 的
+                // PSD，我们没有解析器）都会冒到最外层，于是**连剧本都读不到**
+                // 就弹「致命的なエラー」。
+                //
+                // 产品判断：这些是**可选 UI**，缺了不影响「看得见 / 有声音 /
+                // 点得动」的核心体验。所以对「UI 层缺失」这一类错误降级处理：
+                // 记一条 notice，把 execStorage 当成功返回，让启动链继续。
+                // 其他任何脚本错误仍然原样往上抛（不能掩盖真正的 bug）。
+                // 想要严格模式（排查用）设 GALBOX_STRICT_UI=1。
+                {
+                    bool uiOnly = gFatalMessage.find("レイヤ ") != std::string::npos &&
+                                  gFatalMessage.find("がありません") != std::string::npos;
+                    if (uiOnly && !std::getenv("GALBOX_STRICT_UI")) {
+                        static int uiDegraded = 0;
+                        ++uiDegraded;
+                        std::fprintf(stderr,
+                            "[execStorage] ui-degraded(%d) %s -> %s（UI 层缺失，按可选处理，继续）\n",
+                            uiDegraded, WideToUtf8(name.c_str()).c_str(),
+                            gFatalMessage.c_str());
+                        gFatalMessage.clear();
+                        gFatalBlock.clear();
+                        gFatalLine = -1;
+                        gFatalException.clear();
+                        gLastScriptError.clear();
+                        return TJS_S_OK;
+                    }
+                }
                 if (gLastScriptError.empty())
                     gLastScriptError = "exception in execStorage(" +
                                        WideToUtf8(name.c_str()) + ")";
+                // M128 诊断：KAGEX 的 UI 层到底挂在哪个对象上、里面有没有 tag。
+                if (std::getenv("GALBOX_UI_DBG") && gActiveEngine) {
+                    static const char *kProbe[] = {
+                        "typeof global.window",
+                        "typeof uibase",
+                        "typeof window",
+                        "typeof global.uibase",
+                        "typeof window.uibase",
+                        "typeof kag.window.uibase",
+                        "typeof uiload",
+                        "typeof uiloadSystem",
+                        "typeof global.__gbUiErr",
+                        "global.__gbUiErr",
+                        "typeof global.__gbMakeUiBase",
+                        "typeof global.__gbMakeUiLayer",
+                        "typeof Layer",
+                        "typeof global.kag",
+                        NULL};
+                    for (int i = 0; kProbe[i]; ++i) {
+                        tTJSVariant v;
+                        try {
+                            ttstr expr(kProbe[i]);
+                            gActiveEngine->EvalExpression(expr.c_str(), &v,
+                                                          NULL, TJS_W("uiProbe"), 0);
+                            std::fprintf(stderr, "[uidbg] %s => %ls\n", kProbe[i],
+                                         (const wchar_t *)v.GetString());
+                        } catch (...) {
+                            std::fprintf(stderr, "[uidbg] %s => THREW\n", kProbe[i]);
+                        }
+                    }
+                }
                 { std::fprintf(stderr, "[execStorage] fail name=%s reason=%s\n", nameU8.c_str(), gLastScriptError.c_str()); return TJS_E_FAIL; }
             }
             return TJS_S_OK;

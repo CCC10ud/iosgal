@@ -521,6 +521,17 @@ class Layer
 		window = win;
 		parent = par;
 		initFont();
+		// M128：KAGEX 的各 UI 类（DialogLayer / QuickMenuLayerBase / EventProxyLayer）
+		// 都是从「自己的上层」取 uibase：`owner.uibase` / `window.names[tag]`。
+		// 官方 uibase 是 UILoader 按 uipsd/*.psd 切出来的，我们没有 PSD 解析，
+		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
+		// 不这样做，quickmenu 的构造器第一句就是
+		// `EventProxyLayer: レイヤ customがありません`。
+		try {
+			uibase = global.__gbMakeUiBase();
+			names = uibase.names;
+		} catch (e) {
+		}
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
 		// par 也可能是 null（官方脚本里 `new KAGLayer(null,null)` 这种
@@ -833,6 +844,10 @@ class Window
 	var isValidFlag = true;
 	// M122：具名图层注册表（见构造函数里的说明）
 	var names;
+	// M128：KAGEX 的 UI 归档对象（UILoader 产出）。quickmenu 的第一句就是
+	// `new DialogLayer(this, uibase, "QuickMenu")`，而 uibase 来自
+	// `window.uibase` —— 少这个成员，退出码看似一样，但 UI 链永远建不起来。
+	var uibase;
 
 	// M2E8_STYLE_BEGIN —— M2e-8 负向对照夹具按这对标记整段删掉，用来证明
 	// 这三个成员确实是官方 MainWindow.tjs:313-320 所必需，不是摆设。
@@ -865,7 +880,19 @@ class Window
 		//  EventProxyLayer 都读它；main/yuzu_*.tjs 里 `kag.current.names.xxx`
 		//  满屏都是）。上层没这个字典 ⇒ EventProxyLayer 抛
 		//  「レイヤ customがありません」⇒ AfterInit/Initialize 全挂。
-		names = %[];
+		// M128：这里必须给**容错**的 names，不能是空 `%[]`。
+		// KAGEX 的 EventProxyLayer 读 `window.names[tag]`，tag 是 uipsd 里
+		// 切出来的层名（custom / save / load / …）。我们没有 PSD 解析，
+		// 空字典 ⇒ 立刻 "レイヤ customがありません" ⇒ quickmenu 建不出来，
+		// 整条启动链在剧本之前就死。
+		// 兜底层由文件末尾的 __gbMakeUiBase 提供（不可见、0×0，只保证
+		// 「这个名字存在」）；真 UI 要等 PSD 层实现。
+		try {
+			uibase = global.__gbMakeUiBase();
+			names = uibase.names;
+		} catch (e) {
+			names = %[];
+		}
 
 		// M2e-7：官方 Window 构造时会带出一个 Menu 对象；KAGWindow 的
 		// KAGWindow_createMenus() 直接写 `menu.add(...)`，不会自己 new Menu。
@@ -980,6 +1007,93 @@ global.MessageLayer_config_override = function () {
 		mt = 16;
 	}
 };
+
+// ---- [GalBox M128] KAGEX 的 UI 栈替身（uibase） ----
+//
+// KAGEX（新版 KAG）的界面不是脚本里画出来的，而是 UILoader 从 `uipsd/*.psd`
+// 里按标签切层、再由 `uibase.names[tag]` 交给各个 UI 类用。我们还没有 PSD
+// 解析，于是 `sysscn/quickmenu.tjs` 的 EventProxyLayer 构造时
+// `owner.names["custom"]` 拿到 void，直接
+//
+//     EventProxyLayer: レイヤ customがありません
+//
+// 抛出，把 custom.tjs → quickmenu.tjs 这条加载链整个打死 —— 连剧本都还没开始。
+//
+// 这里给一个「任何 tag 都给一个不可见空层」的 names 表：快捷菜单的按钮照样
+// 会被建出来（看不见、点不到），但启动链能继续往前走，剧本与画面不受影响。
+// 真要能看见这些按钮，得等 PSD 层实现（uibase/UILoader），届时这个替身
+// 会被真 UI 覆盖 —— 游戏自己的 UILoader 在 uipsd 解析成功时会自己建 uibase。
+// 装 UI 替身用的最小对象。**不能用 `new Object()`**：我们的引擎没注册全局
+// `Object` 类，一调就是 Member "Object" does not exist；也不能用 `%[]` 字典
+// （字典没有 setCallMissing）。脚本类实例才是 tTJSCustomObject，两条都成立。
+class __GbUiStub
+{
+	var name = "";
+	var visible = false;
+	var left = 0;
+	var top = 0;
+	var width = 0;
+	var height = 0;
+	var opacity = 0;
+	var window = null;
+	var parent = null;
+	var isUiStub = true;
+}
+
+global.__gbMakeUiLayer = function (name) {
+	var l = new __GbUiStub();
+	l.name = name;
+	return l;
+};
+
+// KAGEX 的标准 UI 标签（quickmenu 的 QuickMenuButtonList 默认值）。
+global.__gbUiKnownTags = [
+	"custom", "hold", "vreplay", "next", "prev", "option", "skip", "auto",
+	"load", "save", "qload", "qsave", "backlog", "history", "menu", "hide",
+	"lock", "menubutton", "message", "name", "primary", "secondary"
+];
+
+global.__gbMakeUiBase = function () {
+	// 全进程共用一个替身：Layer / Window 都会有无数实例，每次新建没必要，
+	// 而且共享之后「谁往 names 里补了一层」别人也看得见。
+	if (global.__gbUiShared !== void) return global.__gbUiShared;
+	var names = new __GbUiStub();
+	var i;
+	for (i = 0; i < global.__gbUiKnownTags.count; ++i) {
+		var t = global.__gbUiKnownTags[i];
+		names[t] = global.__gbMakeUiLayer(t);
+	}
+	try {
+		names.setCallMissing(function (name) {
+			var l = global.__gbMakeUiLayer(name);
+			names[name] = l;
+			return l;
+		});
+	} catch (e) {
+		try { Debug.message("uibase: names.setCallMissing 不可用: " + e.message); } catch (e2) { }
+	}
+
+	var ui = new __GbUiStub();
+	ui.names = names;
+	try {
+		ui.setCallMissing(function (name) {
+			if (name == "names") return names;
+			var l = global.__gbMakeUiLayer(name);
+			ui[name] = l;
+			return l;
+		});
+	} catch (e) { }
+	global.__gbUiShared = ui;
+	return ui;
+};
+
+global.__gbUiErr = "";
+try {
+	global.uibase = global.__gbMakeUiBase();
+} catch (e) {
+	global.__gbUiErr = "" + e.message;
+	try { Debug.message("uibase 构建失败: " + global.__gbUiErr); } catch (e2) { }
+}
 )GALBOXSHIM";
 
 static const char kShimSrc4[] = R"GALBOXSHIM(// GalBoxPad.tjs — GalBox 自写的 `Pad` 骨架（**非官方**，Milestone 2e-6）

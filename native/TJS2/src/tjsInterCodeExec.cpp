@@ -1099,13 +1099,16 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	// 超过上限就抛 TJS 异常，让脚本层的 try/catch 和我们的 execStorage
 	// 错误链接管：报错可以，闪退不行。
 	// 512 层：真包里正常嵌套（场景递归、事件回调）远到不了这个量级。
+	// 注意：g++ 不允许局部结构体里有 static 数据成员（CI 上就是这么红的：
+	//   error: static data member 'kLimit' not allowed in local struct），
+	// 所以上限做成函数内的 const，而不是结构体里的静态常量。
+	const int galboxDepthLimit = 512;
 	struct GalBoxDepthGuard {
 		static int &Depth() { return GalBoxExecDepthRef(); }
-		static const int kLimit = 512;
 		GalBoxDepthGuard() { ++Depth(); }
 		~GalBoxDepthGuard() { --Depth(); }
 	};
-	if(GalBoxDepthGuard::Depth() >= GalBoxDepthGuard::kLimit)
+	if(GalBoxDepthGuard::Depth() >= galboxDepthLimit)
 	{
 		TJS_eTJSError(TJS_W("stack overflow (TJS call depth exceeded 512)"));
 	}
