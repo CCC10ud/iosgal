@@ -1618,6 +1618,21 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		return TJS_S_OK;
 	}
 
+	extern const tjs_char *GalBoxCurCtx;   // 定义在 tjsInterCodeExec.cpp（TJS 命名空间内）
+	// M128 诊断（GALBOX_PROBE_NAMES=1）：谁在读 `.names`？
+	// `EventProxyLayer: レイヤ xxxがありません` 只在 `owner.names[tag]` 取不到时抛，
+	// 但 owner 是哪个对象、names 是哪一份字典，光看字节码看不出来。
+	static const bool s_probeNames = getenv("GALBOX_PROBE_NAMES") != NULL;
+	if(s_probeNames && membername && !TJS_strcmp(membername, TJS_W("names")))
+	{
+		char cn[128]; int k = 0;
+		const tjs_char *ctx = TJS::GalBoxCurCtx;
+		if(ctx) for(const tjs_char *q = ctx; *q && k < 120; ++q) cn[k++] = (*q < 128) ? (char)*q : '?';
+		cn[k] = 0;
+		std::fprintf(stderr, "[names] obj=%p ctx=%s has=%d stub=%d cls=%d\n",
+			(void *)this, cn[0] ? cn : "?", Find(membername, hint) ? 1 : 0,
+			Find(TJS_W("isUiStub"), NULL) ? 1 : 0, 0);
+	}
 	tTJSSymbolData * data = Find(membername, hint);
 	if(!data)
 	{
@@ -1753,6 +1768,17 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
 		return TJS_E_INVALIDTYPE;
 	}
 
+	static const bool s_probeNames = getenv("GALBOX_PROBE_NAMES") != NULL;
+	if(s_probeNames && membername && !TJS_strcmp(membername, TJS_W("names")))
+	{
+		extern const tjs_char *GalBoxCurCtx;
+		char cn[128]; int k = 0;
+		const tjs_char *ctx = TJS::GalBoxCurCtx;
+		if(ctx) for(const tjs_char *q = ctx; *q && k < 120; ++q) cn[k++] = (*q < 128) ? (char)*q : '?';
+		cn[k] = 0;
+		std::fprintf(stderr, "[names-set] obj=%p ctx=%s existing=%d\n",
+			(void *)this, cn[0] ? cn : "?", Find(membername, hint) ? 1 : 0);
+	}
 	tTJSSymbolData * data;
 	if(CallMissing)
 	{
