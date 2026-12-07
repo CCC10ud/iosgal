@@ -2276,6 +2276,36 @@ static DecodedImage DecodePNG(std::vector<unsigned char> &bytes) {
 }
 
 // 从 storage 读整块字节（走宿主自己的流实现，XP3 / 散文件都能读）。
+// M125：KAG 的 autoPath。剧本里写的是**裸名**（"messageframe"、"_24_5"），
+// 真文件在 image/ · bgimage/ · fgimage/ 下，扩展名还可能不写。TJS 侧
+// Storages 有 autoPath，但 decodeImage 是宿主原生方法，走的是裸
+// TJSCreateBinaryStreamForRead —— 于是真实包里「有图也不显示」，而且
+// 只记一条 imageError，看起来像解码器坏了。这里按官方搜索顺序补一遍。
+static bool ReadImageStorageBytes(const std::string &storage,
+                                  std::vector<unsigned char> &out,
+                                  std::string &err) {
+    if (ReadStorageBytes(storage, out, err)) return true;
+    if (storage.empty()) return false;
+    const size_t slash = storage.rfind('/');
+    const std::string base = (slash == std::string::npos) ? storage
+                                                          : storage.substr(slash + 1);
+    const bool hasDot = base.find('.') != std::string::npos;
+    if (slash == std::string::npos) {
+        static const char *kDirs[] = {"image/", "bgimage/", "fgimage/",
+                                      "bg/", "fg/", "graphics/", "cg/"};
+        static const char *kExts[] = {"", ".png", ".tlg", ".jpg", ".jpeg",
+                                      ".webp", ".bmp"};
+        for (const char *d : kDirs) {
+            for (const char *e : kExts) {
+                if (hasDot && e[0] != '\0') continue;
+                const std::string cand = std::string(d) + storage + e;
+                if (ReadStorageBytes(cand, out, err)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool ReadStorageBytes(const std::string &storage,
                              std::vector<unsigned char> &out,
                              std::string &err) {
@@ -2884,7 +2914,7 @@ public:
             std::vector<unsigned char> bytes;
             std::string err;
             DecodedImage img;
-            if (!ReadStorageBytes(storage, bytes, err)) {
+            if (!ReadImageStorageBytes(storage, bytes, err)) {
                 ++gImageFailures;
                 gLastImageError = "read:" + err + ":" + storage;
                 if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
