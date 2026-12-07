@@ -143,7 +143,15 @@ tTJSVariantClosure_S TJSNullVariantClosure={NULL,NULL};
 void TJSThrowVariantConvertError(const tTJSVariant & from, tTJSVariantType to)
 {
 	if(std::getenv("GALBOX_ERR_BT")) {
-		std::fprintf(stderr, "[cvterr] from=%d to=%d\n", (int)from.Type(), (int)to);
+		extern const tjs_char *GalBoxCurCtx;
+		char cb[160]; int ck = 0;
+		if(GalBoxCurCtx) for(const tjs_char *q = GalBoxCurCtx; *q && ck < 150; ++q) cb[ck++] = (*q < 128) ? (char)*q : '?';
+		cb[ck] = 0;
+		extern const tjs_char *GalBoxCurBlockName;
+		char bb[200]; int bk = 0;
+		if(GalBoxCurBlockName) for(const tjs_char *q = GalBoxCurBlockName; *q && bk < 190; ++q) bb[bk++] = (*q < 128) ? (char)*q : '?';
+		bb[bk] = 0;
+		std::fprintf(stderr, "[cvterr] from=%d to=%d ctx=%s block=%s\n", (int)from.Type(), (int)to, cb, bb);
 		void *fr[24]; int n = backtrace(fr, 24);
 		backtrace_symbols_fd(fr, n, 2);
 	}

@@ -1217,6 +1217,14 @@ static int RunCaseNoDebugLevel(const char *nodl, const char *storage) {
     return 0;
 }
 
+// M129：`visible`/`opacity` 从 `var` 改成了 `property`（KAGEX 的 super 代理
+// 只认属性），负向对照的「其余成员必须还在」判定要同时接受两种写法。
+static bool HasMemberText(const std::string &body, const char *name) {
+    std::string v = std::string("var ") + name;
+    std::string p = std::string("property ") + name;
+    return body.find(v) != std::string::npos || body.find(p) != std::string::npos;
+}
+
 // ---- 场景 NOHITTYPE：Layer 缺命中面（hitType + hitThreshold）的负向对照（M2e-14）
 // 精准对照：Layer 骨架文件保留（其余成员都在），只删 M2E14_BEGIN/END 整段。
 // 必须复现 `Member "hitType" does not exist @ GraphicLayer.tjs:337`。
@@ -1236,7 +1244,11 @@ static int RunCaseNoHitType(const char *nohit, const char *storage) {
             body.find("var hitThreshold") != std::string::npos)
             return Fail("NOHITTYPE fixture still declares the hit-test members", NULL);
         // 除命中面外，Layer 的其余成员必须完好 —— 否则我们测的就不是这一处缺口。
-        for (const char *keep : {"var visible", "var width", "var font", "class Layer"}) {
+        if (!HasMemberText(body, "visible")) {
+            std::printf("[m2h] NOHITTYPE fixture lost 'visible'\n");
+            return Fail("NOHITTYPE fixture lost unrelated Layer members", NULL);
+        }
+        for (const char *keep : {"var width", "var font", "class Layer"}) {
             if (body.find(keep) == std::string::npos) {
                 std::printf("[m2h] NOHITTYPE fixture lost '%s'\n", keep);
                 return Fail("NOHITTYPE fixture lost unrelated Layer members", NULL);
@@ -1333,7 +1345,11 @@ static int RunCaseNoImageSize(const char *noimg, const char *storage) {
             }
         }
         // 除图像面外，Layer 的其余成员必须完好 —— 否则测的就不是这一处缺口。
-        for (const char *keep : {"var visible", "var hitType", "var font", "class Layer"}) {
+        if (!HasMemberText(body, "visible")) {
+            std::printf("[m2h] NOIMAGESIZE fixture lost 'visible'\n");
+            return Fail("NOIMAGESIZE fixture lost unrelated Layer members", NULL);
+        }
+        for (const char *keep : {"var hitType", "var font", "class Layer"}) {
             if (body.find(keep) == std::string::npos) {
                 std::printf("[m2h] NOIMAGESIZE fixture lost '%s'\n", keep);
                 return Fail("NOIMAGESIZE fixture lost unrelated Layer members", NULL);

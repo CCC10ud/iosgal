@@ -162,7 +162,20 @@ static void TJSReportExceptionSource(const ttstr &msg,
 //---------------------------------------------------------------------------
 void TJS_eTJS() { throw eTJS(); }
 //---------------------------------------------------------------------------
-void TJS_eTJSError(const ttstr & msg) { throw eTJSError(msg); }
+static void GalBoxLogThrow(const char *what, const ttstr *msg)
+{
+	if(!std::getenv("GALBOX_EXC_LOG")) return;
+	char mb[400]; int k = 0;
+	if(msg) for(const tjs_char *q = msg->c_str(); *q && k < 380; ++q) mb[k++] = (*q < 128) ? (char)*q : '?';
+	mb[k] = 0;
+	extern const tjs_char *GalBoxCurCtx;
+	char cb[120]; int ck = 0;
+	if(GalBoxCurCtx) for(const tjs_char *q = GalBoxCurCtx; *q && ck < 110; ++q) cb[ck++] = (*q < 128) ? (char)*q : '?';
+	cb[ck] = 0;
+	std::fprintf(stderr, "[throw] %s ctx=%s msg=%s\n", what, cb, mb);
+}
+
+void TJS_eTJSError(const ttstr & msg) { GalBoxLogThrow("eTJSError", &msg); throw eTJSError(msg); }
 void TJS_eTJSError(const tjs_char* msg) { throw eTJSError(msg); }
 //---------------------------------------------------------------------------
 void TJS_eTJSVariantError(const ttstr & msg) { throw eTJSVariantError(msg); }
@@ -170,6 +183,7 @@ void TJS_eTJSVariantError(const tjs_char * msg) { throw eTJSVariantError(msg); }
 //---------------------------------------------------------------------------
 void TJS_eTJSScriptError(const ttstr &msg, tTJSScriptBlock *block, tjs_int srcpos)
 {
+	GalBoxLogThrow("eTJSScriptError", &msg);
 	TJSReportExceptionSource(msg, block, srcpos);
 	throw eTJSScriptError(msg, block, srcpos);
 }

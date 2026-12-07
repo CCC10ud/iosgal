@@ -80,12 +80,15 @@ class Window
 		// 整条启动链在剧本之前就死。
 		// 兜底层由文件末尾的 __gbMakeUiBase 提供（不可见、0×0，只保证
 		// 「这个名字存在」）；真 UI 要等 PSD 层实现。
+		// KAGEX 的 UI 归档：`uibase.names[tag]` 才是快捷菜单找的东西。
+		// 我们没有 uipsd/*.pimg 的解析器，于是给一组「存在但不可见」的层，
+		// 让 quickmenu / saveload / backlog 这些组件能建起来。
+		var gbUiStubOn = 1;
+		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 1; }
 		names = %[];
-		var gbUiStubOn = 0;
-		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
 		if (gbUiStubOn) {
 			try {
-				uibase = global.__gbMakeUiBase();
+				uibase = global.__gbMakeUiBase(this);
 				names = uibase.names;
 			} catch (e) {
 				names = %[];
@@ -224,81 +227,285 @@ global.MessageLayer_config_override = function () {
 // 装 UI 替身用的最小对象。**不能用 `new Object()`**：我们的引擎没注册全局
 // `Object` 类，一调就是 Member "Object" does not exist；也不能用 `%[]` 字典
 // （字典没有 setCallMissing）。脚本类实例才是 tTJSCustomObject，两条都成立。
-class __GbUiStub
+// 装 KAGEX UI 的最小对象。**必须是真 Layer**：早先用「脚本类实例 + missing()」
+// 的做法在真包里直接撞 Invalid object context（KAGEX 会把它当真正的层用，
+// 读 window/parent/hitType，还会塞进场景图），反而比没有死得更早。
+// 这里每个 tag 都造成一个真 Layer（0×0、不可见），有名字、有 window、能进场景图，
+// 只是没有像素 —— 快捷菜单能建出来、点不到，但启动链能继续走到剧本。
+// 替身层的类：真 Layer（进场景图、有 window/parent/几何）+ KAGEX 按钮常用的
+// 那几个成员。直接 `new Layer()` 不够 —— 真包只走一步就读 `enabled`
+// （quickmenu.tjs:1 `Member "enabled" does not exist`）。
+class __GbUiLayer extends Layer
 {
-	var name = "";
-	var visible = false;
-	// 注意：坐标成员刻意写成 0.0 而不是整数零的分号字面量 ——
-	// tools/build_tjs2_test.sh 的 M2e-28 负向对照靠那两个整数写法判断
-	// 「Window 的 left/top 有没有被删干净」，同一文件里出现会被误判成
-	// 「夹具没删掉」。0.0 与 0 在这里等价。
-	var left = 0.0;
-	var top = 0.0;
-	var width = 0.0;
-	var height = 0.0;
-	var opacity = 0;
-	var window = null;
-	var parent = null;
-	var isUiStub = true;
+	var isUiStub = 1;
+	var enabled = 0;
+	var focusable = 0;
+	var canFocus = 0;
+	var hitType = 0;
+	var hitThreshold = 0;
+	var isClickable = 0;
+	var buttonType = 0;
+	var checked = 0;
+	var group = 0;
 
-	// TJS2 的「缺成员」机制是原生旗标 + 对象自己的 missing(name) 方法
-	//（不是回调闭包）。原生 setCallMissing 只负责把旗标打开，真正被调用的
-	// 是这里 —— 所以两者必须成对出现，否则 GoMissing 会再抛一次
-	// member-not-found。
+	function __GbUiLayer(win, par)
+	{
+		super.Layer(win, par);
+		// 引擎里 missing() 只有在「missing 旗标」打开后才会被查（setCallMissing
+		// 就是开旗标），否则直接抛 Member "x" does not exist。
+		try { setCallMissing(1); } catch (e) { }
+	}
+
+	// 缺成员分两类：
+	//  · 方法（toggle/show/hide/...）→ 回一个空的 TJS 函数，调用不炸；
+	//  · 数据成员 → 回 void，让 `if(x.foo)` 保持假。
+	// 名字表直接照抄 quickmenu 的字符串表（GALBOX_DUMP_CTX 反汇编里能读到），
+	// 猜太多会污染 `if` 判断，所以只收确实被调用的动词。
 	function missing(nm)
 	{
-		// 必须**存回去**：只返回不保存的话，这个替身没人引用，GC 一收，
-		// 调用方随后读它的成员就是 "Invalid object context"（真包实测）。
+		if (nm === void || nm === null) return void;
 		var key = "" + nm;
-		var l = global.__gbMakeUiLayer(key);
+		if (global.__gbUiNoopMethod(key) == 1) return global.__gbNoop;
+		// 其余一律再给一个替身层：KAGEX 拿 `names.tag` 之后常常接着取它的
+		// 成员（`names.tag.x`），回 void 会变成「(void) to Object」直接中断
+		// （M129 实测 react.tjs）。黑名单里的字典成员仍然回 void。
+		if (key == "count" || key == "length" || key == "isUiStub" || key == "isUiNames")
+			return void;
+		var l = void;
+		try { l = global.__gbMakeUiLayer(key, window); } catch (e2) { l = void; }
+		return l;
+	}
+}
+
+global.__gbNoop = function () { return void; };
+
+global.__gbUiMethodNames = [
+	"toggle", "show", "hide", "open", "close", "pop", "imm", "wait", "move",
+	"notify", "start", "stop", "update", "setVisible", "setOption", "setPos",
+	"setSize", "setPosition", "setOpacity", "setImageSize", "setImagePos",
+	"fadein", "fadeout", "fade", "resetPosition", "resetMouseCursor",
+	"getMouseCursor", "getPosition", "getOpacity", "coverParent",
+	"addPlugin", "addHook", "addSystemHook", "addAfterInitCallback",
+	"setDelayedTrigger", "callHook", "callDefaultModeChangeProc",
+	"onMouseDown", "onMouseUp", "onMouseMove", "onMouseEnter", "onMouseLeave",
+	"onButtonEnabled", "onButtonEnter", "onButtonLeave", "onButtonRightClick",
+	"onPrimaryRightClick", "onScreenMouseMove", "onScreenMouseLeave",
+	"onVisibleChanged", "beginAction", "execute", "clear", "load", "save",
+	"invalidate", "invalidateLinkObjects", "activate", "deactivate"
+];
+
+global.__gbUiNoopMethod = function (key) {
+	var i;
+	for (i = 0; i < global.__gbUiMethodNames.count; ++i) {
+		if (global.__gbUiMethodNames[i] == key) return 1;
+	}
+	return 0;
+};
+
+global.__gbMakeUiLayer = function (name, win) {
+	var l;
+	// 造替身层时把「给 Layer 配 names」关掉，否则 Layer 构造里又会去配 names，
+	// 递归下去是指数级（见 __gbMakeUiNames 的注释）。
+	var prev = 0;
+	try { prev = global.__gbUiMaking; } catch (e) { prev = 0; }
+	global.__gbUiMaking = 1;
+	try {
+		l = new __GbUiLayer(win, null);
+	} catch (e) {
+		// 连 Layer 都造不出来的极端情况（比如骨架被裁），退回最简字典。
+		l = %[ "name" => "" + name, "visible" => false,
+		       "left" => 0, "top" => 0, "width" => 0, "height" => 0,
+		       "opacity" => 0, "window" => win, "parent" => null ];
+		return l;
+	}
+	global.__gbUiMaking = prev;
+	try { l.name = "" + name; } catch (e) { }
+	try { l.visible = false; } catch (e) { }
+	try { l.left = 0; l.top = 0; l.width = 0; l.height = 0; } catch (e) { }
+	try { l.opacity = 0; } catch (e) { }
+	return l;
+};
+
+// KAGEX 的标准 UI 标签（quickmenu 的 QuickMenuButtonList 默认值）。
+global.__gbUiTagTable = [
+	"10s", "169", "20s", "43", "5s", "Progresicon", "Progresmeter", "_dw1",
+	"_dw10", "_key1", "_key2", "_next_more", "_num", "_off", "_on", "_slider",
+	"_textedit", "_up1", "_up10", "_val", "about", "addlist", "after", "all",
+	"allkeys", "auto", "automode_n", "automode_s", "automode_v", "back", "backlog", "backone",
+	"backskip", "base", "bgload", "bgv2disable", "block", "boss_img1", "boss_img2", "boss_min",
+	"boss_user", "bt01", "bt02", "bt03", "bt04", "bt05", "bt06", "bt07",
+	"bt08", "bt09", "bt10", "bt_dif_next", "bt_dif_prev", "bt_koh", "bt_mak", "bt_morenext",
+	"bt_moreprev", "bt_mur", "bt_next", "bt_prev", "bt_ren", "bt_rok", "bt_yos", "btdell",
+	"btkyo", "btmak", "btmur", "btn1", "btn2", "btn3", "btn4", "btn5",
+	"btn6", "btovr", "btren", "btsub", "btyos", "c_mini", "c_select", "c_special",
+	"cancel", "caption2_lay", "caption_lay", "cgmode", "ch0", "ch1", "ch10", "ch11",
+	"ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8", "ch9",
+	"chapter_bg", "char1", "char10", "char11", "char12", "char2", "char3", "char4",
+	"char5", "char6", "char7", "char8", "char9", "chco_off", "chco_on", "chk",
+	"chload", "chmove", "chname", "chsave", "chselect_gen", "chselect_hin", "chselect_koh", "chselect_kok",
+	"chselect_mak", "chselect_mid", "chselect_mur", "chselect_ren", "chselect_rok", "chselect_rtr", "chselect_yas", "chselect_yos",
+	"chv_off", "chv_on", "chv_test", "chv_view", "chvolume", "chvolume_val", "clearlist", "close",
+	"cnt", "cnt_next", "cnt_pause", "cnt_play", "cnt_prev", "cnt_slider", "cnt_stop", "colorreset",
+	"confirm_off", "confirm_on", "continue", "cp_auto", "cp_backone", "cp_backskip", "cp_full", "cp_load",
+	"cp_log", "cp_min", "cp_next", "cp_nextscn", "cp_none", "cp_option", "cp_prev", "cp_prevscn",
+	"cp_qload", "cp_qsave", "cp_save", "cp_scnchart", "cp_skip", "cp_title", "cp_vsave", "csel_owin",
+	"csel_read", "csel_unr", "csel_win", "ctrl_capt", "ctrl_force", "ctrl_hide", "ctrl_init", "ctrl_load",
+	"ctrl_move", "ctrl_mybg", "ctrl_read", "ctrl_save", "custom", "cv", "data", "data_noth",
+	"datach", "datacopy", "dataload", "delete", "dellist", "detail", "disabling_off", "disabling_on",
+	"doubleclick", "down", "down_off", "down_on", "downdisable", "dsgesture", "edit_name", "edit_text",
+	"edithold", "edithold_off", "edithold_on", "end", "endreplay", "entouch", "esc_boss", "esc_cancel",
+	"exchview", "exit", "extra", "fav", "favvoice", "first", "flowchart", "fontselect",
+	"fopt_h", "fullscreen", "game", "gen_off", "gen_on", "graphic01", "graphic02", "help_backspace",
+	"help_ctrl1", "help_ctrl2", "help_enter", "help_pagedown", "help_pageup", "helptext", "helptext_lay", "hide",
+	"hoho_off", "hoho_on", "hold", "home", "hsel_f", "hsel_in", "hsel_m", "hsel_out",
+	"icon_auto", "icon_backlog", "icon_backskip", "icon_fav", "icon_flowchart", "icon_fnoff", "icon_full", "icon_load",
+	"icon_min", "icon_nextscene", "icon_nextselect", "icon_prevscene", "icon_prevselect", "icon_prevtxt", "icon_qload", "icon_qsave",
+	"icon_save", "icon_skip", "icon_system", "icon_title", "imgsave", "index", "init", "item",
+	"item0_cp", "item1_cp", "item2_cp", "item3_cp", "item_icon", "item_menu", "item_meter", "item_touchui",
+	"jump", "jumpmode", "kao", "key_0", "key_1", "key_2", "key_3", "key_4",
+	"key_5", "key_6", "key_7", "key_8", "key_9", "key_a", "key_b", "key_c",
+	"key_d", "key_delete", "key_e", "key_end", "key_f", "key_f1", "key_f10", "key_f11",
+	"key_f12", "key_f2", "key_f3", "key_f4", "key_f5", "key_f6", "key_f7", "key_f8",
+	"key_f9", "key_g", "key_h", "key_home", "key_i", "key_insert", "key_j", "key_k",
+	"key_keyboard", "key_l", "key_m", "key_n", "key_numpad0", "key_numpad1", "key_numpad2", "key_numpad3",
+	"key_numpad4", "key_numpad5", "key_numpad6", "key_numpad7", "key_numpad8", "key_numpad9", "key_o", "key_p",
+	"key_q", "key_r", "key_s", "key_space", "key_t", "key_u", "key_v", "key_w",
+	"key_x", "key_y", "key_z", "koh_off", "koh_on", "kuchi", "link_off", "link_on",
+	"listmode", "load", "loadlist", "lock1", "lock10", "lock11", "lock12", "lock2",
+	"lock3", "lock4", "lock5", "lock6", "lock7", "lock8", "lock9", "lockmark",
+	"log", "mainus", "mat_off", "mat_on", "menulink", "meswin", "mid_off", "mid_on",
+	"min", "minimap", "minsection", "mitem", "mitem2", "msah_10", "msah_20", "msah_5",
+	"msah_none", "msmv_no", "msmv_yes", "mur_off", "mur_on", "naka", "nest", "newgame",
+	"next", "nextscene", "nextscn", "nextselect", "no", "none", "normal", "normalwindow",
+	"off", "off_off", "off_on", "ok", "on", "option", "otf_off", "otf_on",
+	"pad0", "page0", "page1", "page2", "page3", "page4", "page5", "page6",
+	"page7", "page_add", "page_del", "page_dw1", "page_dw10", "page_end", "page_text", "page_top",
+	"page_up1", "page_up10", "pagedown", "pageup", "pitem", "playback", "playlistinfo", "playpause",
+	"plist_all", "plist_end", "plist_loop", "plist_next", "plist_pagedown", "plist_pageup", "plist_play", "plist_prev",
+	"plist_stop", "plist_top", "plus", "pnext", "pprev", "prev", "prev_more", "preview_off",
+	"preview_on", "prevscene", "prevscn", "prevselect", "prevtxt", "pslider", "pstop", "qload",
+	"qmlock", "qsave", "random", "rclick", "read", "redtext", "release", "ren_off",
+	"ren_on", "repeat_a", "repeat_s", "reset", "revert", "rock", "rok_off", "rok_on",
+	"rtr_off", "rtr_on", "save", "savelist", "scenejump", "scenemode", "scnchart", "scramble",
+	"scroll", "scroll_lay", "se", "search", "section", "select", "select_gen", "select_koh",
+	"select_mak", "select_miz", "select_mur", "select_ran", "select_ren", "select_rok", "select_rtr", "select_yos",
+	"separator", "singleclick", "skip", "skipall", "skipread", "skipst_f", "skipst_n", "skipst_t",
+	"sl_btm", "sl_dw", "sl_top", "sl_up", "slider", "slider2", "soto", "speed",
+	"sqr_off", "sqr_on", "start", "stop", "stopdeact_off", "stopdeact_on", "subsection", "sysse_se",
+	"sysse_voice", "system", "tab_cg", "tab_character", "tab_dialog", "tab_game1", "tab_image", "tab_keyboard",
+	"tab_mouse", "tab_scean", "tab_sound", "tab_touch", "tab_txt", "tab_window", "test", "text",
+	"textedit", "thumbview", "title", "to_load", "to_qload", "to_save", "tool_off", "tool_on",
+	"top", "touchui", "unreadtext", "up", "update", "use_speech", "userselect", "value",
+	"vcwindow", "voice", "volchg", "volslider", "volume", "vreplay", "vsave", "vssync",
+	"wavevolume", "wavevolume_val", "window", "windowmenu", "yas_off", "yas_on", "yes", "yos_off",
+	"yos_on"
+];
+
+
+// names 是个「取不到就现造一个空层」的字典。TJS2 里没有给字典挂回调的办法
+//（setCallMissing 只对自定义对象有效），但 `%[]` 的缺成员本来就是返回 void，
+// 而 KAGEX 的 EventProxyLayer 拿到 void 才抛异常 —— 所以这里用脚本对象
+// 包一层 missing()，把 22 个常用 tag 之外的访问也兜住。
+class __GbUiNames
+{
+	var win = null;
+	var isUiNames = 1;
+	function missing(nm)
+	{
+		var key = "" + nm;
+		// 字典自身的成员**必须**照旧返回 void：真包 MessageLayer 会读
+		// names.count / names.setCallMissing 这类成员，如果这里给它们造一个
+		// Layer 出来，算术/循环会拿对象当数字用，最后爆成
+		// 「Invalid object context」（M129 实测）。
+		if (key == "count" || key == "length" || key == "setCallMissing" ||
+		    key == "clear" || key == "add" || key == "remove" || key == "exists" ||
+		    key == "assign" || key == "clone" || key == "isValid" ||
+		    key == "keys" || key == "values" || key == "saveStruct" ||
+		    key == "loadStruct" || key == "hasMember" || key == "propertyKeys" ||
+		    key == "setMissing" || key == "setObject" || key == "getObject")
+			return void;
+		var l = global.__gbMakeUiLayer(key, win);
 		this[key] = l;
 		return l;
 	}
 }
 
-global.__gbMakeUiLayer = function (name) {
-	var l = new __GbUiStub();
-	l.name = name;
-	return l;
+// 给任意对象配一份「取不到就现造」的 names。EventProxyLayer 的字节码是
+//   this.target = owner.names[name]; if (this.target === void) throw ...
+//（见 GALBOX_DUMP_CTX=EventProxyLayer 的反汇编），owner 是构造它的那个图层，
+// 所以**每个图层**都得有一份能兜住的 names，光有 global.uibase 没用。
+// 注意：**不做预填**。预填 22 个 tag 意味着每造一个 Layer 就要再造成 22 个
+// Layer，而那些 Layer 又各要 22 个 —— 指数爆炸，真包直接死在 system.tjs 的
+// 「Cannot convert the variable type (object) to int」（M129 实测）。
+// 空缺由 missing() 按需现造，一次只造一个。
+global.__gbMakeUiNames = function (win) {
+	var names = new __GbUiNames();
+	names.win = win;
+	try { names.setCallMissing(1); } catch (e) { }
+	return names;
 };
 
-// KAGEX 的标准 UI 标签（quickmenu 的 QuickMenuButtonList 默认值）。
-global.__gbUiKnownTags = [
-	"custom", "hold", "vreplay", "next", "prev", "option", "skip", "auto",
-	"load", "save", "qload", "qsave", "backlog", "history", "menu", "hide",
-	"lock", "menubutton", "message", "name", "primary", "secondary"
-];
+// 把 `owner.names` 换成「取不到就现造」的版本。
+//
+// 这是 M129 的关键一步：KAGEX 图层的 `names` 是类里 `new Dictionary()` 出来的
+// **原生字典**（反汇编 MessageLayer 构造 0x254 就是 `new Dictionary()`），
+// 原生字典对未知键只回 void，EventProxyLayer 就抛「レイヤ xxxがありません」。
+// 我们拿到 EventProxyLayer 读 names 的那一刻（C++ 侧的窄命中点），直接把
+// owner 的 names 换成脚本对象，之后**任何** tag 都能按需现造 —— 不必猜
+// 那张 561 个 tag 的清单。
+global.__gbUiAdoptNames = function (owner) {
+	if (owner === void || owner === null) return 0;
+	var cur = void;
+	try { cur = owner.names; } catch (e) { return 0; }
+	var already = 0;
+	try { already = (cur.isUiNames == 1) ? 1 : 0; } catch (e1) { already = 0; }
+	if (already == 1) return 1;
+	var win = void;
+	try { win = owner.window; } catch (e2) { win = void; }
+	// 往**原生字典**里补替身层，不换字典本身：游戏会用
+	// `for(k in names)` / `names.count` 这类字典语义遍历它，换成脚本对象
+	// 会丢语义（M129 实测：换完立刻出现「(void) to Object」）。
+	var i;
+	for (i = 0; i < global.__gbUiTagTable.count; ++i) {
+		var t = global.__gbUiTagTable[i];
+		var has = 0;
+		try { has = (cur[t] === void) ? 0 : 1; } catch (e6) { has = 0; }
+		if (has == 0) {
+			try { cur[t] = global.__gbMakeUiLayer(t, win); } catch (e7) { }
+		}
+	}
+	return 1;
+};
 
-global.__gbMakeUiBase = function () {
-	// 全进程共用一个替身：Layer / Window 都会有无数实例，每次新建没必要，
-	// 而且共享之后「谁往 names 里补了一层」别人也看得见。
-	// 读一个不存在的全局成员在 TJS2 里是**抛异常**（不是返回 void）——
-	// 所以这里必须 try 包住，不能写 `if (global.__gbUiShared !== void)`。
-	var cached = void;
-	try { cached = global.__gbUiShared; } catch (e) { cached = void; }
-	if (cached !== void) return cached;
-	var names = new __GbUiStub();
+// 往一个 names 字典里补替身层（图层属性 getter 里调用）。
+global.__gbFillNames = function (dic, win) {
 	var i;
 	for (i = 0; i < global.__gbUiKnownTags.count; ++i) {
 		var t = global.__gbUiKnownTags[i];
-		names[t] = global.__gbMakeUiLayer(t);
+		var has = 0;
+		try { has = (dic[t] === void) ? 0 : 1; } catch (e) { has = 0; }
+		if (has == 0) {
+			try { dic[t] = global.__gbMakeUiLayer(t, win); } catch (e2) { }
+		}
 	}
-	// 允许缺的 tag 现造（missing() 见 __GbUiStub）。传整数 1 = 打开旗标。
-	try { names.setCallMissing(1); } catch (e) { }
+};
 
-	var ui = new __GbUiStub();
+global.__gbMakeUiBase = function (win) {
+	var cached = void;
+	try { cached = global.__gbUiShared; } catch (e) { cached = void; }
+	if (cached !== void) return cached;
+
+	var names = global.__gbMakeUiNames(win);
+
+	var ui = %[];
 	ui.names = names;
-	// 只在 names 上开「缺了就现造」：uibase 本身的成员缺失必须保持 void，
-	// 否则 `if(uibase.xxx)` 这类探测全部变成真值，脚本会走进不该走的分支
-	// （真包实测：MessageLayer.tjs 直接 Invalid object context）。
 	global.__gbUiShared = ui;
 	return ui;
 };
 
-// 是否启用这套替身。默认**关**：真包实测开起来会把启动链带进更早的死角
-// （MessageLayer.tjs 的 Invalid object context），在没有 PSD 层之前不值得。
-// 排查用：GALBOX_UI_STUB=1（HostBridge 的兼容脚本会把它翻成 1）。
-global.__gbUiStubOn = 0;
+// 这套替身默认**开**（GALBOX_UI_STUB=0 可关）。它的目标是「UI 缺件不挡启动链」，
+// 不是「UI 能用」；真 UI 仍要等 uipsd/*.pimg 的解析落地。
+global.__gbUiStubOn = 1;
 global.__gbUiErr = "";
 try {
 	global.uibase = global.__gbMakeUiBase();

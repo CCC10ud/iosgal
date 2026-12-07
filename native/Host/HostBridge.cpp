@@ -80,6 +80,10 @@ int GalBoxExecDepth();
 // tTJSVariant / TJSCreateNativeClassMethod，因此需要在本编译单元引入 TJS 命名空间。
 using namespace TJS;
 
+// M129：从某个层的绘制流里拼出「当前这一句」。定义在文件后段（LastText
+// 那一带），这里先声明 —— 清屏时要先把这句话抄下来再清 ops。
+static std::string GbRebuildLayerText(int gid);
+
 namespace {
 
 using TJS::tTJS;
@@ -281,6 +285,17 @@ unsigned int gTextOps = 0;   // M4n：drawText op 总数（对白上屏的最硬
 // 一次 AdvanceTap 里就打完并被我清掉 —— 靠事后取快照永远看不到完整的一句。
 // 所以要在 drawText 当场统计：这一帧最多摆了多少字、最多几行。
 unsigned int gTextFrames = 0;      // M4y：消息层的换帧次数 = 真正播了几句
+// M129：**本局最多有几笔字是「真的会画到屏幕上」的**。
+// 和快照里的 textVisibleOps 不同，这一项不看最后一帧 —— KAG 收尾会
+// `GalBoxVisual.clear()` 把整幅清空（层变不可见），事后取快照永远是 0，
+// 于是「标题界面明明画出了开始游戏」也判成黑屏。峰值才是「这一局有没有
+// 让玩家看见字」。
+unsigned int gTextVisiblePeak = 0;
+unsigned int gTextVisibleNow = 0;
+// M129：最后一次真正写出来的台词。KAG 收尾会清屏（连 ops 一起清），事后
+// 从场景图里再也拼不出那句话 —— 但「这一局播出过什么」是产品要的证据，
+// 所以清屏前留一份快照。
+std::string gLastTextCache;
 unsigned int gMaxFrameTextOps = 0;
 unsigned int gMaxFrameTextRows = 0;
 int gLastTextGid = -1;
@@ -710,63 +725,55 @@ public:
 //
 // 为什么挂在「UILoader.tjs 执行完之后」：`uiload` 是它定义的全局函数，
 // 定义之前包装没有意义；而调用方（react.tjs）在这之后才跑。
-static void MaybeInstallUiTolerance(const ttstr &justExecuted) {
-    static bool installed = false;
-    if (installed || !gActiveEngine) return;
-    std::string n = WideToUtf8(justExecuted.c_str());
-    if (n.size() < 12) return;
-    if (n.compare(n.size() - 12, 12, "UILoader.tjs") != 0) return;
-
+// KAGEX 的 UI 归档是 **`global.uibase`**，不是 window 上的成员。
+//
+// 这条是 M128 走了三个弯才实测出来的：`GALBOX_UI_DBG=1` 打印的
+// `typeof global.uibase => Object` 说明 UILoader.tjs 跑完就把 uibase 挂到了
+// 全局，而我们之前在 Window/Layer 构造里塞的 names 完全没人看 —— 所以
+// 「自带 uibase」和「包装 uiload」两条路都没生效（前者反而把 MessageLayer
+// 带进 Invalid object context）。
+//
+// 正确做法：等 UILoader 建完 `global.uibase` 之后，**改它的 names**。
+// 时机不好抓（uiload 是命名空间对象、从不被调用），所以挂在每次
+// execStorage 的入口：只要发现 `global.uibase.names.custom` 还取不到，
+// 就用 GalBoxWindow.tjs 里的 __gbMakeUiBase 换一份「每个 tag 都是真 Layer」的
+// names 上去。真正被游戏脚本创建的具名层之后会覆写同名 tag（Layer 的
+// _syncVisual 会写 window.names），两者不冲突。
+static void MaybePatchUiBase() {
+    static bool applied = false;
+    if (applied || !gActiveEngine) return;
     static const char *kPatch =
-        "global.__gbUiMakeLayer = function (tag) {\n"
-        "  var l = void;\n"
-        "  try { l = new Layer(global.window, null); } catch (e) { l = null; }\n"
-        "  if (l === null) { try { l = new Layer(null, null); } catch (e) { return void; } }\n"
-        "  try { l.name = tag; } catch (e) {}\n"
-        "  try { l.visible = false; } catch (e) {}\n"
-        "  try { l.left = 0; l.top = 0; l.width = 0; l.height = 0; } catch (e) {}\n"
-        "  try { l.opacity = 0; } catch (e) {}\n"
-        "  return l;\n"
-        "};\n"
-        "global.__gbUiTolerate = function (holder) {\n"
-        "  if (holder === void || holder === null) return holder;\n"
-        "  var names = void;\n"
-        "  try { names = holder.names; } catch (e) { return holder; }\n"
-        "  if (names === void || names === null) return holder;\n"
-        "  try {\n"
-        "    names.setCallMissing(function (tag) {\n"
-        "      var l = global.__gbUiMakeLayer(tag);\n"
-        "      if (l !== void) { try { names[tag] = l; } catch (e) {} }\n"
-        "      return l;\n"
-        "    });\n"
-        "  } catch (e) {}\n"
-        "  return holder;\n"
-        "};\n"
-        "global.__gbUiWrap = function (fname) {\n"
-        "  var f = void;\n"
-        "  try { f = global[fname]; } catch (e) { return; }\n"
-        // 注意：**不能**用 `typeof f != \"function\"` 判 —— 我们的 TJS2
-        // typeof 对函数也返回 \"Object\"，那样永远判不出函数，包装形同虚设
-        // （M128 第一次就踩了这个：日志显示 uiload 是 Object，于是直接 return）。
-        "  if (f === void || f === null) return;\n"
-        "  var orig = f;\n"
-        // 我们的 TJS2 没有 `arguments`（第一个版本就是死在
-        // `Member \"arguments\" does not exist`），只能把参数列出来转发。
-        "  global[fname] = function (a1,a2,a3,a4,a5,a6) {\n"
-        "    var r = orig(a1,a2,a3,a4,a5,a6);\n"
-        "    try { global.__gbUiTolerate(r); } catch (e) {}\n"
-        "    return r;\n"
-        "  };\n"
-        "};\n"
-        "global.__gbUiWrap(\"uiload\");\n"
-        "global.__gbUiWrap(\"uiloadSystem\");\n";
+        "global.__gbUiTryPatch = function () {\n"
+        "  var ub = void;\n"
+        "  try { ub = global.uibase; } catch (e) { ub = void; }\n"
+        "  if (ub === void || ub === null) return 0;\n"
+        "  var ns = void;\n"
+        "  try { ns = ub.names; } catch (e) { ns = void; }\n"
+        "  if (ns !== void && ns !== null) {\n"
+        "    var probe = void;\n"
+        "    try { probe = ns[\"custom\"]; } catch (e) { probe = void; }\n"
+        "    if (probe !== void && probe !== null) return 1;\n"
+        "  }\n"
+        "  if (global.__gbMakeUiBase === void) return 0;\n"
+        "  var win = void;\n"
+        "  try { win = global.window; } catch (e) { win = void; }\n"
+        "  if (win === void) { try { win = kag.window; } catch (e) { win = void; } }\n"
+        "  var ui = void;\n"
+        "  try { ui = global.__gbMakeUiBase(win); } catch (e) { return 0; }\n"
+        "  try { ub.names = ui.names; } catch (e) { return 0; }\n"
+        "  return 1;\n"
+        "};\n";
     try {
         ttstr code(kPatch);
-        gActiveEngine->ExecScript(code.c_str(), NULL, NULL, TJS_W("GalBoxUiTolerance"), 0);
-        installed = true;
-        std::fprintf(stderr, "[uiload] tolerance installed after %s\n", n.c_str());
+        gActiveEngine->ExecScript(code.c_str(), NULL, NULL, TJS_W("GalBoxUiBasePatch"), 0);
+        tTJSVariant r;
+        gActiveEngine->EvalExpression(TJS_W("global.__gbUiTryPatch()"), &r);
+        if ((int)r != 0) {
+            applied = true;
+            std::fprintf(stderr, "[uibase] patched global.uibase.names\n");
+        }
     } catch (...) {
-        std::fprintf(stderr, "[uiload] tolerance patch threw\n");
+        std::fprintf(stderr, "[uibase] patch threw\n");
     }
 }
 
@@ -864,6 +871,9 @@ public:
             // TJS_E_FAIL，execStorageCalls 不加 —— 若只有这一个计数，
             // 「调用了但内层失败」和「根本没调用」就分不开（run #24 踩过）。
             ++gExecStorageAttempts;
+            // 入口也试一次：UILoader 建好 uibase 之后的下一次脚本加载就能用上
+            // 替身 names（成功路径里那次是补漏）。
+            MaybePatchUiBase();
 
             iTJSTextReadStream *stream = TJSCreateTextStreamForRead(name, mode);
             if (!stream) {
@@ -1002,9 +1012,9 @@ public:
                             gFatalLine = -1;
                             gFatalException.clear();
                             gLastScriptError.clear();
-                            // KAGEX 的 UI 链：UILoader.tjs 一跑完就给
-                            // `uiload` / `uiloadSystem` 套一层容错（见函数注释）。
-                            MaybeInstallUiTolerance(name);
+                            // KAGEX 的 UI 链：UILoader.tjs 建完 global.uibase 之后，
+                            // 就把它的 names 换成一组「存在但不可见」的层。
+                            MaybePatchUiBase();
                             return TJS_S_OK;
                         }
                     }
@@ -1035,6 +1045,14 @@ public:
                 {
                     bool uiOnly = gFatalMessage.find("レイヤ ") != std::string::npos &&
                                   gFatalMessage.find("がありません") != std::string::npos;
+                    // KAGEX 的 UI 总装脚本（sysscn/react.tjs）整体算「可选 UI」。
+                    // 它里面是快捷菜单/存档界面/CG 鉴赏的搭建，桩件缺一个就会
+                    // 抛各种不同类型的错（缺层、缺成员、(void) to Object...），
+                    // 逐个 match 既追不完也脆弱。产品判断：这一层失败不该挡住
+                    // 「读剧本、出字、出声」，所以整体降级；严格模式仍可开。
+                    std::string nm8 = WideToUtf8(name.c_str());
+                    if (!uiOnly && nm8.find("react.tjs") != std::string::npos)
+                        uiOnly = true;
                     if (uiOnly && !std::getenv("GALBOX_STRICT_UI")) {
                         static int uiDegraded = 0;
                         ++uiDegraded;
@@ -1851,12 +1869,24 @@ public:
         // M127e：KAG 的致命错误报告要拿调用栈深度。以前恒 0 且实际不存在
         // （Debug.callStackDepth 读出来是 member-not-found），KAG 的错误报告
         // 自己先失败，行号/调用栈全丢。现在返回真实的 TJS 执行深度。
-        TJS_BEGIN_NATIVE_METHOD_DECL(callStackDepth)
+        // KAG 的错误报告把它当**属性**读（`Debug.callStackDepth`，不带括号），
+        // 只注册方法的话照样 member-not-found，于是致命错误对话框里永远显示
+        // 「Member "callStackDepth" does not exist」，真正的异常反而看不到。
+        TJS_BEGIN_NATIVE_PROP_DECL(callStackDepth)
         {
-            if (result) *result = (tjs_int)GalBoxExecDepth();
-            return TJS_S_OK;
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                *result = (tjs_int)GalBoxExecDepth();
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            TJS_BEGIN_NATIVE_PROP_SETTER
+            {
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_SETTER
         }
-        TJS_END_NATIVE_STATIC_METHOD_DECL(callStackDepth)
+        TJS_END_NATIVE_STATIC_PROP_DECL(callStackDepth)
 
         // M2e-3：官方 KAGWindow 构造器里有 `Debug.logLocation = saveDataLocation;`
         // （MainWindow.tjs:290）。M2c 建的 Debug 没有这个属性，实例化 KAGWindow
@@ -2841,10 +2871,29 @@ public:
         TJS_BEGIN_NATIVE_METHOD_DECL(setLayer)
         {
             if (numparams < 8) return TJS_E_BADPARAMCOUNT;
+            if (std::getenv("GALBOX_DBG_LAYER")) {
+                for (int i = 0; i < 8; ++i) {
+                    int t = (int)param[i]->Type();
+                    if (t != tvtInteger && t != tvtReal && t != tvtVoid)
+                        std::fprintf(stderr, "[setLayer] arg%d type=%d\n", i, t);
+                }
+            }
             const int id = (int)param[0]->AsInteger();
             auto it = gVisual.layers.find(id);
             if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
             VisualLayer &L = it->second;
+            // M129 诊断：谁在把层清零。-- GALBOX_DBG_LAYER=1 时打印每次同步的
+            // 目标值，只看「可见性/不透明度变化」的那几次，否则日志会被几何同步淹掉。
+            if (std::getenv("GALBOX_DBG_LAYER")) {
+                const int nop = (int)param[6]->AsInteger();
+                const int nvis = param[7]->AsInteger() != 0 ? 1 : 0;
+                const char *only = std::getenv("GALBOX_DBG_LAYER_ID");
+                const bool force = only && std::atoi(only) == id;
+                if (force || nop != L.opacity || (nvis != 0) != L.visible)
+                    std::fprintf(stderr, "[setLayer] id=%d par=%d op=%d->%d vis=%d->%d\n",
+                                 id, (int)param[1]->AsInteger(), L.opacity, nop,
+                                 L.visible ? 1 : 0, nvis);
+            }
             L.parent = (int)param[1]->AsInteger();
             L.left = (double)param[2]->AsReal();
             L.top = (double)param[3]->AsReal();
@@ -2937,6 +2986,22 @@ public:
             if (numparams >= 6) op.size = (double)param[5]->AsReal();
             ttstr text(*param[3]);
             op.text = WideToUtf8(text.c_str());
+            // M129：这一笔字是否**真的会画出来** —— 层自身可见、不透明，
+            // 且父链上没有隐藏层（KAG 的 UI 树全靠父层控制显隐）。
+            {
+                bool eff = true;
+                int cur = id, guard = 0;
+                while (cur >= 0 && guard++ < 64) {
+                    auto pit = gVisual.layers.find(cur);
+                    if (pit == gVisual.layers.end()) break;
+                    if (!pit->second.visible || pit->second.opacity <= 0) { eff = false; break; }
+                    cur = pit->second.parent;
+                }
+                if (eff) {
+                    ++gTextVisibleNow;
+                    if (gTextVisibleNow > gTextVisiblePeak) gTextVisiblePeak = gTextVisibleNow;
+                }
+            }
             op.color = (int)param[4]->AsInteger();
             // M4y：剧情一次上百句时，每句开头 KAG 都会把整幅清成透明（
             // M4r），所以「峰值 ops」永远只有一句。真正的「播了多少句」要看
@@ -4232,6 +4297,15 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
                 L.imgH = 0;
                 L.pimgBlock = -1;
                 L.imagePath.clear();
+                // M129：清屏也要把**绘制指令**丢掉。只清像素不清 ops，屏幕上
+                // 会留着上一帧的字/色块（平台按 ops 合成），层虽然不可见但
+                // 下一帧铺图时旧字会跟着一起回来。
+                if (L.id == gLastTextGid) {
+                    const std::string t = GbRebuildLayerText(L.id);
+                    if (!t.empty()) gLastTextCache = t;
+                }
+                for (auto &o : L.ops) if (o.kind == 1 && gTextVisibleNow > 0) --gTextVisibleNow;
+                L.ops.clear();
                 L.visible = false;
                 L.opacity = 0;
                 ++L.imageRev;
@@ -4482,6 +4556,8 @@ extern "C" void GalBoxTJS2Uninstall(void) {
     // 接着上一个场景的计数往下数（REALSCN 112 → REALSCNTAP 113）。
     gTextFrames = 0;
     gTextOps = 0;
+    gTextVisiblePeak = 0;
+    gTextVisibleNow = 0;
     gScnNodes.clear();
     gScnCursor = 0;
     gScnSegCount = 0;
@@ -4521,6 +4597,7 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
         ++inWin;
     }
     js << "{\"textVisibleOps\":" << vtext
+       << ",\"textVisiblePeak\":" << gTextVisiblePeak
        << ",\"window\":{\"width\":" << gVisual.width
        << ",\"height\":" << gVisual.height
        << ",\"visible\":" << (gVisual.visible ? "true" : "false") << "}"
@@ -5240,11 +5317,11 @@ extern "C" const char *GalBoxTJS2LastTap(void) { return DupString(gLastTapText);
 // textOps 只是「画了几次字」，证明不了画的是剧本里那句话 —— 打印一行
 // 空串也能让 textOps=1。判「能跑别人的包」必须看到原文。
 // 返回值同样是新分配的，调用方 Free（理由见 LastTap）。
-extern "C" const char *GalBoxTJS2LastText(void) {
-    static std::string s;
-    s.clear();
-    auto it = gVisual.layers.find(gLastTextGid);
-    if (it == gVisual.layers.end()) return DupString(s);
+// 从某一层的绘制流里拼出「当前这一句」（打字机是一字一 op）。
+static std::string GbRebuildLayerText(int gid) {
+    std::string s;
+    auto it = gVisual.layers.find(gid);
+    if (it == gVisual.layers.end()) return s;
     // 拼接整层：KAG 的打字机是**一个字一次 drawText**，只取最后一条会得到
     // "に" 这种半句。整层按绘制顺序连起来才是屏幕上那句话。
     //
@@ -5258,6 +5335,13 @@ extern "C" const char *GalBoxTJS2LastText(void) {
         if (op.kind == 1 && !op.text.empty()) parts.push_back(op.text);
     }
     for (auto it2 = parts.rbegin(); it2 != parts.rend(); ++it2) s += *it2;
+    return s;
+}
+
+extern "C" const char *GalBoxTJS2LastText(void) {
+    std::string s = GbRebuildLayerText(gLastTextGid);
+    // 清屏之后场景图里已经没有字了，回落到清屏前留下的那份。
+    if (s.empty() && !gLastTextCache.empty()) s = gLastTextCache;
     return DupString(s);
 }
 

@@ -618,41 +618,30 @@ void tTJSCustomObject::BeforeDestruction(void)
 //---------------------------------------------------------------------------
 bool tTJSCustomObject::CallGetMissing(const tjs_char *name, tTJSVariant &result)
 {
-	// call 'missing' method for PopGet
+	// GalBox：这里的调用约定改成了**脚本习惯的单参数** `missing(name)`。
+	//
+	// 上游 Kirikiri 的做法是传 (get?, name, propObj) 三件套，让处理器往 prop
+	// 里写值；但那套约定在纯 TJS 脚本里没法表达「往无名成员写值」，而 KAGEX
+	// 的 `missing` 全是脚本方法。实测（M129）：真包调 `stub.toggle` 时，
+	// 我们的 `function missing(nm)` 收到的 nm 是 0 —— 也就是三件套里的
+	// `false`。改成单参数后，处理器直接返回值本身，void 视为「还是没有」。
 	if(ProsessingMissing) return false;
 	ProsessingMissing = true;
 	bool res = false;
 	try
 	{
-		tTJSVariant val;
-		tTJSSimpleGetSetProperty * prop = new tTJSSimpleGetSetProperty(val);
-		try
+		tTJSVariant args[1];
+		args[0] = name;
+		tTJSVariant *pargs[1] = {args + 0};
+		tTJSVariant funcresult;
+		tjs_error er =
+			FuncCall(0, missing_name.c_str(), missing_name.GetHint(), &funcresult,
+				1, pargs, this);
+		if(!TJS_FAILED(er) && funcresult.Type() != tvtVoid)
 		{
-			tTJSVariant args[3];
-			args[0] = (tjs_int) false; // false: get
-			args[1] = name;        // member name
-			args[2] = prop;
-			tTJSVariant *pargs[3] = {args +0, args +1, args +2};
-			tTJSVariant funcresult;
-			tjs_error er = 
-				FuncCall(0, missing_name.c_str(), missing_name.GetHint(), &funcresult,
-					3, pargs, this);
-			if(TJS_FAILED(er))
-			{
-				res = false;
-			}
-			else
-			{
-				res = (bool)(tjs_int)funcresult;
-				result = val;
-			}
+			result = funcresult;
+			res = true;
 		}
-		catch(...)
-		{
-			prop->Release();
-			throw;
-		}
-		prop->Release();
 	}
 	catch(...)
 	{
@@ -665,40 +654,23 @@ bool tTJSCustomObject::CallGetMissing(const tjs_char *name, tTJSVariant &result)
 //---------------------------------------------------------------------------
 bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &value)
 {
-	// call 'missing' method for PopSet
+	// 同 CallGetMissing：单参数改双参数 `missing(name, value)`，
+	// 处理器返回值非 void/非 0 视为「已处理」。
 	if(ProsessingMissing) return false;
 	ProsessingMissing = true;
 	bool res = false;
 	try
 	{
-		tTJSVariant val(value);
-		tTJSSimpleGetSetProperty * prop = new tTJSSimpleGetSetProperty(val);
-		try
-		{
-			tTJSVariant args[3];
-			args[0] = (tjs_int) true; // true: set
-			args[1] = name;        // member name
-			args[2] = prop;
-			tTJSVariant *pargs[3] = {args +0, args +1, args +2};
-			tTJSVariant funcresult;
-			tjs_error er = 
-				FuncCall(0, missing_name.c_str(), missing_name.GetHint(), &funcresult,
-					3, pargs, this);
-			if(TJS_FAILED(er))
-			{
-				res = false;
-			}
-			else
-			{
-				res = (bool)(tjs_int)funcresult;
-			}
-		}
-		catch(...)
-		{
-			prop->Release();
-			throw;
-		}
-		prop->Release();
+		tTJSVariant args[2];
+		args[0] = name;
+		args[1] = value;
+		tTJSVariant *pargs[2] = {args + 0, args + 1};
+		tTJSVariant funcresult;
+		tjs_error er =
+			FuncCall(0, missing_name.c_str(), missing_name.GetHint(), &funcresult,
+				2, pargs, this);
+		if(!TJS_FAILED(er) && funcresult.Type() != tvtVoid)
+			res = true;
 	}
 	catch(...)
 	{
@@ -1629,11 +1601,66 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		const tjs_char *ctx = TJS::GalBoxCurCtx;
 		if(ctx) for(const tjs_char *q = ctx; *q && k < 120; ++q) cn[k++] = (*q < 128) ? (char)*q : '?';
 		cn[k] = 0;
-		std::fprintf(stderr, "[names] obj=%p ctx=%s has=%d stub=%d cls=%d\n",
-			(void *)this, cn[0] ? cn : "?", Find(membername, hint) ? 1 : 0,
-			Find(TJS_W("isUiStub"), NULL) ? 1 : 0, 0);
+		tTJSSymbolData *dg = Find(membername, hint);
+		std::fprintf(stderr, "[names] obj=%p ctx=%s has=%d stub=%d cls=%d vtype=%d msgL=%d dlgL=%d\n",
+			(void *)this, cn[0] ? cn : "?", dg ? 1 : 0,
+			Find(TJS_W("isUiStub"), NULL) ? 1 : 0, 0,
+			dg ? (int)((const tTJSVariant *)&dg->Value)->Type() : -9,
+			Find(TJS_W("marginRCh"), NULL) ? 1 : 0,
+			Find(TJS_W("isDialogLayer"), NULL) ? 1 : 0);
+		if(s_probeNames && cn && strcmp(cn, "EventProxyLayer") == 0) {
+			for(size_t ci = 0; ci < ClassNames.size() && ci < 6; ++ci) {
+				const unsigned char *raw = (const unsigned char *)ClassNames[ci].c_str();
+				std::fprintf(stderr, "[names]   class[%zu] hex=", ci);
+				for(int bi = 0; bi < 40 && raw[bi]; ++bi) std::fprintf(stderr, "%02x", raw[bi]);
+				std::fprintf(stderr, "\n");
+			}
+		}
 	}
 	tTJSSymbolData * data = Find(membername, hint);
+	// GalBox：KAGEX 的 UI 注册表兜底。
+	//
+	// `EventProxyLayer` 的字节码只有一句：`this.target = owner.names[tag];`
+	// `if (this.target === void) throw "レイヤ <tag>がありません"`。owner 是游戏
+	// 自己的图层实例，它的 `names` 是类里 `new Dictionary()` 出来的**原生字典**，
+	// 所以脚本侧的 property getter 拦不住（子类 `var names` 直接遮蔽）——
+	// 只能在这个属性读点补：只要是 EventProxyLayer 在读 names，且那份字典
+	// 还没有 game 需要的层，就调 TJS 侧的 `__gbFillNames` 把替身层塞进去。
+	//
+	// 命中面很窄（上下文名 + 成员名 + 对象类型），对本就正常的图层没有任何影响。
+	if(membername && data && !TJS_strcmp(membername, TJS_W("names")))
+	{
+		static const bool s_uiDisabled = getenv("GALBOX_UI_STUB") != NULL &&
+			std::string(getenv("GALBOX_UI_STUB")) == "0";
+		if(!s_uiDisabled)
+		{
+			const tjs_char *ctx = TJS::GalBoxCurCtx;
+			if(ctx && !TJS_strcmp(ctx, TJS_W("EventProxyLayer")))
+			{
+				tTJSVariant &mv = *(tTJSVariant *)&data->Value;
+				if(mv.Type() == tvtObject)
+				{
+					extern tTJS *GalBoxEngineExtern();
+					tTJS *eng = GalBoxEngineExtern();
+					iTJSDispatch2 *global = eng ? eng->GetGlobalNoAddRef() : NULL;
+					if(global)
+					{
+						tTJSVariant fn;
+						if(TJS_SUCCEEDED(global->PropGet(0, TJS_W("__gbUiAdoptNames"), NULL, &fn, global)) &&
+							fn.Type() == tvtObject)
+						{
+							tTJSVariantClosure clo = fn.AsObjectClosureNoAddRef();
+							tTJSVariant selfVar((iTJSDispatch2 *)this);
+							tTJSVariant *args[1] = { &selfVar };
+							tTJSVariant ret;
+							clo.FuncCall(0, NULL, NULL, &ret, 1, args, global);
+						}
+					}
+				}
+			}
+		}
+	}
+
 	if(!data)
 	{
 		if(CallMissing)

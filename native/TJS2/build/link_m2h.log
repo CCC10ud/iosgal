@@ -1,229 +1,229 @@
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealJump(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4025:48: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 4025 |     std::printf("[m2h] REALJUMP -> probeValue=%d\n", IntField(j, "probeValue"));
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4041:48: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 4041 |     std::printf("[m2h] REALJUMP -> probeValue=%d\n", IntField(j, "probeValue"));
       |                                               ~^     ~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                |             |
       |                                                int           long long int
       |                                               %lld
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealFg(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4062:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 4062 |     std::printf("[m2h] REALFG -> probeValue=%d imageDecoded=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4078:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 4078 |     std::printf("[m2h] REALFG -> probeValue=%d imageDecoded=%d\n",
       |                                             ~^
       |                                              |
       |                                              int
       |                                             %lld
- 4063 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+ 4079 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~     
       |                         |
       |                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4062:62: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 4062 |     std::printf("[m2h] REALFG -> probeValue=%d imageDecoded=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4078:62: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 4078 |     std::printf("[m2h] REALFG -> probeValue=%d imageDecoded=%d\n",
       |                                                             ~^
       |                                                              |
       |                                                              int
       |                                                             %lld
- 4063 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+ 4079 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
       |                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                    |
       |                                                    long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealScnTap(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4160:59: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 4160 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4176:59: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 4176 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
       |                                                          ~^
       |                                                           |
       |                                                           int
       |                                                          %lld
- 4161 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
+ 4177 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~                  
       |                         |
       |                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4160:67: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 4160 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4176:67: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 4176 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
       |                                                                  ~^
       |                                                                   |
       |                                                                   int
       |                                                                  %lld
- 4161 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
+ 4177 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
       |                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                                      |
       |                                                                      long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4160:85: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
- 4160 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:4176:85: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
+ 4176 |     std::printf("[m2h] REALSCNTAP after exec: probeValue=%d segs=%d save/load bits=%d\n",
       |                                                                                    ~^
       |                                                                                     |
       |                                                                                     int
       |                                                                                    %lld
- 4161 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
- 4162 |                 IntField(j, "probeValue") / 1000000);
+ 4177 |                 IntField(j, "probeValue"), IntField(j, "probeValue") % 10000,
+ 4178 |                 IntField(j, "probeValue") / 1000000);
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                                  
       |                                           |
       |                                           long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealScnAlt(const char*, const char*, const char*, int, int)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6243:52: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
- 6243 |         std::printf("[m2h] %s fatal: %s | %s line=%d\n", label, fatal.c_str(),
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6259:52: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
+ 6259 |         std::printf("[m2h] %s fatal: %s | %s line=%d\n", label, fatal.c_str(),
       |                                                   ~^
       |                                                    |
       |                                                    int
       |                                                   %lld
- 6244 |                     StrField(j, "fatalBlock").c_str(), IntField(j, "fatalLine"));
+ 6260 |                     StrField(j, "fatalBlock").c_str(), IntField(j, "fatalLine"));
       |                                                        ~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                                |
       |                                                                long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6250:59: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
- 6250 |     std::printf("[m2h] %s probeValue=%d textOps=%d texts=%d err=%s\n", label, pv,
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6266:59: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
+ 6266 |     std::printf("[m2h] %s probeValue=%d textOps=%d texts=%d err=%s\n", label, pv,
       |                                                          ~^
       |                                                           |
       |                                                           int
       |                                                          %lld
- 6251 |                 textOps, IntField(j, "scnPlayTexts"),
+ 6267 |                 textOps, IntField(j, "scnPlayTexts"),
       |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~       
       |                                  |
       |                                  long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealBgImg(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6320:64: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
- 6320 |     std::printf("[m2h] REALBGIMG tries=%d hits=%d last=%s dec=%d err=%s\n", tries,
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6336:64: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
+ 6336 |     std::printf("[m2h] REALBGIMG tries=%d hits=%d last=%s dec=%d err=%s\n", tries,
       |                                                               ~^
       |                                                                |
       |                                                                int
       |                                                               %lld
- 6321 |                 hits, last.c_str(), IntField(j, "imageDecoded"),
+ 6337 |                 hits, last.c_str(), IntField(j, "imageDecoded"),
       |                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
       |                                             |
       |                                             long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealScn(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6611:47: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6611 |     std::printf("[m2h] REALSCN -> probeValue=%d\n", IntField(j, "probeValue"));
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6627:47: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6627 |     std::printf("[m2h] REALSCN -> probeValue=%d\n", IntField(j, "probeValue"));
       |                                              ~^     ~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                               |             |
       |                                               int           long long int
       |                                              %lld
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6614:63: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
- 6614 |         std::printf("[m2h] REALSCN fatal: %s | block=%s line=%d exception=%s\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6630:63: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
+ 6630 |         std::printf("[m2h] REALSCN fatal: %s | block=%s line=%d exception=%s\n",
       |                                                              ~^
       |                                                               |
       |                                                               int
       |                                                              %lld
- 6615 |                     fatal.c_str(), StrField(j, "fatalBlock").c_str(),
- 6616 |                     IntField(j, "fatalLine"), StrField(j, "fatalException").c_str());
+ 6631 |                     fatal.c_str(), StrField(j, "fatalBlock").c_str(),
+ 6632 |                     IntField(j, "fatalLine"), StrField(j, "fatalException").c_str());
       |                     ~~~~~~~~~~~~~~~~~~~~~~~~                   
       |                             |
       |                             long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6626:53: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6626 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6642:53: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6642 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
       |                                                    ~^
       |                                                     |
       |                                                     int
       |                                                    %lld
- 6627 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
+ 6643 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
       |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~       
       |                             |
       |                             long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6626:63: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 6626 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6642:63: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 6642 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
       |                                                              ~^
       |                                                               |
       |                                                               int
       |                                                              %lld
- 6627 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
+ 6643 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
       |                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                         |
       |                                                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6626:72: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
- 6626 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6642:72: warning: format ‘%d’ expects argument of type ‘int’, but argument 4 has type ‘long long int’ [-Wformat=]
+ 6642 |         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
       |                                                                       ~^
       |                                                                        |
       |                                                                        int
       |                                                                       %lld
- 6627 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
- 6628 |                     IntField(j, "scnSegTotal"));
+ 6643 |                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
+ 6644 |                     IntField(j, "scnSegTotal"));
       |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~                          
       |                             |
       |                             long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6644:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6644 |     std::printf("[m2h] REALSCN bgPimg tries=%d hits=%d last=%s\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6660:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6660 |     std::printf("[m2h] REALSCN bgPimg tries=%d hits=%d last=%s\n",
       |                                             ~^
       |                                              |
       |                                              int
       |                                             %lld
- 6645 |                 IntField(snap, "bgPimgTries"), IntField(snap, "bgPimgHits"),
+ 6661 |                 IntField(snap, "bgPimgTries"), IntField(snap, "bgPimgHits"),
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
       |                         |
       |                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6644:54: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 6644 |     std::printf("[m2h] REALSCN bgPimg tries=%d hits=%d last=%s\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6660:54: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 6660 |     std::printf("[m2h] REALSCN bgPimg tries=%d hits=%d last=%s\n",
       |                                                     ~^
       |                                                      |
       |                                                      int
       |                                                     %lld
- 6645 |                 IntField(snap, "bgPimgTries"), IntField(snap, "bgPimgHits"),
+ 6661 |                 IntField(snap, "bgPimgTries"), IntField(snap, "bgPimgHits"),
       |                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                        |
       |                                                        long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6688:89: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
- 6688 |     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d segs=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6704:89: warning: format ‘%d’ expects argument of type ‘int’, but argument 5 has type ‘long long int’ [-Wformat=]
+ 6704 |     std::printf("[m2h] REALSCN maxFrameTextOps=%d textFrames=%d textVisibleOps=%d segs=%d\n",
       |                                                                                        ~^
       |                                                                                         |
       |                                                                                         int
       |                                                                                        %lld
- 6689 |                 peak, frames, vt, IntField(snap, "scnSegs"));
+ 6705 |                 peak, frames, vt, IntField(snap, "scnSegs"));
       |                                   ~~~~~~~~~~~~~~~~~~~~~~~~~                              
       |                                           |
       |                                           long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6693:45: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6693 |     std::printf("[m2h] REALSCN windowFills=%d\n", IntField(snap, "windowFills"));
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6709:45: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6709 |     std::printf("[m2h] REALSCN windowFills=%d\n", IntField(snap, "windowFills"));
       |                                            ~^     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                             |             |
       |                                             int           long long int
       |                                            %lld
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6707:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6707 |     std::printf("[m2h] REALSCN transReports=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6723:46: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6723 |     std::printf("[m2h] REALSCN transReports=%d\n",
       |                                             ~^
       |                                              |
       |                                              int
       |                                             %lld
- 6708 |                 IntField(snap, "transReports"));
+ 6724 |                 IntField(snap, "transReports"));
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                         |
       |                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6717:53: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 6717 |     std::printf("[m2h] REALSCN soundPlays=%d stops=%d lastSound=%s\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6733:53: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 6733 |     std::printf("[m2h] REALSCN soundPlays=%d stops=%d lastSound=%s\n",
       |                                                    ~^
       |                                                     |
       |                                                     int
       |                                                    %lld
- 6718 |                 sp, IntField(snap, "soundStops"),
+ 6734 |                 sp, IntField(snap, "soundStops"),
       |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~     
       |                             |
       |                             long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealSprite(const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6792:50: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6792 |     std::printf("[m2h] REALSPRITE -> probeValue=%d imageDecoded=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6808:50: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6808 |     std::printf("[m2h] REALSPRITE -> probeValue=%d imageDecoded=%d\n",
       |                                                 ~^
       |                                                  |
       |                                                  int
       |                                                 %lld
- 6793 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+ 6809 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~         
       |                         |
       |                         long long int
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6792:66: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
- 6792 |     std::printf("[m2h] REALSPRITE -> probeValue=%d imageDecoded=%d\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6808:66: warning: format ‘%d’ expects argument of type ‘int’, but argument 3 has type ‘long long int’ [-Wformat=]
+ 6808 |     std::printf("[m2h] REALSPRITE -> probeValue=%d imageDecoded=%d\n",
       |                                                                 ~^
       |                                                                  |
       |                                                                  int
       |                                                                 %lld
- 6793 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
+ 6809 |                 IntField(j, "probeValue"), IntField(j, "imageDecoded"));
       |                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
       |                                                    |
       |                                                    long long int
 /home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp: In function ‘int RunCaseRealTitleRun(const char*, const char*)’:
-/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6925:51: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
- 6925 |     std::printf("[m2h] REALTITLERUN eight bits = %d (want 11111111)\n",
+/home/user/Doubao/chats/38457198959784450/repo/native/Host/test_m2h.cpp:6941:51: warning: format ‘%d’ expects argument of type ‘int’, but argument 2 has type ‘long long int’ [-Wformat=]
+ 6941 |     std::printf("[m2h] REALTITLERUN eight bits = %d (want 11111111)\n",
       |                                                  ~^
       |                                                   |
       |                                                   int
       |                                                  %lld
- 6926 |                 IntField(j, "probeValue"));
+ 6942 |                 IntField(j, "probeValue"));
       |                 ~~~~~~~~~~~~~~~~~~~~~~~~~          
       |                         |
       |                         long long int

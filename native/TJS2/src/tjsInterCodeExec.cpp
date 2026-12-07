@@ -35,6 +35,13 @@ namespace TJS
 bool GalBoxLenientClassPropGet = false;
 // 诊断：最近进入 ExecuteCode 的上下文名（不做栈式恢复，只需就近那个）。
 const tjs_char *GalBoxCurCtx = NULL;
+// 当前正在跑的 tTJS。tjsObject.cpp 里的 UI 兜底要从属性读点回调 TJS 函数，
+// 而那里拿不到引擎指针（没有全局的 TJSGetEngine），所以在这里存一份。
+tTJS *GalBoxEngine = NULL;
+const tjs_char *GalBoxCurBlockName = NULL;
+// 给 tjsObject.cpp 用的取值入口（它在另一个编译单元里，直接 extern 变量
+// 会撞命名空间，函数更省事）。
+tTJS *GalBoxEngineExtern() { return GalBoxEngine; }
 // 反汇编输出：宽字符 -> UTF-8 打到 stdout（TJS 自己的 console 输出被宿主吞了）
 static void GalBoxDumpOut(const tjs_char *msg, void *data)
 {
@@ -1116,6 +1123,8 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 
 	tjs_int32 *codesave;
 	GalBoxCurCtx = Name;
+	GalBoxCurBlockName = Block ? Block->GetName() : NULL;
+	GalBoxEngine = Block->GetTJS();
 	// GALBOX_DUMP_CTX=<子串>：反汇编名字含该子串的上下文，用来读真包字节码。
 	{
 		static const char *dumpctx = getenv("GALBOX_DUMP_CTX");

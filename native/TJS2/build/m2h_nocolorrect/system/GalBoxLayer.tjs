@@ -30,12 +30,29 @@
 // ---------------------------------------------------------------- Layer 本体
 class Layer
 {
-	var visible = true;
+	// M129：这些几何/可见性成员必须做成 **property**，不能是 `var`。
+	// KAGEX 的 AnimationLayer（以及 MessageLayer 等）用
+	//     property visible { getter(){ return super.visible; } setter(v){ super.visible=v; } }
+	// 覆写它们，而本引擎的脚本类 super 代理**取不到父类用 `var` 声明的成员**
+	//（M2e-33 记录的已知缺口）—— super.visible 拿到 void，再被当对象用就是
+	// 「Cannot convert the variable type ((void) to Object)」，整条 react 链断在
+	// 这里。改成 property 之后 super 代理能解析到。
+	var _gbVisible = true;
+	property visible
+	{
+		getter { return _gbVisible; }
+		setter(v) { _gbVisible = v; }
+	}
 	var left = 0;
 	var top = 0;
 	var width = 0;
 	var height = 0;
-	var opacity = 255;
+	var _gbOpacity = 255;
+	property opacity
+	{
+		getter { return _gbOpacity; }
+		setter(v) { _gbOpacity = v; }
+	}
 	var absolute = 0;
 	var type = 0;
 	// M92: 真包 MainWindow.tjs 读 layer.drawDevice（官方 Layer 的可投影对象）
@@ -299,8 +316,12 @@ class Layer
 		// marginRCh * _fontSize`），而消息层没有图，imageWidth 一直是 0 →
 		// relinexpos 变 NaN → `x >= NaN` 恒 false → 一行 60 字全摊到屏幕外、
 		// 永不折行（实测 52 个 glyph 只有 1 个 y）。有图的层不受影响（图幅优先）。
-		if(imageWidth <= 0) imageWidth = w;
-		if(imageHeight <= 0) imageHeight = h;
+		// 比较本身要包 try：KAGEX 的 setSize 有时被塞进来的是对象
+		//（`layer.setSize(w, h)` 里 w/h 来自别的成员），一旦 imageWidth 被
+		// 某个子类实现成对象，`<=` 会抛「Cannot convert the variable type
+		// (object) to int」把整条链顶死（M129 真包实测）。
+		try { if(imageWidth <= 0) imageWidth = w; } catch (e) { imageWidth = w; }
+		try { if(imageHeight <= 0) imageHeight = h; } catch (e) { imageHeight = h; }
 		_syncVisual();
 	}
 	// M2E20_END
@@ -359,6 +380,14 @@ class Layer
 
 	// M2E10_FONT_BEGIN —— M2e-10 负向对照按此标记整段删除
 	// 官方 LayerIntf.cpp 的 `font` 是原生属性，返回 Font 实例。
+	// KAGEX 的「具名子层注册表」。官方 LayerIntf 里它是原生成员；这边做成
+	// 带 getter 的属性，**第一次读的时候**才把 UI 替身补进去。
+	//
+	// 为什么不能像 M128 那样在构造里塞：KAGEX 的每个图层子类都会在自己的
+	// 构造里重新 `names = new Dictionary()`（反汇编 MessageLayer 构造
+	// 0x254-0x264 就是 `new Dictionary()` → `spds names`），构造期塞的东西
+	// 一律被覆盖。改到读的时候兜，才盖得住。
+	var _gbNames = null;
 	// AnimationLayer.tjs:343 构造时读 font.face / font.height。
 	var font;
 
@@ -368,28 +397,52 @@ class Layer
 	}
 	// M2E10_FONT_END
 
+	property names
+	{
+		getter
+		{
+			try {
+				if (global.__gbNameGetN === void) global.__gbNameGetN = 0;
+				global.__gbNameGetN = global.__gbNameGetN + 1;
+				if (global.__gbNameGetN <= 3) System.inform("gbname get " + global.__gbNameGetN);
+			} catch (eX) { }
+			var d = _gbNames;
+			if (d === void || d === null) {
+				d = %[];
+				_gbNames = d;
+			}
+			// 空字典 = 还没人往里注册 → 补一批「存在但不可见」的层。
+			// EventProxyLayer 的字节码是 `owner.names[tag]; if (=== void) throw`，
+			// 有了这批替身它就不会抛，快捷菜单能建出来（点不动，但启动链继续）。
+			var empty = 0;
+			try { empty = (d.count == 0) ? 1 : 0; } catch (e0) { empty = 0; }
+			if (empty == 1) {
+				var busy = 0;
+				try { busy = global.__gbUiFilling; } catch (e1) { busy = 0; }
+				if (busy == 0 && global.__gbFillNames !== void) {
+					global.__gbUiFilling = 1;
+					try { global.__gbFillNames(d, window); } catch (e2) { }
+					global.__gbUiFilling = 0;
+				}
+			}
+			return d;
+		}
+		setter(v)
+		{
+			try {
+				if (global.__gbNameSetN === void) global.__gbNameSetN = 0;
+				global.__gbNameSetN = global.__gbNameSetN + 1;
+				if (global.__gbNameSetN <= 3) System.inform("gbname set " + global.__gbNameSetN);
+			} catch (eY) { }
+			_gbNames = v;
+		}
+	}
+
 	function Layer(win, par)
 	{
 		window = win;
 		parent = par;
 		initFont();
-		// M128：KAGEX 的各 UI 类（DialogLayer / QuickMenuLayerBase / EventProxyLayer）
-		// 都是从「自己的上层」取 uibase：`owner.uibase` / `window.names[tag]`。
-		// 官方 uibase 是 UILoader 按 uipsd/*.psd 切出来的，我们没有 PSD 解析，
-		// 于是这里统一挂上替身（不可见、0×0，只保证 tag 名字存在）。
-		// 不这样做，quickmenu 的构造器第一句就是
-		// `EventProxyLayer: レイヤ customがありません`。
-		// 读不存在的全局成员会抛，必须 try 包住（Layer 骨架可能单独被加载，
-		// 那时 GalBoxWindow.tjs 里的 __gbUiStubOn 根本不存在 —— M2f 夹具就是）。
-		var gbUiStubOn = 0;
-		try { gbUiStubOn = global.__gbUiStubOn; } catch (e) { gbUiStubOn = 0; }
-		if (gbUiStubOn) {
-			try {
-				uibase = global.__gbMakeUiBase();
-				names = uibase.names;
-			} catch (e) {
-			}
-		}
 		// M1：分配场景图 id 并登记父子关系。parent 通常是 Layer；但官方
 		// `new Layer(win)`（父层是窗口）也合法，此时 par._gid 为 void ⇒ -1。
 		// par 也可能是 null（官方脚本里 `new KAGLayer(null,null)` 这种
