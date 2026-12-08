@@ -3410,6 +3410,13 @@ ok("srcSize > 0 && dstSize == srcSize" in _lib_swift and
    "已拷贝的部分留着" in _lib_swift,
    "拷贝：断点续拷（同大小文件直接跳过），中断后再导同一个接着拷而不是从头")
 
+ok("GalBoxBuild" in _lib_swift and "buildTag" in _lib_swift and
+   "GalBoxBuild" in read("tools/build_native.sh"),
+   "出包：每个包写死构建标记并显示在列表头部，装上后能一眼确认是哪个包")
+ok("galbox-import.log" in _lib_swift and "copystart" in _lib_swift and
+   "probe " in _lib_swift,
+   "导入：探针/决定/拷贝起止逐行落盘到 Documents/galbox-import.log，真机问题不用靠猜")
+
 ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
    "SettingsViewController.swift" in _pbx and
    _pbx.count("in Sources */,") >= 12,

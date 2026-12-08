@@ -120,6 +120,17 @@ else
   echo "::warning::未链接音频层，本包将无 BGM/语音（跑 tools/build_opus_ios.sh 可启用）"
 fi
 
+# 给每个包打一个可肉眼核对的构建标记：装上后 App 头部会显示它。
+# 没有这个标记时，「装了没装新版」全靠猜 —— M187 的进度条/原地读取就是在
+# 这种猜测里被当成「还是转圈」。Info.plist 在 CI 里是临时 checkout，改完不用还原。
+BUILD_STAMP="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILD_COUNT="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+PLIST="ios-native/GalBoxNative/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_COUNT" "$PLIST" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Delete :GalBoxBuild" "$PLIST" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :GalBoxBuild string $BUILD_STAMP" "$PLIST"
+echo "构建标记: $BUILD_STAMP (#$BUILD_COUNT)"
+
 echo "--- xcodebuild archive (无 Apple 开发者签名) ---"
 xcodebuild \
   -project ios-native/GalBoxNative.xcodeproj \

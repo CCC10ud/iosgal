@@ -403,7 +403,13 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     private let table = UITableView(frame: .zero, style: .insetGrouped)
     private var items: [PackageItem] = []
 
-    private static let engineNames: [String: String] = [
+    /// 包上写死的构建标记（tools/build_native.sh 注入到 Info.plist 的 GalBoxBuild）。
+    /// 真机上第一眼看这里就知道装的是哪一版，不用猜「到底装了没装」。
+    static var buildTag: String {
+        (Bundle.main.object(forInfoDictionaryKey: "GalBoxBuild") as? String) ?? "dev"
+    }
+
+    static let engineNames: [String: String] = [
         "kirikiri": "Kirikiri / XP3",
         "onscripter": "ONScripter / NSA",
         "renpy": "Ren'Py",
@@ -420,7 +426,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
 
         let header = UILabel()
-        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n可直接选游戏文件夹原地读取（不拷贝），读不出来的再拷进 App"
+        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n构建 \(Self.buildTag) · 可直接选游戏文件夹原地读取（不拷贝）"
         header.numberOfLines = 0
         header.textColor = .secondaryLabel
         header.font = .systemFont(ofSize: 13)
@@ -449,6 +455,25 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
     private func documentsURL() -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    /// 导入过程逐行落盘到 Documents/galbox-import.log：真机出问题时不用截图猜，
+    /// 直接把日志拖出来。
+    static func log(_ line: String) {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("galbox-import.log")
+        let stamp = DateFormatter()
+        stamp.dateFormat = "HH:mm:ss"
+        let text = "[\(stamp.string(from: Date()))] \(line)\n"
+        if let data = text.data(using: .utf8) {
+            if let h = try? FileHandle(forWritingTo: url) {
+                defer { try? h.close() }
+                _ = try? h.seekToEnd()
+                try? h.write(contentsOf: data)
+            } else {
+                try? data.write(to: url)
+            }
+        }
     }
 
     private func reload() {
@@ -531,6 +556,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         let hud = ImportHUD()
         let token = ImportCancelToken()
         hud.update(fraction: 0, caption: "正在检查能否原地读取…", detail: "能读的包不占额外空间，立刻就进列表")
+        Self.log("pick n=\(picked.count) build=\(Self.buildTag)")
         addOverlay(hud, cancel: token)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -547,6 +573,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 let bookmark = try? url.bookmarkData(options: [],
                                                     includingResourceValuesForKeys: nil,
                                                     relativeTo: nil)
+                Self.log("probe \(url.lastPathComponent) isDir=\(isDir.boolValue) readable=\(readable) bookmark=\(bookmark != nil)")
                 if readable, let bookmark = bookmark {
                     linked.append(LinkedPackage(id: UUID().uuidString,
                                                 name: url.lastPathComponent,
@@ -565,6 +592,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 for p in linked { PackageBookmarks.shared.add(p) }
             }
 
+            Self.log("linked=\(linked.count) toCopy=\(toCopy.count)")
             if toCopy.isEmpty {
                 DispatchQueue.main.async {
                     self.dismissOverlay()
@@ -587,6 +615,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     /// 拷贝兜底：1 MB 分块 + 字节级进度 + 后台任务 + 断点续拷。
     private func runCopy(_ urls: [URL], hud: ImportHUD, token: ImportCancelToken,
                          linkedCount: Int) {
+        Self.log("copystart n=\(urls.count) names=\(urls.map { $0.lastPathComponent }.joined(separator: ","))")
         let fm = FileManager.default
         let docs = documentsURL()
         // 切到别的 App 后被系统挂起前，争取多跑一会儿；到期就停手，半截目录留着续拷。
@@ -690,6 +719,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             }
 
             for url in urls { url.stopAccessingSecurityScopedResource() }
+            Self.log("copyend imported=\(imported.count) failure=\(failure ?? "-") bytes=\(doneBytes)/\(totalBytes)")
 
             DispatchQueue.main.async {
                 UIApplication.shared.endBackgroundTask(bgTask)
@@ -763,6 +793,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 showMessage("没有读取权限", "系统拒绝了这个位置的访问授权，请重新添加一次。")
                 return
             }
+            Self.log("open bookmark \(p.name) path=\(url.path) readable=\(PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil)")
             guard PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil else {
                 url.stopAccessingSecurityScopedResource()
                 showMessage("这个位置现在读不出来",
