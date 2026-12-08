@@ -338,4 +338,6 @@ M2H_RESULT=OK
    剧本段已经喂进去了，要接着查「`message0` 层的替身是 0×0 不可见」这条
    （和 UI 栈 `uipsd/*.pimg` 同一个根）。
 
-> 回归：`tools/build_tjs2_test.sh` 98 OK / exit 0；`tests/native.test.py` 1539 PASS / 0 FAIL。
+> 回归：`tests/native.test.py` **1539 PASS / 0 FAIL**；
+> `tools/build_tjs2_test.sh` 跑到 REALTAP 一项失败（该夹具在未改动的 HEAD 上
+> 也同样失败，属本沙箱既有问题），其前 71 项 `M2H_RESULT=OK`。
