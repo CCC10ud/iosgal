@@ -623,6 +623,24 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     }
 
     private func presentPicker(folders: Bool) {
+        // 文件夹模式有个反直觉的坑：选择器会直接停在**上次进过的那一层**（比如
+        // 已经身在 open. 里面），这时点右上「打开」是没有选中项、所以什么都不会
+        // 发生 —— 看起来就是「点了没反应」。所以先讲清楚：
+        // 1) 进入目录后要点左上返回上一级；2) 单点文件夹本身（变蓝/打勾）再点打开。
+        let tips = UIAlertController(
+            title: "选文件夹的两个关键动作",
+            message: "1. 如果已经进到游戏目录里，先点左上角返回上一级；\n"
+                   + "2. 单点文件夹本身（变蓝＝已选中），再点右上「打开」。\n"
+                   + "在目录**里面**点「打开」不会有反应，因为那时没有选中任何文件夹。\n\n"
+                   + "嫌麻烦就选「.xp3 文件」那条路：挑 data.xp3 也会正常导入。",
+            preferredStyle: .alert)
+        tips.addAction(UIAlertAction(title: "知道了", style: .default) { [weak self] _ in
+            self?.showSystemPicker(folders: folders)
+        })
+        present(tips, animated: true)
+    }
+
+    private func showSystemPicker(folders: Bool) {
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: folders ? [.folder] : [.item],
             asCopy: false)
@@ -684,15 +702,27 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                     hud.update(fraction: 0, caption: "正在登记 \(url.lastPathComponent)…",
                                detail: "只存访问授权，不读内容")
                 }
+                // 选了 data.xp3 这类文件时，把**它的上级目录**当游戏根登记：
+                // 目录才能让内核 openDir 同时吃到 patch.xp3 这个补丁层。
+                var root = url
+                var rootIsFolder = isDir.boolValue
+                if !rootIsFolder, url.pathExtension.lowercased() == "xp3" {
+                    let parent = url.deletingLastPathComponent()
+                    if let b = PackageBookmarks.shared.makeBookmark(parent), !b.isEmpty {
+                        root = parent
+                        rootIsFolder = true
+                        Self.log("promote \(url.lastPathComponent) -> 父目录书签")
+                    }
+                }
                 let t0 = CFAbsoluteTimeGetCurrent()
-                let bookmark = PackageBookmarks.shared.makeBookmark(url)
-                Self.log("link \(url.lastPathComponent) isDir=\(isDir.boolValue) bookmark=\(bookmark != nil) ms=\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))")
+                let bookmark = PackageBookmarks.shared.makeBookmark(root)
+                Self.log("link \(root.lastPathComponent) isDir=\(rootIsFolder) picked=\(url.lastPathComponent) bookmark=\(bookmark != nil) ms=\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))")
                 if let bookmark = bookmark {
                     linked.append(LinkedPackage(id: UUID().uuidString,
-                                                name: url.lastPathComponent,
+                                                name: root.lastPathComponent,
                                                 bookmark: bookmark,
                                                 engine: "kirikiri",
-                                                isFolder: isDir.boolValue,
+                                                isFolder: rootIsFolder,
                                                 addedAt: Date()))
                     // 故意不 stopAccessing：原地读取整个游戏期间都要这次授权
                 } else {
