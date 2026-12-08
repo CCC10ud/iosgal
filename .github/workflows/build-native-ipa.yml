@@ -63,11 +63,11 @@ jobs:
 
   build:
     name: 在 macOS runner 上编译原生 arm64 App 并打 ipa
-    # ⚠️ 不要钉具体版本：macos-14 在 2026 年已退役，钉死会让 job 一直等不到
-    # runner（表现为 cancelled / steps=0 / runner_name 为空，看起来像代码失败，
-    # 实际是标签不存在）。用 macos-latest 跟着镜像走，版本差异交给下面的
-    # xcode-select / xcrun 自适应。
-    runs-on: macos-latest
+    # ⚠️ 池子实测（2026-12-08 probe）：macos-latest / macos-15 / macos-26 / macos-13
+    # 在本账号下全部 queued→cancelled（runner_name 为空，15 分钟无机器），只有
+    # macos-15-intel 能真派到机器并跑通。别改回 macos-latest，否则 ipa 永远出不来。
+    # Intel 主机交叉编 iOS arm64 完全没问题（目标 arch 由 SDK 决定，与宿主无关）。
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       WANTED_XCODE: ${{ inputs.xcode }}
