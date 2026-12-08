@@ -118,7 +118,7 @@ enum PackageProbe {
                         if n.lowercased() == "data.xp3" { preferred = u }
                         else if fallback == nil { fallback = u }
                     } else if !n.hasPrefix("."),
-                              (try? u.resourceValues(forKeys: [.isDirectoryKey])?.isDirectory) == true {
+                              (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                         next.append(u)
                     }
                 }
