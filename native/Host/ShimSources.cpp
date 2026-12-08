@@ -892,6 +892,11 @@ class Layer
 		{
 			this.inTransition = false;
 			if(window !== void) window.transCount = 0;
+			// M184b：`transCount` 真正的宿主是 MainWindow（`var transCount`），
+			// waitTransition 读的是 `kag.transCount`（`this` 就是 kag）。
+			// 层上的 `window` 未必指向同一个对象，所以这里必须再按 kag 复位一次，
+			// 否则 `[wt]` 依旧看到非零、依旧 wait('trans') —— 探针实测 lt=wt 停死。
+			if(typeof kag != "undefined" && kag.transCount > 0) kag.transCount = 0;
 		}
 		catch(eT2) {}
 	}
@@ -4909,6 +4914,11 @@ class KAGParser
 	{
 		if(__compatInstalled == 1 && force != 1) return;
 		var h = void;
+		// M184c：**保持原样**。试过「this.handlers 缺失时回退到
+		// kag.mainConductor.handlers / kag.getHandlers()」，REALPLAY 立刻红：
+		// 兼容表的绑定全靠 `incontextof this`，换了字典却没换上下文，标签装进
+		// 一份没人派发的表里，first.ks 直接 `Member "bg" does not exist`。
+		// 这里只记录观测（demo 包上确实没有 handlers），不改行为。
 		try { h = this.handlers; } catch(e) { h = void; }
 		if(h === void) return;
 		__compatInstalled = 1;

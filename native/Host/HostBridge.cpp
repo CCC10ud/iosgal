@@ -5899,6 +5899,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
             "  + \"|st=\" + st"
+            // M184：最后派发的标签名。跑包「点不动」时，dt 里的 dt 是累计次数，
+            // 看不出停在哪；lastTagName 是 Conductor.onTag 每次前置的，直接可读。
+            "  + \"|lt=\" + (kag.mainConductor.lastTagName === void"
+            "           ? \"?\" : kag.mainConductor.lastTagName)"
+            "  + \"|tc=\" + kag.transCount"
+            "  + \",\" + (kag.fore.transCount === void ? -9 : kag.fore.transCount)"
+            "  + \"|cs=\" + kag.conductor.status\n"
             // M129 诊断：标题按钮按下去之后到底发生了什么。真包在标题页停住
             // 时，第一件要分清的是「没按下」「按下但 start.ks 没跑起来」。
             "  + \"|tb=\" + kag.mainConductor._titleBtnReady"

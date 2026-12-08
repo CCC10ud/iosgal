@@ -762,6 +762,11 @@ class Layer
 		{
 			this.inTransition = false;
 			if(window !== void) window.transCount = 0;
+			// M184b：`transCount` 真正的宿主是 MainWindow（`var transCount`），
+			// waitTransition 读的是 `kag.transCount`（`this` 就是 kag）。
+			// 层上的 `window` 未必指向同一个对象，所以这里必须再按 kag 复位一次，
+			// 否则 `[wt]` 依旧看到非零、依旧 wait('trans') —— 探针实测 lt=wt 停死。
+			if(typeof kag != "undefined" && kag.transCount > 0) kag.transCount = 0;
 		}
 		catch(eT2) {}
 	}

@@ -4561,6 +4561,13 @@ ok("kag.mainConductor._selCount == 0" in bridge_cpp,
    "M184：链接点击以 _selCount==0 为闸门，不碰 KAGEX 已验证的选择肢路径")
 ok("GALBOX_DBG_STALL" in _i9_cpp,
    "M184：停点探针（lastTagName / transCount / status），跑包不推进时能定位到标签")
+_parser_tjs = read("native/KAG/src/system/GalBoxKAGParser.tjs")
+ok('M184c：**保持原样**' in _parser_tjs,
+   "M184c：兼容表故意不回退到别的字典（换字典不换上下文会把 bg 装丢，REALPLAY 实测）")
+ok('if(typeof kag != "undefined" && kag.transCount > 0) kag.transCount = 0;' in _glayer_tjs,
+   "M184b：transCount 按 kag（MainWindow）复位，不指望层上的 window 是同一个对象")
+ok('|lt=' in _hb_cpp,
+   "M184：单拍诊断串带最后一个标签名，跑包停点可直接定位")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

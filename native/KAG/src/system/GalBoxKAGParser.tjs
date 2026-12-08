@@ -3245,6 +3245,11 @@ class KAGParser
 	{
 		if(__compatInstalled == 1 && force != 1) return;
 		var h = void;
+		// M184c：**保持原样**。试过「this.handlers 缺失时回退到
+		// kag.mainConductor.handlers / kag.getHandlers()」，REALPLAY 立刻红：
+		// 兼容表的绑定全靠 `incontextof this`，换了字典却没换上下文，标签装进
+		// 一份没人派发的表里，first.ks 直接 `Member "bg" does not exist`。
+		// 这里只记录观测（demo 包上确实没有 handlers），不改行为。
 		try { h = this.handlers; } catch(e) { h = void; }
 		if(h === void) return;
 		__compatInstalled = 1;
