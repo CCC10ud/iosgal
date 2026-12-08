@@ -837,3 +837,33 @@ fatal、`imageFailures=0`；千恋 193 句不变。
 **注意一个并发陷阱**：workflow 有 `concurrency: native-ipa-<ref>` 且
 `cancel-in-progress: false`，旧 run 卡在队列里会一直占锁，新 push 的 run
 只能干等（`jobs` 列表甚至是空数组）。换标签调试时先 `force-cancel` 掉旧 run。
+
+## 11. 导入这条路：从「只转圈」到「不拷贝」和「能看见」
+
+用户真机导入 2.31 GB 的 `data.xp3` 时，界面一直是转圈——查下来是
+`LibraryViewController` 的旧实现只对 `.zip` 有逐条回调，文件夹 / `.xp3`
+走的是单次 `copyItem`，系统不给任何进度。分两步改：
+
+**M186（有进度）**
+- `ImportHUD` 代替转圈 HUD：标题 / 进度条 / 百分比 / 明细（已拷字节 / 总量 /
+  速度 / 剩余时间）/ 取消按钮。
+- `FileImport.copyFile` 按 1 MB 分块读写信道（`read(upToCount:)`），块级回调
+  换算成字节进度；`copyTree` 保留子目录结构逐文件走同一套。
+- 整个文件夹都支持（内核 `XP3Archive::open` 对目录走 `openDir`，3 层内先找
+  `data.xp3`、再找任意 `.xp3`、最后按散文件目录开）。
+
+**M187（不拷贝 + 断点)**
+- 选中后先 `PackageProbe.playableRoot` 探一次（直接读 11 字节比对内核的
+  `kMark`：`58 50 33 0d 0a 20 0a 1a 8b 67 01`）。读得出来 → 存
+  security-scoped bookmark（`linked-packages.json`），列表标「原地读取（未拷贝）」，
+  玩的时候重新 `resolve` + `startAccessing`，内核直接 fopen，**不占第二份空间**。
+- 读不出来（网盘/云端占位）才走拷贝兜底；拷贝加了
+  `beginBackgroundTask`（切后台还能多跑一段，到期就停手）和**断点续拷**
+  （目标同大小文件直接跳过，再导同一个接着拷）。
+- 踩坑：`(try? url.resourceValues(...)?.isDirectory) == true` 编不过，`try?` 结果
+  已经是 `URLResourceValues?`，再写 `?.` 会让 Swift 报
+  「cannot use optional chaining on non-optional value」。正确写法是括号收在
+  `try?` 外面。
+
+产物：`GalBoxNative-M186-adhoc.ipa`（1,702,047 B）、`GalBoxNative-M187-adhoc.ipa`
+（1,706,? 见 galbox_out），两份都 15 PASS / 0 FAIL。
