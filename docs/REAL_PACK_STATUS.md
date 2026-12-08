@@ -803,3 +803,37 @@ scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
 fatal、`imageFailures=0`；千恋 193 句不变。
 
 基线：`native.test.py` 1567 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。
+
+## 10. 出包这条线破了：macOS runner 池的真实可用标签（M184 首个包）
+
+前面十几轮 ipa 出不来，长期被记成「GitHub 不给 mac 机器」，但真正的
+原因是标签选错。2026-12-08 用一个只跑 `sw_vers` 的探测 workflflow
+（`.github/workflows/probe-mac.yml`，矩阵 6 个标签）一次性问清楚：
+
+| 标签 | 结果 | runner_name |
+|---|---|---|
+| `macos-15-intel` | **success**（秒派机器） | `GitHub Actions 1000000859` |
+| `macos-14` | completed / cancelled | 空 |
+| `macos-13` / `macos-15` / `macos-26` / `macos-latest` | 一直 queued，15 分钟被取消 | 空 |
+
+结论：这个账号下免费池只有 **Intel 镜像**在正常派机器，`macos-latest`
+（现在指向 arm64 的 macos-26）长期无容量。把 `build` job 的 `runs-on`
+从 `macos-latest` 改成 `macos-15-intel` 后，同一份代码第一次真正跑完全流程：
+18/18 步 success、13 分钟、`runner_name` 有值。
+
+工具链（runner 上的实际版本）：Intel 主机 `/Applications/Xcode_16.4.app`，
+`iPhoneOS18.5.sdk`，编译目标 `arm64-apple-ios15.0`。Intel 宿主交叉编 iOS arm64
+不受影响，目标架构由 SDK 决定，与宿主 CPU 无关。
+
+产物（M184，含前面整轮 KAG3 兼容改造）：
+- `GalBoxNative-M184-adhoc.ipa` — 1,687,665 B
+- `GalBoxNative-M184-unsigned.ipa` — 1,668,029 B
+- `tools/verify_ipa.py`：**15 PASS / 0 FAIL**（Mach-O arm64、2,046,112 B
+  非空壳、bundle id `com.galbox.native`、隐私清单与内置 XP3 演示包都在、
+  零 WebView）
+- 包内 `system/GalBoxKAGParser.tjs` 已含 `__gbK3Mask`，确认 M184 代码真的进了包，
+  不是又打了旧源码。
+
+**注意一个并发陷阱**：workflow 有 `concurrency: native-ipa-<ref>` 且
+`cancel-in-progress: false`，旧 run 卡在队列里会一直占锁，新 push 的 run
+只能干等（`jobs` 列表甚至是空数组）。换标签调试时先 `force-cancel` 掉旧 run。
