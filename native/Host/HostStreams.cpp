@@ -526,7 +526,12 @@ private:
 
 class GBBinaryReadStream : public TJS::tTJSBinaryStream {
 public:
-    explicit GBBinaryReadStream(const std::string& name) { ReadAll(name, data_); }
+    explicit GBBinaryReadStream(const std::string& name) { ok_ = ReadAll(name, data_); }
+    // M129g：官方 TJSCreateBinaryStreamForRead 对**读不到**的名字返回 NULL；
+    // 骨架一直无条件 new 一个 0 字节流，于是「文件不存在」和「空文件」在调用方
+    // 眼里一模一样 —— KAG 的 autoPath 永远轮不到，宿主 decodeImage 也只能记一条
+    // 没有原因的 read 失败。这里把 ReadAll 的结果带出去，让工厂能返回 NULL。
+    bool ok() const { return ok_; }
 
     tjs_uint64 TJS_INTF_METHOD Seek(tjs_int64 offset, tjs_int whence) {
         tjs_int64 base = (whence == TJS_BS_SEEK_SET) ? 0
@@ -551,6 +556,7 @@ public:
 private:
     std::vector<uint8_t> data_;
     tjs_uint64 pos_ = 0;
+    bool ok_ = true;
 };
 
 class GBBinaryWriteStream : public TJS::tTJSBinaryStream {
@@ -610,7 +616,11 @@ TJS::iTJSTextWriteStream* CreateTextWrite(const ttstr& name, const ttstr&) {
     return new GBTextWriteStream(WideToUtf8(name.c_str()));
 }
 TJS::tTJSBinaryStream* CreateBinaryRead(const ttstr& name, const ttstr&) {
-    return new GBBinaryReadStream(WideToUtf8(name.c_str()));
+    // M129g：读不到就返回 NULL（官方语义）。之前无条件给一个 0 字节流，
+    // 让「不存在」伪装成「空文件」，把 autoPath 和缺图诊断都堵死了。
+    GBBinaryReadStream* s = new GBBinaryReadStream(WideToUtf8(name.c_str()));
+    if (!s->ok()) { delete s; return nullptr; }
+    return s;
 }
 TJS::tTJSBinaryStream* CreateBinaryWrite(const ttstr& name, const ttstr&) {
     const std::string n = Normalize(WideToUtf8(name.c_str()));

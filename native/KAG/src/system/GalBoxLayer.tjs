@@ -54,6 +54,12 @@ class Layer
 		setter(v) { _gbOpacity = v; }
 	}
 	var absolute = 0;
+	// M129g：官方 KAGLayer 的 absoluteOrderMode（「这一层的 left/top 是窗口
+	// 绝对坐标还是相对父层」）。MessageLayer.internalAssign 在 [backlay] 里读它，
+	// 缺了就抛 Member "absoluteOrderMode" does not exist ⇒ scenemode.ks 第 23 行
+	// 直接报成「致命的なエラー」，整条 UI 链（syspage/uiload）全断。
+	// 语义跟 absolute 同源：默认 0（相对），赋值 1 才走绝对。
+	var absoluteOrderMode = 0;
 	var type = 0;
 	// M92: 真包 MainWindow.tjs 读 layer.drawDevice（官方 Layer 的可投影对象）
 	var drawDevice = 0;   // void 不会建成成员

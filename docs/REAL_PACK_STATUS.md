@@ -390,3 +390,87 @@ M2H_RESULT=OK
 - 真包：`M2H_RESULT=OK`，`scnSegs=194`、`dialogLines=193`、`textFrames=195`。
 - `tools/build_tjs2_test.sh` 的 REALTAP 一项仍是本沙箱既有失败（M129d 已用
   「未改动的 HEAD 同样失败」证过归属），本轮未再动它。
+
+---
+
+# M129g —— 图真的出来了：背景 + 立绘 + 对话框，致命错误弹窗消失
+
+M129f 收尾时屏幕是「字有了、图和立绘全黑」。这一轮查明**主要不是解码器的问题，
+是我们的测试样本本身是裁剪版**，并把真图接进来、把两个真 bug 修掉。
+
+## 1. 先把「黑图」的归属查清楚
+
+- 云主机上的样本 `senren_full` 只有 **42 MB / 42 张图**（`image/` 13 个、`bgimage/` 12 个、
+  `fgimage/` 80 个、`evimage/` 4 个、`rule/` 4 个），而立绘控件目录里每个角色只有
+  2 张 `.tlg`、没有 `<base>_<n>.txt` 图层表。
+- 真包 `data.xp3`（2.31 GB，39045 条）里：`bgimage/` 97 个 67 MB、`fgimage/` 1793 个 82.6 MB、
+  `image/` 137 个 23.3 MB，**`image/sys/title_bg_cn.png` 确实存在（647,684 字节）**，
+  `bgimage/空_青空.png` 也在（293,108 字节）。
+- 结论：`imageError=read::image/sys/title_bg_cn.png`、`ok=0/124` 是**样本缺文件**，
+  不是 TLG/PNG/WEBP 解码链坏了。判据不能再用裁剪样本判「能不能看见图」。
+
+## 2. 切一份「有图的最小可视包」接进真包
+
+Windows 侧用 `_tmp/xp3_slice.py` 的解析器写了 `xp3_visual_slice.py`，从真包按需切：
+
+| 内容 | 量 |
+|---|---|
+| `fgimage/１芳乃/` 全套（276 件） | 19.7 MB |
+| `fgimage/３ムラサメ/` 全套（228 件） | 11.2 MB |
+| `fgimage/芳乃.stand` `ムラサメ.stand` + 四个 `*_info.txt` | — |
+| `bgimage/` 选 10 张（`空_青空`/`空_夕空`/`画面_黒`/`画面_白`/芳乃の部屋/リビング/通学路/教室/境内/廊下） | 6 MB |
+| `image/sys/title_bg_cn.png` `extra_bg.png` `clickglyph.png` `autoskipmark.png` | 1.7 MB |
+| `rule/` 全部（转场遮罩） | 3.6 MB |
+| **合计** | **554 文件 / 41.68 MB** |
+
+`xp3_visual_slice.py` 用 `ZIP_STORED` 落盘（PNG/TLG 本来已压缩），再 `FileBatchUpload`
+拿 CDN URL、云主机 `curl` 下来用 Python `zipfile` 还原进 `/tmp/real_full` ——
+两边文件系统不共享，这是跨机搬真实素材的实际通路。
+
+## 3. 真包实测（`/tmp/full162`）
+
+```
+[fullplay] visual json=<{ … "picturedLayers":5,"picturedInWindow":5,"windowFills":1,
+                            "imageDecoded":2,"imageFailures":1,
+                            "imageError":"","imageFailReason":"read:cannot-open:sqscrmask" … }>
+[host] scn sprites: img=124 stand=124 ok=75        ← 原来 0
+M2H_RESULT=OK
+```
+
+- `imageDecoded=2`：`title_bg_cn.png`（标题底图）与 `bgimage/空_青空.png` 真的读出来解码了，
+  最后一次成功后 `imageError` 被清成空串（原先是永远的 `read::image/sys/title_bg_cn.png`）。
+- `stand ok=75`：芳乃 / ムラサメ 的 `.stand` + `<base>_0.txt` 图层表 + `*_info.txt` 索引
+  + 逐件 `.tlg` 全部走通，75 次立绘基名解析成功（茉子/レナ不在这次切片里，所以还差 49）。
+- `picturedLayers=5 / picturedInWindow=5`：窗口内实际有 5 个「有像素」的层
+  （1 张背景 + 4 片立绘），坐标也落在窗口内（655/656 分别在 `811,372 337×617`、
+  `766,308 276×698`）。
+- 对白仍 193 句（宿主兜底渲染）、`textFrames=195`、`soundPlays=99`、`scnSegs=194`。
+
+## 4. 两个真 bug（这轮代码改动）
+
+1. **「文件不存在」被伪装成「空文件」** — `HostStreams.cpp` 的 `CreateBinaryRead` 对任何名字
+   都 `new` 一个 `GBBinaryReadStream`，而 `ReadAll` 读不到时只是把 `data_` 留空。
+   于是官方 `TJSCreateBinaryStreamForRead` 的 NULL 语义丢失：KAG 的 autoPath 永远轮不到，
+   宿主也只能记一条「没有原因的 read 失败」。改成 `ReadAll` 的结果带出 `ok_`，
+   读不到就 `delete` 并返回 `nullptr`。错误信息随之从 `read::x` 变成 `read:cannot-open:x`。
+2. **`absoluteOrderMode` 缺成员** — `[backlay cond=Current.propget('fromTitle')]`
+   → `MessageLayer.backupLayer` → `internalAssign` 读 `layer.absoluteOrderMode`；
+   主体 `GalBoxLayer.tjs` 只有 `absolute`，没有这个成员 ⇒ 抛
+   `Member "absoluteOrderMode" does not exist` ⇒ `sysscn/scenemode.ks` 第 23 行被判成
+   **「致命的なエラー」**，整条 `syspage/uiload` UI 链断在那里。补 `var absoluteOrderMode = 0;`
+   之后：`"fatal":""`、`lastDebug` 只剩 `*** Revision: 2122`，**那句红字弹窗不再出现**。
+
+## 5. 边界
+
+- `imageFailReason` 现在是 `read:cannot-open:sqscrmask` —— `sysscn/sqscr.tjs` 里
+  `sqscrMaskFile = "sqscrmask"` 指向的文件本身不在包里（它在真包里叫别的名字/在别处），
+  只是「屏幕遮罩」画不出来，不影响正文与立绘。
+- 切片是有损的验证样本：`ok=75/124` 差的是没切进来的角色；不是引擎不认。
+- 宿主对话框仍是兜底层（1280 宽的自动折行、30 号白字、178 透明底板），
+  KAG 自己的 MessageLayer 排版还没接管。
+
+## 6. 回归
+
+- `python3 tests/native.test.py` → **1539 PASS / 0 FAIL**（流语义改成「读不到返回 NULL」
+  没有打坏任何既有用例）。
+- 真包：`M2H_RESULT=OK`，`fatal=""`，`imageDecoded=2`，`stand ok=75`，`picturedLayers=5`。
