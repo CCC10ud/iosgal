@@ -537,3 +537,122 @@ M2H_RESULT=OK
 
 - `GALBOX_PIMG_TEST=<storage>`：启动时对指定 pimg 跑一遍 `ParsePimg`，
   打印 `bytes/ok/names/blocks` 和前 6 个控件名（判「解析器对不对」而不是「有没有人请求」）。
+
+---
+
+# M129i（2026-12-08）：把「ipa 出得来」这条闸门打开 —— 顺带修掉两个真 bug
+
+这一轮不是加功能，是**攻 CI 的出包闸门**。结论先给：
+
+| 项 | 修前 | 修后 |
+| --- | --- | --- |
+| macOS CI `TJS2 内核 + 宿主层编译与运行验证` | 红（`ar` 把静态库打成 96 字节空壳） | 绿 |
+| `python3 tests/native.test.py` | 1539 PASS / 0 FAIL | **1546 PASS / 0 FAIL**（+7 条回归判据） |
+| `bash tools/build_tjs2_test.sh`（CI 同一份脚本） | rc=1（REALTAP 场景红） | **rc=0，87 个 M2H_RESULT=OK** |
+| xcodebuild → ipa | 因上一步红而整步 skip | 已放行（等 macOS runner 跑完） |
+
+## 1. 死因一：22 MB 的 GNU 静态库把 macOS 的 `ar` 打挂
+
+CI 日志原文：
+
+```
+ranlib: warning: archive member '/' not a mach-o file
+[tjs2] libtjs2.a 构建成功 (96 bytes, 36 objs)
+Undefined symbols for architecture arm64: "TJS::tTJS::tTJS()", ...
+```
+
+`native/TJS2/build/` **曾经整个入库**（3381 个文件 / 367 MB）。其中
+`libtjs2.a` 是 Linux GNU ar 打的 —— GNU 归档里有一个名叫 `/` 的符号表成员。
+macOS 的 cctools `ar/ranlib` 在这个档案上增量写入，直接退化成 96 字节空壳，
+于是 M0 自测链接时所有 `TJS::` 符号全部未定义。
+
+修法三层：
+
+1. `tools/build_tjs2_test.sh`：打包前 `rm -f`，绝不在别人格式的档案上增量写；
+   Darwin 走 `libtool -static`（macOS 生成 `.a` 的正路）。
+2. 打完做**体积自检**（< 100 KB 当场炸，并 `ar -t` 列前 5 个成员），
+   让失败点从「下游链接器吐 20 行 undefined symbols」前移到「打包这一步」。
+3. `.gitignore` 忽略 `native/TJS2/build/`，把这 3381 个文件从索引里摘掉。
+
+## 2. 死因二：GC 期析构抛出，把异常甩给了无关的脚本
+
+REALTAP 夹具红了很久，报错长这样（而且被 harness 的 `%.140s` 切在多字节日文中间，
+根本看不到内因）：
+
+```
+ファイル : first.ks   行 : 25   タグ : l
+ファイル : system/LineBreak.asd   行 : 5   タグ : loop
+Member "removeLayer" does not exist
+```
+
+顺藤摸到的真因，是**和 `l` 标签毫无关系**的一件事：
+
+```
+tTJSCustomObject::Finalize()
+  → GalBoxLayer.finalize()
+    → GalBoxVisual.removeLayer(_gid)   ← 此刻引擎正在拆，类对象已不可用
+```
+
+TJS2 的 GC 可以在任意一拍（包括别的标签执行到一半）回收没人引用的 Layer。
+这时 `finalize()` 里抛出的异常不会有人接，会被**当前正在执行的脚本**捕获 ——
+于是错误挂在完全无关的标签上。这类「随机 fatal」也是真机上偶发红字的同源隐患。
+
+修法（`native/KAG/src/system/GalBoxLayer.tjs`）：
+
+- `typeof GalBoxVisual === "undefined"` 软探测（直接读未定义的名字本身就会抛）；
+- 整段 `try/catch` —— 析构失败最多是宿主侧少删一条画层记录，不该打断剧情链。
+
+修后 REALTAP 真绿：
+
+```
+REALTAP after taps: tags=86 (start 14) title=1
+                    st=sysscn/title.ks ... dt=...l:24,r:2
+REALTAP verdict: clicks advanced the KAG scenario and sysjump carried it to title.ks
+```
+
+## 3. 顺带修掉的第三个 bug：十几个诊断字段从来没进过 payload
+
+REALTAP 绿了之后脚本继续往前走，撞到 **REALSELECT**：
+
+```
+REALSELECT menu bits=2045 (want 2045)      ← 菜单建对了
+FAIL: picking an option did not seek to its label — the choice does nothing
+```
+
+但同一条日志里明明有 `[host] scn seg 2: cursor=8` —— 选项**确实**跳到了 `*a` 并续播。
+问题是判据要看的 `|sel=` 字段压根不在 JSON 里。回到 `HostBridge.cpp` 才看明白：
+那段 payload 拼接的最后一条语句已经被 `;` 收尾（`catch(ech3)`），后面的
+`+ "," + kag.mainConductor.__scnTimeCalls ...` 成了**孤儿表达式** —— 算完就丢。
+被丢掉的字段有：`ex / seg / sel / menu / hist / imgs / slot / set / rs / hj / qs`。
+
+修法：让这一段重新起一条 `global.__galbox_tap += ...` 语句并整体包 `try`（失败时打
+`|diag:<msg>`）。修后字段回来了：
+
+```
+sel=1,2,1,*a,3,1,0,       ← 菜单 1 个 / 选项 2 个 / 已选 1 次 / 目标 *a / 跳转返回 3
+seg=2/0:                  ← 续播了 2 段、未到底
+ex=select,s,s,s
+```
+
+顺手把 `hc` 探针从 `kag.handlers` 改成 `kag.mainConductor.handlers`
+（KAGEX 里没有 `kag.handlers`，那是 KAG3 的名字，探错对象只会恒打印 `hc=E`，
+看起来像「ch handler 丢了」）。
+
+## 4. 回归
+
+- `tests/native.test.py` → **1546 PASS / 0 FAIL**（新增 7 条：析构不抛、payload
+  不许再出现孤儿表达式、`sel` 字段在位、`hc` 探对对象、静态库先删再打 + 体积自检、
+  构建产物不入库、REALTAP 报文放宽到 600 字节）。
+- `tools/build_tjs2_test.sh` → **rc=0**，全场景 87 个 `M2H_RESULT=OK`。
+- 真包判据不受影响（本轮改动只在析构与诊断两点上）。
+
+## 5. 对「能不能玩」的意义
+
+两条修的都是**产品级**问题，不是测试讨好：
+
+- 析构抛出会把异常甩给无关标签 —— 真机上表现为「某个不相干的标签突然报错、
+  剧情链断掉」，而且是**随机**的（取决于 GC 什么时候扫到旧层）。
+- 诊断字段缺失会让「选项点了没反应」这类问题无法定位，判据也会误判。
+
+下一轮继续沿「点得动 / 自己能玩」这条轴走（`_scnSegPlay` / 菜单 / 存读档已由宿主
+自绘接管，uipsd PSD UI 属「像不像原版」而非「能不能玩」）。

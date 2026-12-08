@@ -624,10 +624,29 @@ class Layer
 
 	function finalize()
 	{
-		if (GalBoxVisual === void) return;
-		if (_gid < 0) return;
-		GalBoxVisual.removeLayer(_gid);
-		_gid = -1;
+		// ⚠️ 析构**绝不能抛**。
+		//
+		// TJS2 的 GC 可以在任意一拍（包括别的标签执行到一半）回收一个已经
+		// 没人引用的 Layer。这时 finalize() 里抛出的异常不会有人接，会被
+		// **当前正在执行的那段脚本**捕获，于是错误挂在完全无关的标签上。
+		//
+		// 2026-12-08 REALTAP 实测就是这么炸的：first.ks 第 25 行的 [l] 报
+		// 「system/LineBreak.asd 行 5 / Member "removeLayer" does not exist」——
+		// 真因是 [l] 触发的折行测量里分配了临时层、GC 顺手回收旧层，而
+		// 那一刻引擎正在拆（GalBoxVisual 已不可用）。
+		//
+		// 所以：① typeof 软探测（直接读未定义的名字本身就会抛）；
+		//        ② 整段包 try —— 析构失败最多是宿主侧少删一条画层记录，
+		//           不该连带把剧情链打断。
+		try
+		{
+			if (typeof GalBoxVisual === "undefined") return;
+			if (GalBoxVisual === void) return;
+			if (_gid < 0) return;
+			GalBoxVisual.removeLayer(_gid);
+			_gid = -1;
+		}
+		catch(eFin) {}
 	}
 
 	function loadImages(storage, key)

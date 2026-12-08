@@ -3870,7 +3870,10 @@ static int RunCaseRealTap(const char *dir) {
         if (lastTap.find("beat:") != std::string::npos ||
             lastTap.find("advance:") != std::string::npos) break;
     }
-    std::printf("[m2h] REALTAP after taps: tags=%d (start %d) title=%d last=%.140s\n",
+    // ⚠️ 别截太短：KAG 的报错正文是「エラーが発生しました / ファイル / 行 / タグ」
+    // 加一段前后文，140 字节正好卡在多字节日文上，真因被切掉 —— 2026-12-08
+    // 的 REALTAP 排查就是因为这个截断而看不到内因。给到 600 字节。
+    std::printf("[m2h] REALTAP after taps: tags=%d (start %d) title=%d last=%.600s\n",
                 tagsMax, tags0, reachedTitle ? 1 : 0, lastTap.c_str());
 
     GalBoxTJS2SetRetainEngine(0);

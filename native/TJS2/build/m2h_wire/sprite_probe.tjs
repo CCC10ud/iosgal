@@ -1,3 +1,0 @@
-global.__galboxAutoLoad = 1;
-Scripts.execStorage("startup.tjs");
-kag.process("scenario/sprite.ks");

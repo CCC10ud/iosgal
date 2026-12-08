@@ -1,2 +1,0 @@
-*start
-[jump target=*start]

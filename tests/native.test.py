@@ -4497,6 +4497,34 @@ ok("RunCaseRealScnSel" in _i9_cpp and "REALSCNSEL" in _i9_cpp,
 ok("scnChoose did not find the option's target label" in _i9_cpp,
    "M32：选完必须真的查到目标标签（不是只把菜单关掉）")
 
+# ---- M129i：CI 出包闸门上的两个真 bug（2026-12-08） ---------------------
+# ① Layer.finalize 在 GC 期抛出会把异常甩给**当时正在执行的脚本**，
+#    于是错误挂在完全无关的标签上（REALTAP：first.ks 的 [l] 报
+#    LineBreak.asd 的 removeLayer 缺失）。
+ok("catch(eFin) {}" in _layer_tjs and
+   "if (typeof GalBoxVisual === \"undefined\") return;" in _layer_tjs,
+   "M129i：Layer.finalize 用 typeof 软探测 + 整段 try，析构绝不抛")
+# ② tap payload 里那段 `+ "," + ...` 曾是**孤儿表达式**（前一条语句已 `;`
+#    收尾），ex/seg/sel/menu/hist/imgs/slot/set/rs/hj/qs 十几个诊断字段
+#    从没进过 JSON，REALSELECT 因此误判「选项点了没反应」。
+ok(r'try { global.__galbox_tap += \",\" + kag.mainConductor.__scnTimeCalls'
+   in bridge_cpp,
+   "M129i：诊断段必须重新起一条 `+=` 语句（不能再当孤儿表达式）")
+ok(r'\"|sel=\" + kag.mainConductor.__selectMenus' in bridge_cpp,
+   "M129i：sel 诊断字段在 payload 构建里（REALSELECT 的判据靠它）")
+ok(r'(typeof kag.mainConductor.handlers[\"ch\"])' in bridge_cpp,
+   "M129i：hc 探针探 conductor.handlers（KAGEX 没有 kag.handlers）")
+# ③ macOS 打包：绝不在别人格式的档案上增量写（GNU 归档的 `/` 成员会把
+#    cctools ar 打挂），并且打完做体积自检。
+ok('rm -f \"$OUT/libtjs2.a\"' in _i9_build and
+   'libtool -static -o \"$OUT/libtjs2.a\"' in _i9_build and
+   'if [ \"${AR_SIZE:-0}\" -lt 100000 ]' in _i9_build,
+   "M129i：静态库每次先删再打（Darwin 走 libtool）+ 体积自检挡空壳")
+ok("native/TJS2/build/" in open(".gitignore", encoding="utf-8").read(),
+   "M129i：构建产物不再入库（22 MB 的 GNU libtjs2.a 曾把 macOS CI 打挂）")
+ok('last=%.600s' in _i9_cpp,
+   "M129i：REALTAP 的失败报文放宽到 600 字节（140 正好切在多字节日文上）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

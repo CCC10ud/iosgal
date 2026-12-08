@@ -1,4 +1,0 @@
-global.__ksRet = -1;
-global.__ksErr = "";
-try { global.__ksRet = GalBoxVisual.loadKagScriptSeg("scenario/first.ks"); }
-catch(e) { global.__ksErr = e.message; }

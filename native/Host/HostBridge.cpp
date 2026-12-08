@@ -5820,11 +5820,20 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // chv = 最后一个字，hch = MainWindow handlers 里 ch 的实体类型。
             "; try { global.__galbox_tap += \"|chc=\" + kag.mainConductor.__chCount + \",\" + kag.mainConductor.__chLast; }"
             " catch(ech1) { global.__galbox_tap += \"|chc=E\" + ech1.message; }\n"
-            "; try { global.__galbox_tap += \",hc=\" + (typeof kag.handlers[\"ch\"]); }"
+            // KAGEX 里没有 kag.handlers（那是 KAG3 的名字），派发走
+            // kag.mainConductor.handlers —— 探错对象只会恒打印 hc=E，
+            // 看起来像「ch handler 丢了」，其实是探针探错了地方。
+            "; try { global.__galbox_tap += \",hc=\" + (typeof kag.mainConductor.handlers[\"ch\"]); }"
             " catch(ech2) { global.__galbox_tap += \",hc=E\" + ech2.message; }\n"
             "; try { global.__galbox_tap += \",cm=\" + (typeof kag.currentMessages) + \",mw=\" + (typeof kag.mainWindow); }"
             " catch(ech3) { global.__galbox_tap += \",cm=E\" + ech3.message; }\n"
-            "  + \",\" + kag.mainConductor.__scnTimeCalls"
+            // ⚠️ 这里必须**重新起一条语句**（`+=`）。历史事故：本段前面最后一个
+            // 语句已经被 `;` 收尾（ech3 的 catch），而这里却接着写 `+ "," + ...`，
+            // 于是整段成为「算完就丢的孤儿表达式」—— `ex / seg / sel / menu /
+            // hist / imgs / slot / set / rs / hj / qs` 十几个诊断字段从来没进过
+            // payload。2026-12-08 REALSELECT 就是被它坑的：选项其实已经跳到 *a
+            // 并续播了一段，但 `|sel=` 字段根本不在 JSON 里，测试判「点了没反应」。
+            " ; try { global.__galbox_tap += \",\" + kag.mainConductor.__scnTimeCalls"
             "  + \"|ex=\" + kag.mainConductor.__tagTrace"
             "  + \"|seg=\" + kag.mainConductor._scnSegCalls"
             "  + \"/\" + kag.mainConductor._scnSegEnd"
@@ -5891,7 +5900,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._histJumpNode"
             "  + \"|qs=\" + kag.mainConductor._quickSaves"
             "  + \",\" + kag.mainConductor._quickLoads"
-            "  + \",\" + kag.mainConductor._quickCursor;\n"
+            "  + \",\" + kag.mainConductor._quickCursor; }"
+            " catch(eDiag) { global.__galbox_tap += \"|diag:\" + eDiag.message; }\n"
             // M42：当前真正画在屏幕上的背景（读档判据要拿它比对）
             " try { global.__galbox_tap += \"|bgs=\" + kag.mainConductor._lastBgShown; }"
             " catch(ebgs) { global.__galbox_tap += \"|bgs=?\"; }\n"

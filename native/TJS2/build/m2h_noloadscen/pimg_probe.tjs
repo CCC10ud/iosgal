@@ -1,3 +1,0 @@
-var g = GalBoxVisual.allocLayer();
-var info = GalBoxVisual.pimgInfo("ui/title_test.pimg");
-var r = GalBoxVisual.loadPimg(g, "ui/title_test.pimg", 1);

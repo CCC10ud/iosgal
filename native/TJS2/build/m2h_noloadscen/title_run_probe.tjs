@@ -1,6 +1,0 @@
-global.__galboxAutoLoad = 1;
-global.__galboxAutoAdvance = 1;
-Scripts.execStorage("startup.tjs");
-var c = kag.mainConductor;
-var e = %["from" => "first", "to" => "title_real"];
-c.handlers["sysjump"](e);

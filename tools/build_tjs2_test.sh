@@ -104,8 +104,31 @@ for f in "$SRC"/*.cpp; do
 done
 [ $ERR -ne 0 ] && { echo "[tjs2] M0 核心编译存在错误"; exit 1; }
 
-ar rcs "$OUT/libtjs2.a" "${OBJS[@]}"
-echo "[tjs2] libtjs2.a 构建成功 ($(wc -c < "$OUT/libtjs2.a" | tr -d ' ') bytes, ${#OBJS[@]} objs)"
+# 打包静态库。
+#
+# ⚠️ CI 事故（macOS job 连续失败在 M0 自测链接这一步）：`native/TJS2/build/
+# libtjs2.a` 是**提交进仓库的 Linux GNU 格式归档**（22 MB）。GNU ar 会在档案里
+# 放一个名叫 `/` 的符号表成员；macOS 的 cctools ar/ranlib 读到它就报
+# `ranlib: warning: archive member '/' not a mach-o file`，结果 `ar r` 只留下
+# 96 字节的空壳，M0 自测链接时所有 TJS:: 符号未定义。
+#
+# 所以：① 先删掉旧档案，绝不在别人格式的档案上增量写；② Darwin 用 cctools 自带
+# 的 `libtool -static`（它才是 macOS 生成 .a 的正路）；③ 打完做体积自检 ——
+# 空库必须当场炸掉，而不是让下游链接器报一堆 undefined symbols。
+rm -f "$OUT/libtjs2.a"
+if [ "$(uname -s)" = "Darwin" ] && command -v libtool >/dev/null 2>&1; then
+  libtool -static -o "$OUT/libtjs2.a" "${OBJS[@]}" || { echo "[tjs2] libtool 静态库失败"; exit 1; }
+else
+  ar rcs "$OUT/libtjs2.a" "${OBJS[@]}" || { echo "[tjs2] ar 静态库失败"; exit 1; }
+fi
+AR_SIZE="$(wc -c < "$OUT/libtjs2.a" | tr -d ' ')"
+# 36 个目标文件至少几 MB；小于 100 KB 一定是空壳/半截档案。
+if [ "${AR_SIZE:-0}" -lt 100000 ]; then
+  echo "[tjs2] libtjs2.a 异常（只有 ${AR_SIZE:-0} bytes，${#OBJS[@]} 个目标文件）:"
+  ar -t "$OUT/libtjs2.a" 2>&1 | head -5
+  exit 1
+fi
+echo "[tjs2] libtjs2.a 构建成功 ($AR_SIZE bytes, ${#OBJS[@]} objs)"
 
 # eval 自测
 if [ -f "$ROOT/native/TJS2/test_m0.cpp" ]; then

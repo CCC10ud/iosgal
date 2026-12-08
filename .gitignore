@@ -1,5 +1,15 @@
 # 本地构建产物不入库（CI 会重新生成）
 build-native/
+
+# TJS2 编译中间产物（.o / .a / 自测可执行文件 / 链接日志）。
+# ⚠️ 这里曾经入库过 3381 个文件、367 MB —— 其中 22 MB 的 libtjs2.a 是 Linux
+# GNU ar 格式（带一个名叫 `/` 的符号表成员），macOS 的 cctools ar/ranlib
+# 增量写入时把它啃成 96 字节空壳，直接导致 macOS CI 的 M0 自测链接全符号
+# 未定义、ipa 出不来。构建产物一律不提交，CI 与本地都从源码重新生成。
+native/TJS2/build/
+native/TJS2/**/*.o
+native/TJS2/**/*.a
+!native/TJS2/build/.gitkeep
 __pycache__/
 *.pyc
 *.ipa

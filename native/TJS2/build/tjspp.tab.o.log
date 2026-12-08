@@ -1,7 +1,0 @@
-tjspp.tab.c: In function ‘int TJS::ppparse(void*)’:
-tjspp.tab.c:1670:20: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
-syntax/tjspp.y:39:31: note: in definition of macro ‘pperror’
-tjspp.tab.c:1670:16: note: in expansion of macro ‘YY_’
-tjspp.tab.c:1813:16: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
-syntax/tjspp.y:39:31: note: in definition of macro ‘pperror’
-tjspp.tab.c:1813:12: note: in expansion of macro ‘YY_’

@@ -1,7 +1,0 @@
-tjs.tab.c: In function ‘int TJS::yyparse(void*)’:
-tjs.tab.c:3753:20: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
-syntax/tjs.y:52:32: note: in definition of macro ‘yyerror’
-tjs.tab.c:3753:16: note: in expansion of macro ‘YY_’
-tjs.tab.c:3896:16: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
-syntax/tjs.y:52:32: note: in definition of macro ‘yyerror’
-tjs.tab.c:3896:12: note: in expansion of macro ‘YY_’

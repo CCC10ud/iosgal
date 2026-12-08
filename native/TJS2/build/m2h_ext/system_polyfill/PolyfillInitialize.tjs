@@ -1,3 +1,0 @@
-// 真实游戏这里第 29 行就是 new Window()；标记写在前面，这样「有没有跑到这一行」不依赖它崩不崩
-global.__galboxExtSystemRan = 41;
-var w = new Window();
