@@ -3030,11 +3030,18 @@ public:
             if (numparams < 2) return TJS_E_BADPARAMCOUNT;
             const int id = (int)(*param[0]);
             auto it = gVisual.layers.find(id);
-            if (it == gVisual.layers.end()) return TJS_E_INVALIDPARAM;
-            it->second.transMs = (int)(*param[1]);
-            if (numparams >= 3) {
-                ttstr m(*param[2]);
-                it->second.transMethod = WideToUtf8(m.c_str());
+            // M184e：`id < 0` 是**解析层**上报的过渡（`[trans]` 在单页模型里
+            // 不跑官方那条前后页链路，但换场参数仍要送给宿主）。它没有具体层，
+            // 只记账、不改任何层。真给一个不存在的具体 id 仍然报错，免得
+            // 把「层 id 打错」这类真 bug 吞掉。
+            if (it == gVisual.layers.end()) {
+                if (id >= 0) return TJS_E_INVALIDPARAM;
+            } else {
+                it->second.transMs = (int)(*param[1]);
+                if (numparams >= 3) {
+                    ttstr m(*param[2]);
+                    it->second.transMethod = WideToUtf8(m.c_str());
+                }
             }
             ++gTransReports;
             if (result) *result = tTJSVariant((tjs_int)1);

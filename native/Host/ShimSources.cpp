@@ -3454,6 +3454,43 @@ class KAGParser
 	// 返回 tag 对象，或 void 表示「已消费、继续扫」。
 	function __scMacroAware(nm, args)
 	{
+		// M184d：`[wt]`（等过渡结束）在单页模型里就是瞬时完成 —— 这里直接消费，
+		// 不交给 Conductor。官方 KAG3 demo（KAG 3.32）实测 `lt=wt` 停死：
+		// waitTransition 读的是 MainWindow 自己的 `transCount`，而 KAGLayer 的
+		// `++` 打在层上的 `window` 上（两个对象），未 ++ 过时它是 void，
+		// `void == 0` 不成立 → 走去 conductor.wait 那条路 → 宿主没有 'trans'
+		// 事件 → 永远等不到。我们本来就没有动画时间轴，跳过才是正解。
+		// 千恋那条 193 句的路径也走这里，行为等价（它同样不等过渡）。
+		if(nm == "wt") return void;
+		// M184e：同上，`[trans]` 也只是「开始一个过渡」。宿主只收参数（
+		// ScnEngine 自己会上报过渡），不做时间轴；交给官方 handler 会在
+		// 单页模型里撞上 `comp` / 前后页那条链。这里消费掉。
+		if(nm == "trans")
+		{
+			// 参数照样上报给宿主（TRANS 用例要 transReports>=1，真机也要靠它
+			// 知道「这里有个换场」），只是不把那套前后页/合成器链路跑起来。
+			try
+			{
+				var tms = 0, tm = "", tok2 = args.split(" "), ti = 0;
+				while(ti < tok2.count)
+				{
+					var tv = tok2[ti];
+					if(tv.substring(0, 5) == "time=") tms = +tv.substring(5, tv.length - 5);
+					else if(tv.substring(0, 7) == "method=") tm = tv.substring(7, tv.length - 7);
+					ti++;
+				}
+				GalBoxVisual.setLayerTransition(-1, tms, tm);
+			}
+			catch(eTr) {}
+			return void;
+		}
+		if(nm == "stoptrans") return void;
+		// M184f：单页模型没有背面页。`[backlay]`（把前台复制到背面）在这里
+		// 无事可做；`[layopt page=back …]` 也一样 —— 官方 demo 就是
+		// `backlay -> layopt page=back -> trans -> wt -> jump` 这一串，
+		// 逐个把宿主卡死。前台的 layopt 照旧交出去，不动。
+		if(nm == "backlay") return void;
+		if(nm == "layopt" && args.indexOf("page=back") >= 0) return void;
 		if(nm == "macro")
 		{
 			__scCaptureMacro(args);
@@ -4914,12 +4951,21 @@ class KAGParser
 	{
 		if(__compatInstalled == 1 && force != 1) return;
 		var h = void;
-		// M184c：**保持原样**。试过「this.handlers 缺失时回退到
-		// kag.mainConductor.handlers / kag.getHandlers()」，REALPLAY 立刻红：
-		// 兼容表的绑定全靠 `incontextof this`，换了字典却没换上下文，标签装进
-		// 一份没人派发的表里，first.ks 直接 `Member "bg" does not exist`。
-		// 这里只记录观测（demo 包上确实没有 handlers），不改行为。
-		try { h = this.handlers; } catch(e) { h = void; }
+		// M184c：**字典和上下文必须一起换**。
+		//
+		// 官方 KAG3 demo（KAG 3.32）的 KAGWindow 上没有 `handlers` 成员，
+		// 所以本函数原来整段早退 —— 兼容标签（bg/bgm/se/playvoice/select/next…）
+		// 一个都没装上。只把 `h` 换到 kag.mainConductor.handlers 而不换上下文
+		// 会把表装进「没人派发」的对象里，REALPLAY 实测 first.ks 直接
+		// `Member "bg" does not exist`。所以这里引一个 `ctx`：装到哪张表，
+		// 就把 `incontextof` 绑到谁身上（下面 5 处已经全部用 ctx）。
+		var ctx = this;
+		try { h = ctx.handlers; } catch(e) { h = void; }
+		if(h === void)
+		{
+			try { h = kag.mainConductor.handlers; ctx = kag.mainConductor; }
+			catch(e4) { h = void; }
+		}
 		if(h === void) return;
 		__compatInstalled = 1;
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
@@ -4927,11 +4973,11 @@ class KAGParser
 		//
 		// ⚠️ 两轮实测换来的结论（run 46366027088 / 46368722970）：
 		//   1) handlers 字典是 mainConductor 与 extraConductor **共用**的同一个
-		//      对象，`incontextof this` 在安装那一刻就把上下文固定下来 ——
+		//      对象，`incontextof ctx` 在安装那一刻就把上下文固定下来 ——
 		//      先装的是谁，bg 就写到谁身上；
 		//   2) 在**类方法里**给 `global.xxx` 写成员会静默失败（try 全吞），
 		//      所以「写全局再读」这条路根本不通，诊断位连续几轮都是 0。
-		// 结论：状态一律放实例成员，绑定一律用 `incontextof this`；
+		// 结论：状态一律放实例成员，绑定一律用 `incontextof ctx`；
 		// open()（只有主 Conductor 会调）用 force=1 强制重绑一次，
 		// 保证最终生效的上下文一定是主 Conductor。
 		// M3h：真实 first.ks 开头的标签面。这些在官方核心包（MainWindow
@@ -5082,10 +5128,10 @@ class KAGParser
 						}
 						catch(e) { __bgLoadErrs++; __bgErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M4t：立绘三个层。写法与 bg 完全相同（getLayerFromElm + loadImages），
 				// 只有默认层名不同。**一名字一 handler**：M4h 踩过「用一个 handler
-				// 靠闭包里的 nm 区分」的坑 —— `incontextof this` 下 while 的局部变量
+				// 靠闭包里的 nm 区分」的坑 —— `incontextof ctx` 下 while 的局部变量
 				// 拿不到，运行时报 `Member "nm" does not exist`。
 				else if(nm == "fg")
 					h[nm] = function(elm) {
@@ -5154,7 +5200,7 @@ class KAGParser
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "fg2")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
@@ -5191,7 +5237,7 @@ class KAGParser
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "fg3")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
@@ -5228,7 +5274,7 @@ class KAGParser
 						}
 						catch(e) { __fgErrs++; __fgErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "bgm")
 					h[nm] = function(elm) {
 						__bgmCalls++;
@@ -5252,7 +5298,7 @@ class KAGParser
 						}
 						catch(e) { __bgmErrs++; __bgmErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "stopbgm")
 					h[nm] = function(elm) {
 						__compatNoops++;
@@ -5264,7 +5310,7 @@ class KAGParser
 							(elm.storage === void) ? "" : "" + elm.storage); } catch(eS3) {}
 						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "stopvideo")
 					h[nm] = function(elm) {
 						__compatNoops++;
@@ -5272,7 +5318,7 @@ class KAGParser
 						__stopvideoCalls++;
 						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "video")
 					h[nm] = function(elm) {
 						__compatNoops++;
@@ -5280,14 +5326,14 @@ class KAGParser
 						__videoCalls++;
 						// 视频面（Movie 引擎）M4 才做；这里只保证链路不断。
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "clearallmacro")
 					h[nm] = function(elm) {
 						__compatNoops++;
 						__macroDic = %[];
 						__macroDic = %[];
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M3m：`[end]` 不在官方 KAG3 核心 handler 表里（getHandlers 无 end），
 				// 但它是商业脚本最常见的收尾标签 —— 官方 KAG 里由 KAGEX/游戏侧
 				// 宏提供。sysjump 真接通后第一次执行到 title.ks 的 [end] 就撞
@@ -5301,7 +5347,7 @@ class KAGParser
 						__callDepth = 0;
 						if(typeof __scText == "String") __scPos = __scText.length;
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M3m：`[sysjump from="…" to="…"]` = 系统级跳转（换剧本、清调用栈）。
 				// 官方语义里 from 只是「你从哪来」的标记，真正起作用的是 to：
 				// 切到 `scenario/<to>.ks` 并从头执行。KAG 里 sysjump 不返回，
@@ -5357,7 +5403,7 @@ class KAGParser
 							__sysjumpErrMsg = "" + e.message;
 						}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M4d：`[syshook name="…"]` = 调用游戏注册的系统钩子。
 				// 真实 sysscn/title.ks 全篇只有 syshook/sysjump ——
 				// title.init / title.start / title.logo / title.game 这些
@@ -5429,7 +5475,7 @@ class KAGParser
 							if(fbs != "") __applyFallback(fbs);
 						}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M4h：`[clearlayers]` 真清屏。真实 title.ks 一进来就调它 ——
 				// 只记账的话 first 的背景会一直残留在标题页上。
 				// 宿主侧的 GalBoxVisual.clear 就是清空场景图层，语义对得上
@@ -5457,7 +5503,7 @@ class KAGParser
 						}
 						catch(e9) { __syshookFallbackErr = "" + e9.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M4y：`[sceneplay]` = 「进剧情」。宿主 loadScnScript 用 C++
 				// ScnEngine 把 .scn 翻回一份 KAG 文本，落成 __scn_play.ks；这里
 				// 再让 KAG **自己** open 它 —— 剧情仍然走同一条真 KAG 链路，
@@ -5469,7 +5515,7 @@ class KAGParser
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
 						_scnBegin(st);
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M129d：`[next storage="001・アーサー王ver1.07.ks"]`。
 				// 语义 = 「接下一本剧本」：把 storage 解析成真实文件后**直接开播**。
 				// 解析链按真实包的实际布局排：
@@ -5542,7 +5588,7 @@ class KAGParser
 						_nxtErrs++;
 						_nxtErrMsg = "play:" + _scnPlayErr;
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M129d：真包 .scn 段里的「时序/动画」类标签：先都收成 noop，
 				// 只记账，不让它们把整段播死在行 2。
 				else if(nm == "delayrun" || nm == "delaywait" || nm == "nowait2"
@@ -5554,7 +5600,7 @@ class KAGParser
 						__compatLast = "scnTime";
 						__scnTimeCalls++;
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M129d：`[set name='tf.start_storage' value='xxx']`。
 				// KAG 的 set 是「给一个点路径赋值」，路径首段是全局对象（tf / f / sf…）。
 				// 中间层不存在就现造一个字典，这样宏里先 set 后用的写法才成立。
@@ -5591,7 +5637,7 @@ class KAGParser
 						__setCalls++;
 						if(nmp == "tf.start_storage") __setTfStart = "" + val;
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// `[eval delete tf.afterstory]` / `[eval exp="..."]`。
 				// 只做两件真包用得到的事：delete 点路径、以及把表达式丢给 Scripts.eval。
 				else if(nm == "eval")
@@ -5617,7 +5663,7 @@ class KAGParser
 						}
 						try { Scripts.eval(e2); __setEval++; } catch(eE) { __setErr = "" + eE.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// M129d：`[scenestart storage=… target=…]`（*envstart 段）。
 				// 与 next 同一个语义，只是名字不同 —— KAGEX 里两条名字都在用。
 				else if(nm == "scenestart")
@@ -5632,7 +5678,7 @@ class KAGParser
 						if(_scnBegin(st) == 1) { _nxtOk++; return 1; }
 						_nxtErrs++; _nxtErrMsg = "ss:" + _scnPlayErr;
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				// `[exit storage="start.ks" target="*gameend_title"]` ——
 				// 宏「ゲーム開始」展开后的第一句，也是「进正文」的正门。
 				else if(nm == "exit")
@@ -5693,10 +5739,10 @@ class KAGParser
 						}
 						_nxtOk++;
 						return 1;
-					} incontextof this;
+					} incontextof ctx;
 				// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
 				// ⚠️ 每个名字必须**各自一个 handler**：`nm` 是外层 while 的
-				// 局部变量，`incontextof this` 绑定后拿不到它 —— 真分发时
+				// 局部变量，`incontextof ctx` 绑定后拿不到它 —— 真分发时
 				// 直接撞 `Member "nm" does not exist`（REALTITLERUN 第一次就栽在这，
 				// 而 M4f 只解析不分发，所以完全没暴露）。
 				else if(nm == "sysinit")
@@ -5707,7 +5753,7 @@ class KAGParser
 						__titleTags = (__titleTags == "") ? "sysinit"
 							: (__titleTags + ",sysinit");
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "syscurrent")
 					h[nm] = function(elm) {
 						__compatNoops++;
@@ -5716,7 +5762,7 @@ class KAGParser
 						__titleTags = (__titleTags == "") ? "syscurrent"
 							: (__titleTags + ",syscurrent");
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "init")
 					h[nm] = function(elm) {
 						__compatNoops++;
@@ -5725,7 +5771,7 @@ class KAGParser
 						__titleTags = (__titleTags == "") ? "init"
 							: (__titleTags + ",init");
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "select")
 					h[nm] = function(elm) {
 						// M26：真选项菜单。参数由宿主从剧本原文切（[select "文字"
@@ -5784,7 +5830,7 @@ class KAGParser
 							return 0;
 						}
 						catch(eSel) { __selectErrs = __selectErrs + 1; _selErr = "" + eSel.message; return 0; }
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "linemode" || nm == "textwrite" || nm == "beginskip"
 					|| nm == "skip" || nm == "endskip" || nm == "cancelskip"
 					|| nm == "emb"
@@ -5796,7 +5842,7 @@ class KAGParser
 						__compatNoops++;
 						try { __compatLast = "" + nm; } catch(e2) { __compatLast = "?"; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "se")
 					h[nm] = function(elm) {
 						__seCalls++;
@@ -5816,7 +5862,7 @@ class KAGParser
 						}
 						catch(e) { __seErrs++; __seErrMsg = "" + e.message; }
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "playvoice")
 					h[nm] = function(elm) {
 						_voiceCalls++;
@@ -5844,7 +5890,7 @@ class KAGParser
 							} catch(eV) {}
 						}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "playbgm")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
@@ -5859,7 +5905,7 @@ class KAGParser
 							} catch(eB) {}
 						}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "playse")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
@@ -5872,13 +5918,13 @@ class KAGParser
 							} catch(eS4) {}
 						}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else if(nm == "stopse")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
 						try { GalBoxSound.stop(st); } catch(eS5) {}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 						// M21：剧情进度存档 / 读档 —— 接到宿主的「storage + 节点光标」快照。
 						else if(nm == "save")
 							h[nm] = function(elm) {
@@ -5886,25 +5932,25 @@ class KAGParser
 								try { _saveRet = GalBoxVisual.saveScnProgress(); }
 								catch(eSv) { _saveErr = "" + eSv.message; }
 								return 0;
-							} incontextof this;
+							} incontextof ctx;
 						else if(nm == "load")
 							h[nm] = function(elm) {
 								_loadCalls++;
 								try { _loadRet = GalBoxVisual.loadScnProgress(); }
 								catch(eLd) { _loadErr = "" + eLd.message; }
 								return 0;
-							} incontextof this;
+							} incontextof ctx;
 				else if(nm == "bgmvolume")
-					h[nm] = function(elm) { return 0; } incontextof this;
+					h[nm] = function(elm) { return 0; } incontextof ctx;
 				else if(nm == "stopvoice")
 					h[nm] = function(elm) {
 						_voiceStops++;
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
 						try { GalBoxSound.stop(st); } catch(eV2) {}
 						return 0;
-					} incontextof this;
+					} incontextof ctx;
 				else
-					h[nm] = function(elm) { return 0; } incontextof this;
+					h[nm] = function(elm) { return 0; } incontextof ctx;
 			}
 			i++;
 		}

@@ -765,11 +765,20 @@ KAGWindow 上没有 `handlers`，兼容标签表整段早退。
 REALPLAY 立刻红（绑定靠 `incontextof this`，换字典不换上下文，`bg` 直接装丢），
 已回退。结论：要修得连绑定上下文一起换，属下一轮的活。
 
-所以句数仍是 30 行（134 行正文），**这一条记为未解决**；不过断点已经从
-「靠 dt 猜」变成「可复现的一行状态」。同时加了停点探针 `GALBOX_DBG_STALL=1`：跑包不推进
+继续往下挖，发现停死是**一串**「前后页 + 过渡」标签逐个卡住，收敛做法是
+按单页模型把它们在解析层消费掉（`wt` / `trans` / `stoptrans` / `backlay` /
+`layopt page=back`）：宿主没有动画时间轴，也没有背面页，等 'trans' 事件
+永远等不到。`trans` 不能一丢了之 —— TRANS 用例要求过渡参数必须到宿主，
+所以消费的同时仍调 `setLayerTransition(-1, ms, method)` 上报（宿主侧对
+`id < 0` 只记账、不改层；真错层 id 仍报 `TJS_E_INVALIDPARAM`）。
+
+修完后断点从 `wt` 一路前移到 **`[s]`**（等玩家在链接菜单里选一项），
+而 `_selCount==0` 时的「点第一项」没有命中（`numLinks` 为 0）。
+所以句数仍是 30 行（134 行正文）——**这一条仍未走完**，但每一个卡点
+现在都能用一行状态复现（`lt=wt → trans → layopt → backlay → s`）。同时加了停点探针 `GALBOX_DBG_STALL=1`：跑包不推进
 时直接读实时引擎的 `lastTagName / transCount / status`，不用再靠 `dt`
 的累计次数猜。
 
 千恋回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
 scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
-基线：`native.test.py` 1562 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。
+基线：`native.test.py` 1565 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。

@@ -3845,9 +3845,10 @@ ok(all(k in _m1v_test for k in ("window root is not the host screen size",
 # ---- M3a：兼容标签包 + 标签跳转表 -------------------------------------------
 ok('// M2E61_BEGIN' in kagparser_shim and '// M2E61_END' in kagparser_shim,
    "M3a：KAGParser 有 M2E61 兼容标签包（bg/bgm/se）")
-ok('} incontextof this;' in kagparser_shim and
-   '__installCompatTags(1);' in kagparser_shim,
-   "M3a：bg 绑 conductor 自身，open() 用 force=1 让主 Conductor 接管")
+ok('} incontextof ctx;' in kagparser_shim and
+   '__installCompatTags(1);' in kagparser_shim and
+   'var ctx = this;' in kagparser_shim,
+   "M3a：bg 绑 conductor 自身（M184c 起用 ctx，默认就是 this），open() 用 force=1 让主 Conductor 接管")
 ok('__installCompatTags();' in kagparser_shim,
    "M3a：getNextTag 入口安装兼容标签（早于第一拍派发）")
 ok('function goToLabel(label)' in kagparser_shim and
@@ -4562,12 +4563,19 @@ ok("kag.mainConductor._selCount == 0" in bridge_cpp,
 ok("GALBOX_DBG_STALL" in _i9_cpp,
    "M184：停点探针（lastTagName / transCount / status），跑包不推进时能定位到标签")
 _parser_tjs = read("native/KAG/src/system/GalBoxKAGParser.tjs")
-ok('M184c：**保持原样**' in _parser_tjs,
-   "M184c：兼容表故意不回退到别的字典（换字典不换上下文会把 bg 装丢，REALPLAY 实测）")
+ok('var ctx = this;' in _parser_tjs and 'ctx = kag.mainConductor;' in _parser_tjs,
+   "M184c：兼容表回退时**连上下文一起换**（换字典不换上下文会把 bg 装丢，REALPLAY 实测）")
 ok('if(typeof kag != "undefined" && kag.transCount > 0) kag.transCount = 0;' in _glayer_tjs,
    "M184b：transCount 按 kag（MainWindow）复位，不指望层上的 window 是同一个对象")
 ok('|lt=' in _hb_cpp,
    "M184：单拍诊断串带最后一个标签名，跑包停点可直接定位")
+ok('if(nm == "wt") return void;' in _parser_tjs,
+   "M184d：`[wt]` 在解析层直接消费（宿主没有过渡时间轴，等不到 'trans' 事件）")
+ok('if(nm == "backlay") return void;' in _parser_tjs
+   and 'args.indexOf("page=back") >= 0) return void;' in _parser_tjs,
+   "M184f：单页模型下 `[backlay]` 与 `[layopt page=back]` 消费掉（没有背面页）")
+ok('if (id >= 0) return TJS_E_INVALIDPARAM;' in _hb_cpp,
+   "M184e：setLayerTransition 接受 id<0 的「无具体层」上报，真错层 id 仍报错")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
