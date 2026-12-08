@@ -4525,6 +4525,18 @@ ok("native/TJS2/build/" in open(".gitignore", encoding="utf-8").read(),
 ok('last=%.600s' in _i9_cpp,
    "M129i：REALTAP 的失败报文放宽到 600 字节（140 正好切在多字节日文上）")
 
+# ---- M129j：patch.xp3 覆盖层（资源站流通包的标配） ---------------------
+_xp3_hpp = read("native/Engine/XP3Archive.hpp")
+_xp3_cpp = read("native/Engine/XP3Archive.cpp")
+ok("overlayCount()" in _xp3_hpp and "overlays_" in _xp3_hpp,
+   "M129j：XP3Archive 有覆盖层（patch.xp3 / patch2.xp3 … 同名以后者为准）")
+ok("openPatchOverlays" in _xp3_cpp and "isOverlay_ = true" in _xp3_cpp,
+   "M129j：补丁包装载不吃自身目录里的 patch（isOverlay_ 防自引）")
+ok("for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it)" in _xp3_cpp,
+   "M129j：find / read / resolveResource 三处都覆盖层优先")
+ok("(*it)->find(name)) return (*it)->read(name, out, err)" in _xp3_cpp,
+   "M129j：命中补丁的条目必须交给补丁自己读（段偏移属于它的文件）")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

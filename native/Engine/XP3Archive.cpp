@@ -2,6 +2,8 @@
 #include "ByteUtils.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <utility>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
@@ -26,6 +28,8 @@ bool XP3Archive::fail(std::string* err, const std::string& msg) {
 }
 
 void XP3Archive::close() {
+    overlays_.clear();
+    isOverlay_ = false;
     if (file_.is_open()) file_.close();
     opened_ = false;
     entries_.clear();
@@ -320,6 +324,7 @@ bool XP3Archive::open(const std::string& path, std::string* err) {
     if (isDirectory(path)) {
         if (!openDir(path, err)) return false;
         opened_ = true;
+        if (!isOverlay_) openPatchOverlays(path);
         return true;
     }
     // Regular file: only .xp3 archives are supported.
@@ -335,6 +340,11 @@ bool XP3Archive::open(const std::string& path, std::string* err) {
     if (!loadIndexChain(err)) return false;
     opened_ = true;
     buildResourceIndex();
+    // 直接打开 .xp3 的情况：patch*.xp3 在它**同目录**下。
+    if (!isOverlay_) {
+        size_t slash = path.find_last_of("/\\");
+        if (slash != std::string::npos) openPatchOverlays(path.substr(0, slash));
+    }
     return true;
 }
 
@@ -393,6 +403,59 @@ void XP3Archive::collectDir(const std::string& dir, const std::string& rel, int 
     }
 }
 
+const XP3Archive* XP3Archive::overlayAt(int i) const {
+    if (i < 0 || (size_t)i >= overlays_.size()) return nullptr;
+    return overlays_[(size_t)i].get();
+}
+
+const std::string& XP3Archive::overlayPathAt(int i) const {
+    static const std::string kEmpty;
+    const XP3Archive* a = overlayAt(i);
+    return a ? a->path() : kEmpty;
+}
+
+// patch.xp3 / patch2.xp3 … 的装载。
+//
+// Kirikiri 的补丁语义：后装载的同名文件覆盖先装载的。资源站的包普遍用它补
+// 事件 CG、语音、修 bug 后的脚本。序号只认纯数字（patch2），不认 patch_bak
+// 这种；同一个序号以后出现者为准不重要 —— 文件名唯一。
+bool XP3Archive::openPatchOverlays(const std::string& dir) {
+    if (dir.empty() || isOverlay_) return false;
+    std::vector<std::pair<int, std::string>> found;
+    for (const std::string& n : listDir(dir)) {
+        std::string low = asciiLower(n);
+        if (low.size() < 9) continue;   // "patch.xp3" 正好 9 个字符
+        if (low.compare(0, 5, "patch") != 0) continue;
+        if (low.compare(low.size() - 4, 4, ".xp3") != 0) continue;
+        std::string mid = low.substr(5, low.size() - 9);   // "patch" 与 ".xp3" 之间
+        int idx = 1;
+        if (!mid.empty()) {
+            bool digits = true;
+            for (char c : mid) if (c < '0' || c > '9') { digits = false; break; }
+            if (!digits) continue;                          // patch_bak.xp3 之类
+            idx = std::atoi(mid.c_str());
+        }
+        found.push_back(std::make_pair(idx, dir + "/" + n));
+    }
+    if (found.empty()) return false;
+    std::sort(found.begin(), found.end(),
+              [](const std::pair<int, std::string>& a,
+                 const std::pair<int, std::string>& b) { return a.first < b.first; });
+    for (const auto& kv : found) {
+        std::shared_ptr<XP3Archive> child(new XP3Archive());
+        child->isOverlay_ = true;   // 子档案不再递归找 patch
+        std::string err;
+        if (!child->open(kv.second, &err)) {
+            warnings_.push_back("补丁包打不开，跳过: " + kv.second + " (" + err + ")");
+            continue;
+        }
+        warnings_.push_back("补丁包已挂载: " + kv.second +
+                            " (" + std::to_string(child->count()) + " 条)");
+        overlays_.push_back(child);
+    }
+    return !overlays_.empty();
+}
+
 const std::vector<std::string>& XP3Archive::resourceDirPriority() {
     // Backgrounds first, then event art, then character art, then audio.
     // This mirrors the order in which the engine paints the screen. "voice"
@@ -444,6 +507,11 @@ void XP3Archive::buildResourceIndex() {
 
 std::string XP3Archive::resolveResource(const std::string& bareName) const {
     if (bareName.empty()) return std::string();
+    // 补丁层优先：patch 里替换过的图/脚本必须盖掉主包里的同名件。
+    for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it) {
+        std::string r = (*it)->resolveResource(bareName);
+        if (!r.empty()) return r;
+    }
     std::string key = asciiLower(bareName);
 
     // 1) Exact archive path (already a full path, or a path with extension).
@@ -471,6 +539,10 @@ std::string XP3Archive::resolveResource(const std::string& bareName) const {
 }
 
 const XP3Entry* XP3Archive::find(const std::string& name) const {
+    for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it) {
+        const XP3Entry* oe = (*it)->find(name);
+        if (oe) return oe;
+    }
     std::string key = asciiLower(name);
     for (const XP3Entry& e : entries_) {
         if (e.lowerName == key) return &e;
@@ -496,6 +568,11 @@ const XP3Entry* XP3Archive::find(const std::string& name) const {
 bool XP3Archive::read(const std::string& name, std::vector<uint8_t>& out,
                       std::string* err) {
     out.clear();
+    // 补丁层优先。注意**必须**交给子档案去读：段偏移是相对它自己的文件的，
+    // 用主包的 readAt 会读到完全错的位置。
+    for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it) {
+        if ((*it)->find(name)) return (*it)->read(name, out, err);
+    }
     // Directory mode: read the loose file directly from disk.
     if (dirMode_) {
         std::string key = asciiLower(name);

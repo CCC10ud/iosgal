@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,15 @@ public:
     // Directory priority used by resolveResource (backgrounds first).
     static const std::vector<std::string>& resourceDirPriority();
 
+    // --- patch.xp3 覆盖层（Kirikiri 的标准补丁机制） ---------------------
+    // 资源站流通的包里，data.xp3 之外常有 patch.xp3 / patch2.xp3 … ：
+    // **同名文件以后面的为准**。千恋的 patch.xp3（164 MB / 50 条）里就全是
+    // `ev*.pimg`（事件 CG），不接这层的话事件场景直接没图。
+    // 顺序：patch2 > patch > data；查不到再落回主包。
+    int overlayCount() const { return (int)overlays_.size(); }
+    const XP3Archive* overlayAt(int i) const;
+    const std::string& overlayPathAt(int i) const;
+
     const std::string& path() const { return path_; }
     uint64_t baseOffset() const { return base_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
@@ -119,6 +129,12 @@ private:
     // "lowercased dir/stem" -> archive path, for directory-priority lookups.
     std::map<std::string, std::string> dirStemIndex_;
     void buildResourceIndex();
+
+    // 打开 dir 里的 patch*.xp3（按序号从小到大追加，查询时倒序命中）。
+    // isOverlay_ 的子档案不会再递归找 patch，避免自引。
+    bool openPatchOverlays(const std::string& dir);
+    bool isOverlay_ = false;
+    std::vector<std::shared_ptr<XP3Archive>> overlays_;
 };
 
 }  // namespace galbox

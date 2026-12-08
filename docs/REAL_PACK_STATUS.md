@@ -656,3 +656,44 @@ ex=select,s,s,s
 
 下一轮继续沿「点得动 / 自己能玩」这条轴走（`_scnSegPlay` / 菜单 / 存读档已由宿主
 自绘接管，uipsd PSD UI 属「像不像原版」而非「能不能玩」）。
+
+## 6. 同轮补上的流通包兼容项：`patch.xp3` 覆盖层（M129j）
+
+资源站流通的包里，`data.xp3` 之外常有 `patch.xp3` / `patch2.xp3` …：
+**同名文件以后面的为准**。千恋自己的 `patch.xp3`（164 MB / 50 条）里全是
+`ev*.pimg`（事件 CG）—— 不接这层，事件场景直接没图。
+
+实现（`native/Engine/XP3Archive.hpp/.cpp`）：
+
+- `open()` 成功装载后扫同目录（目录模式就扫该目录）里的 `patch*.xp3`，
+  只认纯数字序号（`patch_bak.xp3` 这种不算），按序号从小到大挂载；
+- `find` / `read` / `resolveResource` 三处**倒序**命中覆盖层；
+- 命中补丁的条目必须交给**补丁自己**去读 —— 段偏移是相对它那个文件的，
+  用主包的 `readAt` 会读到完全错的位置；
+- 子档案 `isOverlay_ = true`，不再递归找 patch（防自引）。
+
+判定方式（用两个内置夹具做区分性验证，不靠「看起来对」）：
+
+| 文件 | 只在 data.xp3 | 只在 patch.xp3 | 两边都有（大小不同） |
+| --- | --- | --- | --- |
+| | `main.ks` 62 B ✅可读 | `fg/sakura.png` 4005 B ✅可读 | `startup.tjs` 52 B → **21 B**（补丁赢） |
+
+```
+entries=3 overlays=1
+  overlay[0]=/tmp/real_patch/patch.xp3
+  read(startup.tjs) ok=1 bytes=21        ← 主包里是 52，补丁覆盖生效
+  read(fg/sakura.png) ok=1 bytes=4005    ← 只在补丁里
+  read(main.ks) ok=1 bytes=62            ← 只在主包里，不受影响
+```
+
+回归：`tests/native.test.py` → **1550 PASS / 0 FAIL**；`tools/build_tjs2_test.sh` → rc=0 / 87 OK。
+
+## 7. 出包结果
+
+`M129i` 的侧载包已经真的产出来了（CI 两个 job 全绿，step 17「上传 iOS 27 侧载包」success）：
+
+- `GalBoxNative-M129i-adhoc.ipa`（1,660,603 B）
+- `GalBoxNative-M129i-unsigned.ipa`（1,641,120 B）
+
+`tools/verify_ipa.py` → **15 PASS / 0 FAIL**（含 Mach-O arm64、可执行 2,011,888 B、
+内置 XP3 演示包、零 WebView）。
