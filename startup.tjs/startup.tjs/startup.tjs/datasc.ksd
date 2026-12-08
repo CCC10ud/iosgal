@@ -1,18 +1,18 @@
 (const) %[
+ "ch2ndNonStopToPageBreak" => 0,
  "bookMarkNames" => (const) [
  ],
- "ch2ndNonStopToPageBreak" => 0,
- "lastSaveDataNameGlobal" => "",
  "chDefaultFace" => "ＭＳ Ｐ明朝",
- "chDefaultAntialiased" => 1,
- "userCh2ndSpeed" => -1,
+ "lastSaveDataNameGlobal" => "",
  "autoModeLineWait" => 300,
+ "userCh2ndSpeed" => -1,
+ "chDefaultAntialiased" => 1,
+ "autoModePageWait" => 1000,
  "bookMarkProtectedStates" => (const) [
  ],
- "autoModePageWait" => 1000,
  "chNonStopToPageBreak" => 0,
+ "userChSpeed" => 30,
  "bookMarkDates" => (const) [
  ],
- "userChSpeed" => 30,
  "fullScreen" => 1
 ]

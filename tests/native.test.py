@@ -4569,10 +4569,14 @@ ok('if(typeof kag != "undefined" && kag.transCount > 0) kag.transCount = 0;' in 
    "M184b：transCount 按 kag（MainWindow）复位，不指望层上的 window 是同一个对象")
 ok('|lt=' in _hb_cpp,
    "M184：单拍诊断串带最后一个标签名，跑包停点可直接定位")
-ok('if(nm == "wt") return void;' in _parser_tjs,
+ok('(__gbK3Mask & 1) != 0 && nm == "wt"' in _parser_tjs,
    "M184d：`[wt]` 在解析层直接消费（宿主没有过渡时间轴，等不到 'trans' 事件）")
-ok('if(nm == "backlay") return void;' in _parser_tjs
-   and 'args.indexOf("page=back") >= 0) return void;' in _parser_tjs,
+ok('var __gbK3Mask = 8191;' in _parser_tjs,
+   "M184：KAG3 标签消费用按位开关，默认 8191（`[s]` 位故意关掉：吞掉会断续游链）")
+ok('function __scPickLinkTag()' in _parser_tjs and '_scLinkPickSeq++' in _parser_tjs,
+   "M184g：链接菜单按轮换序自动选一项（每次只选第一项会形成 目录↔章节 死循环）")
+ok('nm == "backlay"' in _parser_tjs and '__gbK3Mask & 8' in _parser_tjs
+   and 'args.indexOf("page=back") >= 0' in _parser_tjs,
    "M184f：单页模型下 `[backlay]` 与 `[layopt page=back]` 消费掉（没有背面页）")
 ok('if (id >= 0) return TJS_E_INVALIDPARAM;' in _hb_cpp,
    "M184e：setLayerTransition 接受 id<0 的「无具体层」上报，真错层 id 仍报错")

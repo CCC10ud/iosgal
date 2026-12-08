@@ -5826,7 +5826,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // 时这里一律不动，避免把千恋那条已验证的 193 句路径改坏。
             " var linkpicked = 0;\n"
             " try {\n"
-            "  if(menupicked == 0 && selpicked == 0 && segfed == 0 && apulse == 0\n"
+            "  if(0 && menupicked == 0 && selpicked == 0 && segfed == 0 && apulse == 0\n"
             "     && kag.mainConductor._selCount == 0\n"
             "     && kag.conductor.status != kag.conductor.mRun\n"
             "     && (typeof kag.messageLayer) != \"undefined\"\n"

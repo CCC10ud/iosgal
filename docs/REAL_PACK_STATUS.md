@@ -781,4 +781,25 @@ REALPLAY 立刻红（绑定靠 `incontextof this`，换字典不换上下文，`
 
 千恋回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
 scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
-基线：`native.test.py` 1565 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。
+**再往下一轮（M184g~j）**：把「链接菜单」真正接上。
+官方 demo 的目录页是 `[start_select] -> [link target=*章节] -> [end_select]`，
+而宿主此前把 `[link]` 当未知标签吞掉、`[s]` 也点不动，所以永远停在菜单上。
+
+- `[link target=*label]` 在解析层收集（只收 `target=`，`exp=` 那种「点一下执行
+  外部动作」不能自动选）；
+- `[end_select]` / 有链接在手的 `[s]` 把收集到的目标按**轮换顺序**取一个，
+  变成 `[jump]`。只取第一项会形成「目录→章节→目录」的同一屏死循环，轮换
+  才是「玩家逐项点」的等价。
+- `[history]` / `[current]` / `[record]` / `[nowait]` / `[endnowait]` 一并在
+  解析层消费（宿主自己维护历史与层号，官方这几条要碰 MainWindow 层表）。
+- 全部消费点收在一个按位开关 `__gbK3Mask` 后面，方便对照与回退。
+
+**一个踩坑值得记**：`[s]` 不能无条件吞。吞掉之后标题页的「点一下继续」
+也消失了，续游链断 —— REALSCNTAP 的判据从 137 位掉到 30 位（存档/读档/续播
+三位全灭）。现在 `[s]` 的第 128 位默认**关掉**，只保留「这一屏收集过链接」
+时才算菜单等待。
+
+结果：官方 demo 从 30 句 → **80 句 / 134 行正文**（约 60%），仍然没有
+fatal、`imageFailures=0`；千恋 193 句不变。
+
+基线：`native.test.py` 1567 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。

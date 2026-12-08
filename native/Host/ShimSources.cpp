@@ -2355,6 +2355,23 @@ class KAGParser
 	var __tagTrace = "";
 	var _selActive = 0;
 	var _selCount = 0;
+	// M184g：`[link target=*label]` 收集到的菜单项目标。KAG3 的链接菜单不在
+	// 宿主选项表里（`_selCount` 为 0），所以这里单独记一份，`[end_select]`
+	// 时自动选第一项 —— 真机上玩家点哪一项由坐标命中决定，这里只是让
+	// 「不点也能走」的自测/自动推进路径能跑到底。
+	// M184：KAG3 标签消费总开关（0 = 全部交回官方，用于对照/回归）。
+	// M184：KAG3 标签消费的按位开关（0 = 全交回官方；真机默认全开）。
+	// 位：wt 1 / trans 2 / stoptrans 4 / backlay 8 / layopt(page=back) 16 /
+	//     link 32 / end_select 64 / s 128 / record 256 / history 512 /
+	//     current 1024 / nowait 2048 / endnowait 4096
+	var __gbK3Mask = 8191;
+	var _scLinkTargets = [];
+	// 自动推进时的「第几次选」。菜单每次只选第一项会形成 目录→章节→目录 的
+	// 死循环（同一屏反复重画，句数永远涨不上去）；真机上玩家是逐项点的。
+	var _scLinkPickSeq = 0;
+	// `[s]` 只有紧跟在「菜单已自动选完」之后才消费 —— 否则会把标题页的
+	// 「等点击继续」也吞掉，续游链直接断（REALSCNTAP 的 137 位掉到 30 位）。
+	var _scMenuJustPicked = 0;
 	var _selOrd = 0;
 	var _selStorage = "";
 	var _selTexts = null;
@@ -3451,6 +3468,20 @@ class KAGParser
 		return out;
 	}
 
+	// M184：把已收集的链接目标按轮换顺序取一个，变成 `jump`。
+	function __scPickLinkTag()
+	{
+		var pick = "";
+		if(_scLinkTargets.count > 0)
+		{
+			pick = _scLinkTargets[_scLinkPickSeq % _scLinkTargets.count];
+			_scLinkPickSeq++;
+		}
+		_scLinkTargets.clear();
+		if(pick == "") return void;
+		return %["tagname" => "jump", "target" => pick, "line" => curLine];
+	}
+
 	// 返回 tag 对象，或 void 表示「已消费、继续扫」。
 	function __scMacroAware(nm, args)
 	{
@@ -3461,11 +3492,56 @@ class KAGParser
 		// `void == 0` 不成立 → 走去 conductor.wait 那条路 → 宿主没有 'trans'
 		// 事件 → 永远等不到。我们本来就没有动画时间轴，跳过才是正解。
 		// 千恋那条 193 句的路径也走这里，行为等价（它同样不等过渡）。
-		if(nm == "wt") return void;
+		// M184g：链接菜单。只收 `target=*label` 的链接（`exp=` 那种是「点一下
+		// 执行表达式」，自动选会真的去执行外部动作，不能碰）。`_selCount > 0`
+		// 时一律不接 —— 那是 KAGEX `[sel]` 的地盘，宿主已经有选项表。
+		if((__gbK3Mask & 32) != 0 && nm == "link" && _selCount == 0)
+		{
+			var lk = __scSplitArgs(args);
+			var li = 0;
+			while(li < lk.count)
+			{
+				var lv = lk[li];
+				if(lv.substring(0, 7) == "target=")
+				{
+					var lt = lv.substring(7, lv.length - 7);
+					if(lt != "" && lt.substring(0, 1) == "*") _scLinkTargets.push(lt);
+				}
+				li++;
+			}
+			return void;
+		}
+		if((__gbK3Mask & 64) != 0 && nm == "end_select" && _selCount == 0)
+			return __scPickLinkTag();
+		// M184h：`[s]`（停止等点击/选择）。KAGEX 的 `_selCount > 0` 分支照旧
+		// 交给官方；没有选项表时它就是「点一下继续」，而宿主本来就每拍都在
+		// 推进（点击驱动自己会喂段），交给 Conductor 只会让导体停在 mStop
+		// 上等一个我们不会发的 select 事件 —— 官方 demo 就是在这里第二次停死。
+		// 只有「这一屏收集过链接目标」的 `[s]` 才算菜单等待（替玩家选一项）；
+		// 没收集过链接的 `[s]`（标题页点一下继续）一律交回官方 —— 吞掉会把
+		// 续游链打断（REALSCNTAP 实测 137 位掉到 30 位）。
+		if((__gbK3Mask & 128) != 0 && nm == "s" && _selCount == 0
+		   && _scLinkTargets.count > 0)
+			return __scPickLinkTag();
+		// M184i：`[record]` 是「快速存档」（官方会去写书签文件）。宿主自己的
+		// 三槽存读档走 GalBoxVisual，这条路不需要真写文件；在单页自动推进
+		// 里它必然因为存储路径而抛，直接消费。
+		if((__gbK3Mask & 256) != 0 && nm == "record" && _selCount == 0) return void;
+		// M184j：`[history]` / `[current]` 在 KAG3 里是「把这一句记进历史 /
+		// 指定当前消息层」。宿主自己维护历史面板与自己的层号，这两个官方实现
+		// 都要碰 MainWindow 的层表（这个包上没有 `handlers`，兼容表也没装上），
+		// 交给它只会抛。KAGEX 的 `_selCount > 0` 分支照旧不动。
+		if((__gbK3Mask & 512) != 0 && nm == "history" && _selCount == 0) return void;
+		if((__gbK3Mask & 1024) != 0 && nm == "current" && _selCount == 0) return void;
+		// M184k：`[nowait]` / `[endnowait]` 只是「这段别等点击」。宿主本来就
+		// 每拍推进，等价于永久 nowait；官方实现要碰 conductor 的 wait 队列。
+		if((__gbK3Mask & 2048) != 0 && nm == "nowait" && _selCount == 0) return void;
+		if((__gbK3Mask & 4096) != 0 && nm == "endnowait" && _selCount == 0) return void;
+		if((__gbK3Mask & 1) != 0 && nm == "wt") return void;
 		// M184e：同上，`[trans]` 也只是「开始一个过渡」。宿主只收参数（
 		// ScnEngine 自己会上报过渡），不做时间轴；交给官方 handler 会在
 		// 单页模型里撞上 `comp` / 前后页那条链。这里消费掉。
-		if(nm == "trans")
+		if((__gbK3Mask & 2) != 0 && nm == "trans")
 		{
 			// 参数照样上报给宿主（TRANS 用例要 transReports>=1，真机也要靠它
 			// 知道「这里有个换场」），只是不把那套前后页/合成器链路跑起来。
@@ -3484,13 +3560,13 @@ class KAGParser
 			catch(eTr) {}
 			return void;
 		}
-		if(nm == "stoptrans") return void;
+		if((__gbK3Mask & 4) != 0 && nm == "stoptrans") return void;
 		// M184f：单页模型没有背面页。`[backlay]`（把前台复制到背面）在这里
 		// 无事可做；`[layopt page=back …]` 也一样 —— 官方 demo 就是
 		// `backlay -> layopt page=back -> trans -> wt -> jump` 这一串，
 		// 逐个把宿主卡死。前台的 layopt 照旧交出去，不动。
-		if(nm == "backlay") return void;
-		if(nm == "layopt" && args.indexOf("page=back") >= 0) return void;
+		if((__gbK3Mask & 8) != 0 && nm == "backlay") return void;
+		if((__gbK3Mask & 16) != 0 && nm == "layopt" && args.indexOf("page=back") >= 0) return void;
 		if(nm == "macro")
 		{
 			__scCaptureMacro(args);
