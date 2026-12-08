@@ -3417,6 +3417,10 @@ ok("galbox-import.log" in _lib_swift and "copystart" in _lib_swift and
    "probe " in _lib_swift,
    "导入：探针/决定/拷贝起止逐行落盘到 Documents/galbox-import.log，真机问题不用靠猜")
 
+ok("enum Timed" in _lib_swift and "sem.wait(timeout:" in _lib_swift and
+   "Timed.run(14)" in _lib_swift and "makeBookmark" in _lib_swift,
+   "导入：探针与建书签都套硬超时（网盘占位文件的 open() 会无限阻塞，那就是「一直转圈」的根因）")
+
 ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
    "SettingsViewController.swift" in _pbx and
    _pbx.count("in Sources */,") >= 12,

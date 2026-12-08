@@ -75,6 +75,20 @@ final class PackageBookmarks {
     }
 
     /// 解析失败（文件被挪走/权限失效）返回 nil，UI 提示重新添加。
+    /// 建书签也可能因为 provider 无响应而长时间阻塞，包一层超时。
+    func makeBookmark(_ url: URL, timeout: Double = 8) -> Data? {
+        let sem = DispatchSemaphore(value: 0)
+        var data: Data?
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { sem.signal() }
+            data = try? url.bookmarkData(options: [],
+                                         includingResourceValuesForKeys: nil,
+                                         relativeTo: nil)
+        }
+        if sem.wait(timeout: .now() + timeout) == .timedOut { return nil }
+        return data
+    }
+
     func resolve(_ p: LinkedPackage) -> URL? {
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: p.bookmark,
@@ -89,6 +103,20 @@ final class PackageBookmarks {
     }
 }
 
+/// 给可能被 provider（网盘/云端）卡住的调用套一个硬超时。
+enum Timed {
+    static func run<T>(_ seconds: Double, _ body: @escaping () -> T?) -> T? {
+        let sem = DispatchSemaphore(value: 0)
+        var value: T?
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { sem.signal() }
+            value = body()
+        }
+        if sem.wait(timeout: .now() + seconds) == .timedOut { return nil }
+        return value
+    }
+}
+
 /// 判断一个选中的位置能不能「原地读」。能读就不用拷。
 enum PackageProbe {
 
@@ -96,11 +124,21 @@ enum PackageProbe {
     static let xp3Mark = Data([0x58, 0x50, 0x33, 0x0d, 0x0a, 0x20,
                                0x0a, 0x1a, 0x8b, 0x67, 0x01])
 
-    static func isReadableXP3(_ url: URL) -> Bool {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? h.close() }
-        guard let head = try? h.read(upToCount: 11), head.count == 11 else { return false }
-        return head == xp3Mark
+    /// 读 11 字节头。**必须带超时**：文件在网盘/云端是占位文件时，provider 不回话
+    /// 之前 open()/read() 会一直阻塞（不报错、不返回），探针线程就此卡死，UI 看起来
+    /// 就是「一直转圈」。超时即判定「原地读不了」，交给拷贝兜底。
+    static func isReadableXP3(_ url: URL, timeout: Double = 6) -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        var ok = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { sem.signal() }
+            guard let h = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? h.close() }
+            guard let head = try? h.read(upToCount: 11), head.count == 11 else { return }
+            ok = (head == xp3Mark)
+        }
+        if sem.wait(timeout: .now() + timeout) == .timedOut { return false }
+        return ok
     }
 
     static func findXP3(in dir: URL, depth: Int = 3) -> URL? {
@@ -564,16 +602,25 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             let fm = FileManager.default
             var linked: [LinkedPackage] = []
             var toCopy: [URL] = []
+            var slowProvider = false
 
             for url in picked {
                 let scoped = url.startAccessingSecurityScopedResource()
                 var isDir: ObjCBool = false
                 fm.fileExists(atPath: url.path, isDirectory: &isDir)
-                let readable = PackageProbe.playableRoot(url, isFolder: isDir.boolValue) != nil
-                let bookmark = try? url.bookmarkData(options: [],
-                                                    includingResourceValuesForKeys: nil,
-                                                    relativeTo: nil)
-                Self.log("probe \(url.lastPathComponent) isDir=\(isDir.boolValue) readable=\(readable) bookmark=\(bookmark != nil)")
+                DispatchQueue.main.async {
+                    hud.update(fraction: 0, caption: "正在检查 \(url.lastPathComponent)…",
+                               detail: "网盘/云端的占位文件可能会卡住，最多等 6 秒就转拷贝")
+                }
+                let t0 = CFAbsoluteTimeGetCurrent()
+                let probed = Timed.run(14) {
+                    PackageProbe.playableRoot(url, isFolder: isDir.boolValue) != nil
+                }
+                if probed == nil { slowProvider = true }
+                let readable = probed ?? false
+                let bookmark = readable ? PackageBookmarks.shared.makeBookmark(url) : nil
+                let probeMs = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+                Self.log("probe \(url.lastPathComponent) readable=\(readable) bookmark=\(bookmark != nil) ms=\(probeMs)")
                 if readable, let bookmark = bookmark {
                     linked.append(LinkedPackage(id: UUID().uuidString,
                                                 name: url.lastPathComponent,
@@ -606,15 +653,18 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
             DispatchQueue.main.async {
                 hud.update(fraction: 0, caption: "需要拷贝这部分…",
-                           detail: "「文件」App 里的位置读不出来（网盘/云端占位），转成拷进 App")
+                           detail: slowProvider
+                           ? "这个位置是网盘/云端：先等它把文件下载下来，进度条会先停一会儿，之后才会走字"
+                           : "「文件」App 里的位置读不出来，转成拷进 App")
             }
-            self.runCopy(toCopy, hud: hud, token: token, linkedCount: linked.count)
+            self.runCopy(toCopy, hud: hud, token: token,
+                         linkedCount: linked.count, slowProvider: slowProvider)
         }
     }
 
     /// 拷贝兜底：1 MB 分块 + 字节级进度 + 后台任务 + 断点续拷。
     private func runCopy(_ urls: [URL], hud: ImportHUD, token: ImportCancelToken,
-                         linkedCount: Int) {
+                         linkedCount: Int, slowProvider: Bool = false) {
         Self.log("copystart n=\(urls.count) names=\(urls.map { $0.lastPathComponent }.joined(separator: ","))")
         let fm = FileManager.default
         let docs = documentsURL()
@@ -633,7 +683,9 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 if url.pathExtension.lowercased() == "zip" { hasZip = true; continue }
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
-                totalBytes += FileImport.plan(for: url, isDirectory: isDir.boolValue).bytes
+                totalBytes += (Timed.run(12) {
+                    FileImport.plan(for: url, isDirectory: isDir.boolValue)
+                } ?? FileImport.Plan()).bytes
             }
 
             let slots = Double(urls.count)
