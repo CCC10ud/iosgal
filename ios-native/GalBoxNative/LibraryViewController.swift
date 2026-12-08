@@ -8,6 +8,254 @@ private struct PackageItem {
     let detail: String
 }
 
+/// 取消令牌：导入跑在后台线程，UI 线程只翻一个受锁保护的布尔值。
+final class ImportCancelToken {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock(); cancelled = true; lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
+}
+
+enum ImportError: LocalizedError {
+    case cancelled
+    var errorDescription: String? { "已取消" }
+}
+
+/// 导入进度卡：标题 + 进度条 + 百分比 + 明细（字节/速度/剩余时间）+ 取消。
+/// 大包（2.3 GB）导入要几分钟，只转圈会让用户以为卡死。
+final class ImportHUD: UIView {
+
+    var onCancel: (() -> Void)?
+
+    private let card = UIView()
+    private let captionLabel = UILabel()
+    private let bar = UIProgressView(progressViewStyle: .default)
+    private let percentLabel = UILabel()
+    private let detailLabel = UILabel()
+    private let cancelButton = UIButton(type: .system)
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = UIColor.black.withAlphaComponent(0.62)
+
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = UIColor(red: 0.11, green: 0.13, blue: 0.19, alpha: 0.98)
+        card.layer.cornerRadius = 16
+        addSubview(card)
+
+        captionLabel.textColor = .white
+        captionLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        captionLabel.numberOfLines = 2
+
+        percentLabel.textColor = UIColor(red: 0.45, green: 0.74, blue: 1.0, alpha: 1)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+
+        bar.progressTintColor = UIColor(red: 0.45, green: 0.74, blue: 1.0, alpha: 1)
+        bar.trackTintColor = UIColor.white.withAlphaComponent(0.16)
+
+        detailLabel.textColor = UIColor.white.withAlphaComponent(0.7)
+        detailLabel.font = .systemFont(ofSize: 12)
+        detailLabel.numberOfLines = 3
+
+        cancelButton.setTitle("取消导入", for: .normal)
+        cancelButton.setTitleColor(UIColor(red: 1.0, green: 0.55, blue: 0.45, alpha: 1), for: .normal)
+        cancelButton.titleLabel?.font = .systemFont(ofSize: 14)
+        cancelButton.addTarget(self, action: #selector(tapCancel), for: .touchUpInside)
+
+        for v in [captionLabel, percentLabel, bar, detailLabel, cancelButton] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(v)
+        }
+
+        let preferredWidth = card.widthAnchor.constraint(equalToConstant: 330)
+        preferredWidth.priority = .defaultHigh
+        preferredWidth.isActive = true
+
+        NSLayoutConstraint.activate([
+            card.centerYAnchor.constraint(equalTo: centerYAnchor),
+            card.centerXAnchor.constraint(equalTo: centerXAnchor),
+            card.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+            card.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+
+            captionLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 18),
+            captionLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            captionLabel.trailingAnchor.constraint(equalTo: percentLabel.leadingAnchor, constant: -8),
+
+            percentLabel.centerYAnchor.constraint(equalTo: captionLabel.centerYAnchor),
+            percentLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
+
+            bar.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: 12),
+            bar.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            bar.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
+
+            detailLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 10),
+            detailLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            detailLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
+
+            cancelButton.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 12),
+            cancelButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            cancelButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tapCancel() {
+        cancelButton.isEnabled = false
+        cancelButton.setTitle("正在取消…", for: .normal)
+        onCancel?()
+    }
+
+    func update(fraction: Double, caption: String, detail: String) {
+        let f = Float(max(0, min(1, fraction)))
+        bar.setProgress(f, animated: true)
+        percentLabel.text = String(format: "%.0f%%", f * 100)
+        if captionLabel.text != caption { captionLabel.text = caption }
+        if detailLabel.text != detail { detailLabel.text = detail }
+    }
+}
+
+/// 文件/文件夹导入的底层动作：先算总量，再按 1 MB 分块拷，块级回调给 UI。
+enum FileImport {
+
+    static let chunkSize = 1 << 20
+
+    struct Plan {
+        var bytes: Int64 = 0
+        var files: Int = 0
+    }
+
+    /// 统计总量。文件夹逐文件累加；符号链接跳过（避免自指循环）。
+    static func plan(for url: URL, isDirectory: Bool) -> Plan {
+        var p = Plan()
+        let fm = FileManager.default
+        guard isDirectory else {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            p.bytes = Int64(size)
+            p.files = 1
+            return p
+        }
+        let en = fm.enumerator(at: url,
+                               includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey,
+                                                            .isSymbolicLinkKey],
+                               options: [.skipsHiddenFiles])
+        while let f = en?.nextObject() as? URL {
+            guard let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey,
+                                                          .isSymbolicLinkKey]) else { continue }
+            if v.isSymbolicLink == true { continue }
+            if v.isRegularFile == true {
+                p.bytes += Int64(v.fileSize ?? 0)
+                p.files += 1
+            }
+        }
+        return p
+    }
+
+    /// 整个文件夹逐文件拷贝，保留子目录结构。
+    @discardableResult
+    static func copyTree(_ src: URL, toDir dst: URL, token: ImportCancelToken,
+                         onBytes: @escaping (Int64, String) -> Void) throws -> Int {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+        var written = 0
+        let en = fm.enumerator(at: src,
+                               includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                               options: [.skipsHiddenFiles])
+        while let f = en?.nextObject() as? URL {
+            if token.isCancelled { throw ImportError.cancelled }
+            guard let v = try? f.resourceValues(forKeys: [.isRegularFileKey,
+                                                          .isSymbolicLinkKey]) else { continue }
+            if v.isSymbolicLink == true { continue }
+            guard v.isRegularFile == true else { continue }
+            let relative = f.path.hasPrefix(src.path)
+                ? String(f.path.dropFirst(src.path.count))
+                : "/" + f.lastPathComponent
+            let out = dst.appendingPathComponent(relative.hasPrefix("/")
+                                                 ? String(relative.dropFirst())
+                                                 : relative)
+            try fm.createDirectory(at: out.deletingLastPathComponent(),
+                                   withIntermediateDirectories: true)
+            try copyFile(f, to: out, token: token, onBytes: onBytes)
+            written += 1
+        }
+        return written
+    }
+
+    /// 分块拷贝单个文件：copyItem 不给进度，这里自己读自己写。
+    static func copyFile(_ src: URL, to dst: URL, token: ImportCancelToken,
+                         onBytes: @escaping (Int64, String) -> Void) throws {
+        let fm = FileManager.default
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                try? fm.removeItem(at: dst)
+                guard fm.createFile(atPath: dst.path, contents: nil) else {
+                    throw NSError(domain: "GalBoxImport", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "无法创建 \(dst.lastPathComponent)"])
+                }
+                let inH = try FileHandle(forReadingFrom: src)
+                defer { try? inH.close() }
+                let outH = try FileHandle(forWritingTo: dst)
+                defer { try? outH.close() }
+                var produced: Int64 = 0
+                while true {
+                    if token.isCancelled { throw ImportError.cancelled }
+                    let data = try inH.read(upToCount: chunkSize) ?? Data()
+                    if data.isEmpty { break }
+                    try outH.write(contentsOf: data)
+                    produced += Int64(data.count)
+                    onBytes(produced, src.lastPathComponent)
+                }
+                return
+            } catch ImportError.cancelled {
+                throw ImportError.cancelled
+            } catch {
+                // iCloud / 「文件」App 里的占位文件：先请求下载，再重试。
+                let ubiquitous = (try? src.resourceValues(forKeys: [.isUbiquitousItemKey]))?
+                    .isUbiquitousItem ?? false
+                guard ubiquitous, attempt <= 3 else { throw error }
+                try? fm.startDownloadingUbiquitousItem(at: src)
+                for _ in 0..<30 {
+                    if token.isCancelled { throw ImportError.cancelled }
+                    let status = (try? src.resourceValues(
+                        forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+                        .ubiquitousItemDownloadingStatus
+                    if status == .current { break }
+                    Thread.sleep(forTimeInterval: 1)
+                }
+            }
+        }
+    }
+
+    static func humanBytes(_ bytes: Int64) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var unit = 0
+        while value >= 1024 && unit < units.count - 1 { value /= 1024; unit += 1 }
+        return unit <= 1
+            ? String(format: "%.0f %@", value, units[unit])
+            : String(format: "%.2f %@", value, units[unit])
+    }
+
+    static func humanDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "—" }
+        if seconds < 60 { return String(format: "%.0f 秒", seconds) }
+        let m = Int(seconds / 60), s = Int(seconds.truncatingRemainder(dividingBy: 60))
+        if m < 60 { return "\(m) 分 \(s) 秒" }
+        return "\(m / 60) 小时 \(m % 60) 分"
+    }
+}
+
 final class LibraryViewController: UIViewController, UITableViewDataSource,
                                    UITableViewDelegate, UIDocumentPickerDelegate {
 
@@ -31,12 +279,12 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
 
         let header = UILabel()
-        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n导入 .xp3 / .zip 游戏包（zip 自动解压），按特征文件判定引擎后启动"
+        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n可导入 .xp3 / .zip，也可直接选整个游戏文件夹（zip 自动解压），按特征文件判定引擎后启动"
         header.numberOfLines = 0
         header.textColor = .secondaryLabel
         header.font = .systemFont(ofSize: 13)
         header.textAlignment = .center
-        header.frame = CGRect(x: 0, y: 0, width: 300, height: 56)
+        header.frame = CGRect(x: 0, y: 0, width: 300, height: 60)
         table.tableHeaderView = header
 
         table.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
@@ -80,7 +328,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
-                if name.hasSuffix(".app") || name == "saves" { continue }
+                if name.hasSuffix(".app") || name == "saves" || name.hasPrefix(".") { continue }
                 let engine = GBEngineBridge.detectEngine(atPath: path)
                 let count = (try? fm.contentsOfDirectory(atPath: path).count) ?? 0
                 found.append(PackageItem(title: name, path: path, engine: engine,
@@ -103,111 +351,149 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         present(picker, animated: true)
     }
 
-    // MARK: - import (background copy so the UI never freezes on big games)
+    // MARK: - import（后台跑，全程可视化进度；.xp3 / 普通文件 / 整个文件夹 / .zip 四种都在这一条路）
 
-    private var importHUD: UIView?
-    private var importLabel: UILabel?
+    private var importOverlay: ImportHUD?
 
-    private func showImportHUD() {
-        guard importHUD == nil else { return }
-        let hud = UIView()
-        hud.backgroundColor = UIColor.black.withAlphaComponent(0.62)
-        hud.translatesAutoresizingMaskIntoConstraints = false
-        let spinner = UIActivityIndicatorView(style: .large)
-        spinner.color = .white
-        spinner.startAnimating()
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        let label = UILabel()
-        label.text = "导入中…"
-        label.textColor = .white
-        label.font = .systemFont(ofSize: 14)
-        label.numberOfLines = 2
-        label.textAlignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        hud.addSubview(spinner)
-        hud.addSubview(label)
+    func documentPicker(_ controller: UIDocumentPickerViewController,
+                        didPickDocumentsAt urls: [URL]) {
+        let picked = urls.filter { !$0.lastPathComponent.hasPrefix(".") }
+        guard !picked.isEmpty else { return }
+
+        let hud = ImportHUD()
+        let token = ImportCancelToken()
+        hud.onCancel = {
+            hud.update(fraction: 0, caption: "正在取消…", detail: "已拷贝的部分会被删掉")
+            token.cancel()
+        }
+        hud.update(fraction: 0, caption: "正在统计导入内容…", detail: "")
         view.addSubview(hud)
         NSLayoutConstraint.activate([
             hud.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hud.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             hud.topAnchor.constraint(equalTo: view.topAnchor),
-            hud.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            spinner.centerXAnchor.constraint(equalTo: hud.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: hud.centerYAnchor, constant: -12),
-            label.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 10),
-            label.centerXAnchor.constraint(equalTo: hud.centerXAnchor),
-            label.widthAnchor.constraint(lessThanOrEqualTo: hud.widthAnchor, multiplier: 0.8)
+            hud.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        importHUD = hud
-        importLabel = label
-    }
+        importOverlay = hud
 
-    private func hideImportHUD() {
-        importHUD?.removeFromSuperview()
-        importHUD = nil
-        importLabel = nil
-    }
-
-    func documentPicker(_ controller: UIDocumentPickerViewController,
-                        didPickDocumentsAt urls: [URL]) {
         let fm = FileManager.default
-        let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
-        let plain = urls.filter { $0.pathExtension.lowercased() != "zip" }
-        guard !urls.isEmpty else { return }
+        let docs = documentsURL()
 
-        showImportHUD()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var copied = 0
-            var failed: String?
+            guard let self = self else { return }
+            for url in picked { _ = url.startAccessingSecurityScopedResource() }
 
-            for url in zips {
-                guard url.startAccessingSecurityScopedResource() else { continue }
-                let stem = url.deletingPathExtension().lastPathComponent
-                let dest = (self?.documentsURL() ?? URL(fileURLWithPath: NSTemporaryDirectory()))
-                    .appendingPathComponent(stem, isDirectory: true)
+            // 1) 统计总量：文件夹逐文件累加字节，zip 只能按条目数报
+            var totalBytes: Int64 = 0
+            var hasZip = false
+            for url in picked {
+                if url.pathExtension.lowercased() == "zip" { hasZip = true; continue }
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+                totalBytes += FileImport.plan(for: url, isDirectory: isDir.boolValue).bytes
+            }
+
+            let slots = Double(picked.count)
+            var doneBytes: Int64 = 0
+            var imported: [String] = []
+            var failure: String?
+            let started = CFAbsoluteTimeGetCurrent()
+
+            func overallFraction(_ idx: Int, _ itemFraction: Double) -> Double {
+                if hasZip { return (Double(idx) + itemFraction) / slots }
+                guard totalBytes > 0 else { return (Double(idx) + itemFraction) / slots }
+                return min(0.999, Double(doneBytes) / Double(totalBytes))
+            }
+
+            for (idx, url) in picked.enumerated() {
+                if token.isCancelled { failure = "已取消"; break }
+                let isZip = url.pathExtension.lowercased() == "zip"
+                let stem = isZip ? url.deletingPathExtension().lastPathComponent
+                                 : url.lastPathComponent
+                let dest = docs.appendingPathComponent(stem, isDirectory: true)
+                var isDir: ObjCBool = false
+                fm.fileExists(atPath: url.path, isDirectory: &isDir)
+
                 do {
                     try? fm.removeItem(at: dest)
-                    // Nested .zip layouts are common (game.zip → game/data.xp3);
-                    // extract flats into the stem-named folder and let the
-                    // engine detector decide whether the result is playable.
-                    _ = try ZipArchive.extract(url, to: dest) { done, total, name in
-                        DispatchQueue.main.async {
-                            self?.importLabel?.text = "解压中 \(done)/\(total)\n\(name)"
+                    if isZip {
+                        var lastEmit: CFAbsoluteTime = 0
+                        _ = try ZipArchive.extract(url, to: dest) { done, total, name in
+                            let now = CFAbsoluteTimeGetCurrent()
+                            guard now - lastEmit > 0.1 || done == total else { return }
+                            lastEmit = now
+                            let itemFraction = Double(done) / Double(max(total, 1))
+                            let fraction = overallFraction(idx, itemFraction)
+                            DispatchQueue.main.async {
+                                hud.update(fraction: fraction,
+                                           caption: "解压中 \(done)/\(total)",
+                                           detail: name)
+                            }
                         }
+                        imported.append(stem)
+                    } else {
+                        let base = doneBytes
+                        let itemBytes = FileImport.plan(for: url, isDirectory: isDir.boolValue).bytes
+                        var lastEmit: CFAbsoluteTime = 0
+                        let onBytes: (Int64, String) -> Void = { itemDone, file in
+                            let now = CFAbsoluteTimeGetCurrent()
+                            doneBytes = base + itemDone
+                            guard now - lastEmit > 0.1 || itemDone == itemBytes else { return }
+                            lastEmit = now
+                            let fraction = overallFraction(idx, itemBytes > 0
+                                                           ? Double(itemDone) / Double(itemBytes) : 1)
+                            let elapsed = max(now - started, 0.001)
+                            let speed = Double(doneBytes) / elapsed
+                            let detail: String
+                            if totalBytes > 0 && itemBytes > 0 && speed > 1 {
+                                let remain = Double(max(totalBytes - doneBytes, 0)) / speed
+                                detail = "\(FileImport.humanBytes(doneBytes)) / \(FileImport.humanBytes(totalBytes))"
+                                    + " · \(FileImport.humanBytes(Int64(speed)))/s"
+                                    + " · 剩余 \(FileImport.humanDuration(remain))\n" + file
+                            } else {
+                                detail = "\(file) · \(FileImport.humanBytes(doneBytes))"
+                            }
+                            DispatchQueue.main.async {
+                                hud.update(fraction: fraction, caption: "导入 \(stem)", detail: detail)
+                            }
+                        }
+                        if isDir.boolValue {
+                            try FileImport.copyTree(url, toDir: dest, token: token, onBytes: onBytes)
+                        } else {
+                            try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+                            try FileImport.copyFile(url, to: dest, token: token, onBytes: onBytes)
+                        }
+                        doneBytes = base + itemBytes
+                        imported.append(stem)
                     }
-                    copied += 1
+                } catch ImportError.cancelled {
+                    try? fm.removeItem(at: dest)
+                    failure = "已取消（未完成的拷贝已删除）"
+                    break
                 } catch {
-                    failed = error.localizedDescription
+                    try? fm.removeItem(at: dest)
+                    failure = error.localizedDescription
+                    break
                 }
-                url.stopAccessingSecurityScopedResource()
             }
 
-            for url in plain {
-                guard url.startAccessingSecurityScopedResource() else { continue }
-                let ok = autoreleasepool { () -> Bool in
-                    guard let dest = self?.documentsURL()
-                        .appendingPathComponent(url.lastPathComponent) else { return false }
-                    do {
-                        try? fm.removeItem(at: dest)
-                        try fm.copyItem(at: url, to: dest)
-                        return true
-                    } catch {
-                        failed = error.localizedDescription
-                        return false
-                    }
-                }
-                url.stopAccessingSecurityScopedResource()
-                if ok { copied += 1 }
-            }
+            for url in picked { url.stopAccessingSecurityScopedResource() }
 
             DispatchQueue.main.async {
-                self?.hideImportHUD()
-                self?.reload()
-                if let failed = failed {
-                    self?.showMessage("导入失败", failed)
-                } else if copied == 0 {
-                    self?.showMessage("导入",
-                        "没有可导入的内容（请选择 .xp3 / .zip 或解压后的游戏文件夹）。")
+                self.importOverlay?.removeFromSuperview()
+                self.importOverlay = nil
+                self.reload()
+                if let failure = failure {
+                    self.showMessage("导入中断", failure)
+                } else if imported.isEmpty {
+                    self.showMessage("导入",
+                        "没有可导入的内容（请选择 .xp3 / .zip 或整个游戏文件夹）。")
+                } else {
+                    let engines = imported.map { name -> String in
+                        let path = docs.appendingPathComponent(name).path
+                        return "\(name)（\(Self.engineNames[GBEngineBridge.detectEngine(atPath: path)] ?? "未识别")）"
+                    }
+                    self.showMessage("导入完成", "已导入 " + engines.joined(separator: "、"))
                 }
             }
         }

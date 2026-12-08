@@ -3381,6 +3381,23 @@ ok("ZipArchive.extract(url, to: dest)" in _lib_swift and
    "请先在电脑上解压" not in _lib_swift,
    "zip：导入 .zip 直接解压到 Documents/<包名>/，带逐条进度，不再让用户去电脑解压")
 
+ok("ImportHUD" in _lib_swift and "UIProgressView" in _lib_swift and
+   '"%.0f%%"' in _lib_swift,
+   "导入：进度条 + 百分比（不再只有转圈，2.3 GB 整包能看出走到哪了）")
+ok("forOpeningContentTypes: [.item, .folder]" in _lib_swift and
+   "FileImport.copyTree" in _lib_swift and "FileImport.copyFile" in _lib_swift,
+   "导入：整个游戏文件夹也支持（不是只能选 .xp3），内核 openDir 会去找 data.xp3")
+ok("chunkSize = 1 << 20" in _lib_swift and "FileHandle(forReadingFrom:" in _lib_swift and
+   "read(upToCount:" in _lib_swift,
+   "导入：文件夹/普通文件按 1 MB 分块自拷，copyItem 没有进度回调所以不能只用它")
+ok("humanBytes" in _lib_swift and "humanDuration" in _lib_swift and "/s" in _lib_swift,
+   "导入：明细显字节 / 速度 / 剩余时间")
+ok("ImportCancelToken" in _lib_swift and "正在取消" in _lib_swift and
+   "try? fm.removeItem(at: dest)" in _lib_swift,
+   "导入：可取消，取消后删掉半截目录")
+ok("isUbiquitousItem" in _lib_swift and "startDownloadingUbiquitousItem" in _lib_swift,
+   "导入：「文件」App 里的 iCloud 占位文件先触发下载再拷")
+
 ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
    "SettingsViewController.swift" in _pbx and
    _pbx.count("in Sources */,") >= 12,
