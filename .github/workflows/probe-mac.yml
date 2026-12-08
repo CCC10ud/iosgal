@@ -1,0 +1,15 @@
+name: Probe macOS runner pools
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14, macos-15, macos-26, macos-latest, macos-15-intel]
+    name: probe ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - run: sw_vers && xcodebuild -version && echo PROBE_OK
