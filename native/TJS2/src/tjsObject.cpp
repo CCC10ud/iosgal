@@ -1778,6 +1778,20 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		// 而标签上的属性（class / init / cond / …）在原版里都是可缺的字典键。
 		// 之前按「调用链里有 getCommandTarget」判定太宽，连普通对象读不到的
 		// 成员也变 void，真包随即陷入死循环（1.9M 次 getter + 反复 eval）。
+		// M129d：**我们自己的标签元素**（__scTag 造的那个字典）读不到成员 = void。
+		// 原版 KAG 的 elm 是「只带本次标签写了的属性」的字典，`elm.class`
+		// 这种可选属性缺席是常态；我们的对象是普通对象，读不到就抛 ——
+		// 后果不只是那条标签死，而是**报错流程自己先炸**：
+		// KAGEX 的致命对话框拿 elm 去取对象信息（getEnvObject 读 elm.class），
+		// 于是屏幕上显示的错误变成 `Member "class" does not exist`，
+		// 真实错误被彻底盖住（和 M129 的 callStackDepth / curLineStr 同型）。
+		// 判定只认我们打的标记 `__gbElm`，不碰任何游戏侧对象，绝无放大风险。
+		if(membername && !(flag & TJS_MEMBERMUSTEXIST) && std::getenv("GALBOX_ELM_LENIENT") &&
+		   Find(TJS_W("__gbElm"), NULL) != NULL)
+		{
+			if(result) result->Clear();
+			return TJS_S_OK;
+		}
 		if(membername && std::getenv("GALBOX_TAGLENIENT") &&
 		   !(flag & TJS_MEMBERMUSTEXIST) && ClassNames.size() == 0 &&
 		   Find(TJS_W("tagname"), NULL) != NULL &&

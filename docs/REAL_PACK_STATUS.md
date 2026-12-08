@@ -277,3 +277,65 @@ getter 里又读同一个 key。真引擎里这不会无限递归（求值到默
 - 剩下真正要补的两块：**PSD UI 栈**（uipsd/*.pimg，标题菜单、存读档界面）和
   **E-mote**（千恋的动作立绘，`motionplayer.dll`）。前者决定「像不像原版」，
   后者决定「立绘动不动」，都不影响「剧本能不能读下去」。
+
+---
+
+# M129d：真编译剧本 `.scn` 第一次跑起来（「剧本真的出字」这一步的入口全部打通）
+
+**结论**：真包的「标题 → 开始游戏 → 进正文」这条链，此前卡在**最后一米**：
+`scenario/start.ks` 已经跑完 143 个标签、`tf.start_storage` 也拿到了名字，
+但 `.scn` 一份都没被加载过（`scnSegs=0`）。现在同样是这份样本，
+**`scnSegs=194`、`tags=3612`、`M2H_RESULT=OK`** —— 真编译剧本（439 节点）
+被 `ScnEngine` 解出来并逐段喂给了 KAG。
+
+## 1. 六个真 bug（每一个都单独能让剧情停住）
+
+| # | 现象 | 根因 | 修法 |
+|---|------|------|------|
+| 1 | 致命错误显示成 `Member "class" does not exist`，真实错误被吞 | KAGEX 的致命对话框拿 `elm` 去取对象信息（`getEnvObject` 读 `elm.class`），我们的 elm 是普通对象，缺键就抛 | `__scTag` 给 elm 打 `__gbElm` 标记；`tjsObject.cpp` 见到这个标记时「缺成员返回 void」（原版 elm 本来就是可缺键的字典） |
+| 2 | 4 次 `label:*envstart` 失败 | 真包标签写作 `*envstart|`（行尾竖线是「标签到此为止」记号），`__scLabelPos` 只去空白，`nm` 字面是 `"envstart|"` | 先切 `|`、再切 `;` 注释、最后去空白 |
+| 3 | `[jump target=*envstart cond=…]` 无条件跳 | `jump` 完全忽略 `cond` | `cond` 非空时用 `__scEvalExp` 求值，假就 `continue`（不跳） |
+| 4 | `[ゲーム開始 …]` 是未知标签 | 宏定义在 `scenario/macro.ks`，我们只在**当前剧本正文**里收集 `[macro]` | `open()` 里预载 `scenario/macro.ks`（+parsermacro / replay），`__scScanMacros` 扫 `[macro name=…]…endmacro`（真包 123 条） |
+| 5 | 宏体最后一句消失 | 切「endmacro 前的左括号」时用的是「找最后一个 `[`」，而 ゲーム開始 的最后一句正是 `[exit storage=%storage target="*jump"]` | 改成「只有结尾（去空白后）最后一个是 `[` 才切」 |
+| 6 | `[exit storage="start.ks" target="*jump"]` 把 start.ks 当剧本重播 | `exit` 的 storage 是**字面**「回到本文件这个标签」，不是「去播这本」 | 同文件（`getPlacedPath` 比对）→ 只做本地标签跳转；真跨文件才换文本 |
+
+## 2. 两处补的语义
+
+- **`[set name='tf.start_storage' value=…]`**：KAG 的 set 是「点路径赋值」，首段是全局对象。
+  我们此前连 `set` 标签都没有，宏里的三句 `set` 全被吞 —— `tf.start_storage` 永远是空，
+  `[scenestart storage=&tf.start_storage]` / `[next storage=&tf.start_storage]` 自然全是空。
+- **`&tf.start_storage` 求值**：实测 `Scripts.eval("tf.start_storage")` 在真包里返回 **void**
+  （那个求值上下文看不见全局 `tf`），于是 `&` 属性拿到空串。
+  现在 `__scEvalValue` 对**简单点路径**先按全局对象走一遍（`__scGetPath`），失败再回落 `Scripts.eval`。
+
+## 3. 两处 VM 稳定性（真剧本一跑就 SIGSEGV，必须修）
+
+`__scn_seg.ks` 播到第 3 段必崩（signal=11），栈顶都在 `GetPropertyIndirect`：
+
+- 非对象取下标 / `clo.Object == NULL`：按官方语义抛 `TJS_E_INVALIDOBJECT`（脚本可 try 住），不再解引用。
+- 键是 void 时 `AsString()` 返回 **NULL**（不是空串），下一行 `*str` 就是空指针解引用 —— 补 `if(!str)` 直接给 void。
+- `objthis` 为空（`ra[-1]` 不是对象时 `AsObjectNoAddRef()` 返回 NULL）也要兜。
+
+## 4. 现在的真实进度
+
+```
+[fullplay] dir=/tmp/real_full taps=306 lines=3
+[fullplay] endtap=<… tags=3612 st=__scn_seg.ks … seg=232/… scnSegs=194 …>
+M2H_RESULT=OK
+```
+
+- `.scn` 缓存：`nodes=439`（真编译剧本），分段 194 段，标签 3612 个，
+  其中 `playvoice` 数百条（音频 cue 已经在流里）、`bg` / `jump` / `s` 都到位。
+- 样本只有 6 个 `.scn`，而 `start.ks` 指向的是 `001・アーサー王ver1.07.ks` 等名字；
+  本轮把 `008・仕切り直し` 的内容按那些名字各拷了一份（**纯测试替身，只为证链路**）。
+
+## 5. 下一步（就剩两块）
+
+1. **`waitTags` 缺成员**：`Member "waitTags" does not exist` 仍然出现在 `__scn_seg.ks` 行 1
+   （KAGEX 的 wait 表）。已给 `KAGParser` 补了 `var waitTags = %["s"=>1,…]`，
+   但报错仍在 ⇒ 读它的是 **Conductor / KAGEnvironment** 一侧的对象，还没找对宿主。
+2. **对白上屏**：`scnSegs=194` 但 `textOps=0`、`textVisibleOps=0`（只有标题那 1 笔）。
+   剧本段已经喂进去了，要接着查「`message0` 层的替身是 0×0 不可见」这条
+   （和 UI 栈 `uipsd/*.pimg` 同一个根）。
+
+> 回归：`tools/build_tjs2_test.sh` 98 OK / exit 0；`tests/native.test.py` 1539 PASS / 0 FAIL。

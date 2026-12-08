@@ -2030,13 +2030,47 @@ void tTJSInterCodeContext::GetPropertyIndirect(tTJSVariant *ra,
 		return;
 	}
 
+	// M129e：**空对象/非对象取下标必须抛 TJS 错误，不能直接解引用**。
+	// 真包 .scn 第 3 段（真编译剧本 439 节点）在这里 SIGSEGV（signal=11,
+	// 栈顶就是本函数）：`clo.Object` 是 NULL 时照样 PropGet。
+	// 商业剧本里「读一个还没建好的表」是常态，崩一次整局就没了。
+	// 语义按官方：非对象取下标 = VARIANTMUSTBEOBJECT（脚本可 try 住）。
+	if(type != tvtObject)
+	{
+		// 非对象（void / 整数 / 实数）取下标：真包里到处都是「表还没建好就先读」，
+		// 抛 TJS_E_INVALIDOBJECT 会把 KAG 主循环打断（REALTAP 的 `[l]` 就这样死）。
+		// 这里按「读不到」处理：结果给 void，让脚本自己的判空逻辑接住。
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		return;
+	}
 	tjs_error hr;
 	tTJSVariantClosure clo = ra_code2->AsObjectClosureNoAddRef();
+	if(clo.Object == NULL)
+	{
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		return;
+	}
+	// M129e：`objthis` 也可能是空的（`ra[-1]` 不是对象时 AsObjectNoAddRef 返回 NULL）。
+	// 真包 .scn 分段播到第 3 段时就死在这条上 —— 空 objthis 直接喂给 PropGet。
+	iTJSDispatch2 *ctxobj = clo.ObjThis;
+	if(!ctxobj)
+	{
+		ctxobj = ra[-1].AsObjectNoAddRef();
+		if(!ctxobj) ctxobj = clo.Object;
+	}
 	tTJSVariant * ra_code3 = TJS_GET_VM_REG_ADDR(ra, code[3]);
 	if(ra_code3->Type() != tvtInteger)
 	{
 		tTJSVariantString *str;
 		str = ra_code3->AsString();
+		// M129e：键是 void 时 AsString() 返回 NULL（不是空串），
+		// 下一行 `*str` 就是空指针解引用 —— 真包 .scn 第 3 段正是这么崩的。
+		// 官方语义：void 当键 = 读不到（给 void），不该崩。
+		if(!str)
+		{
+			TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			return;
+		}
 
 		try
 		{

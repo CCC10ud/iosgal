@@ -1,6 +1,0 @@
-global.__galboxAutoLoad = 1;
-global.__galboxAutoAdvance = 1;
-Scripts.execStorage("startup.tjs");
-global.__bgErr = "";
-try { kag.process("scenario/bgpimg.ks"); }
-catch(eBG) { global.__bgErr = "" + eBG.message; }

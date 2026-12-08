@@ -484,6 +484,90 @@ class KAGParser
 	// 就整段停掉，等于剧情走不过去。现在两条线：
 	//   ① 同一 (storage,target) 连续重复 >= 5 次 → 认为在绕圈；
 	//   ② 总次数 512（极端兜底，防止探针把引擎跑飞）。
+	// M129d：`[sceneplay]` / `[next]` 共用的「装载编译剧本并开播」。
+	// 原样搬自 sceneplay handler，只把 storage 变成参数 —— 两条入口必须走
+	// **同一段**代码，否则存档/历史/章节回览会在其中一条上失灵。
+	// M129d：storage 名 → 磁盘上真实存在的剧本文件。
+	// 真包的真身是 `scn/<图鉴名>.ks.scn`（图鉴名自己不带扩展名），
+	// 也兼容 storage 直接写了 .ks / .scn 的情况。
+	function _scnResolve(st)
+	{
+		if(st == "") return "";
+		var cands = ["scn/" + st + ".scn", "scn/" + st, st + ".scn", st];
+		var i = 0;
+		while(i < cands.count)
+		{
+			var cp = cands[i];
+			var ex = 0;
+			try { if(Storages.isExistentStorage(cp) == 1) ex = 1; }
+			catch(e0) { ex = 0; }
+			if(ex == 1) return cp;
+			i++;
+		}
+		return "";
+	}
+
+	function _scnBegin(st)
+	{
+		_scnPlayCalls++;
+		// 分段播放时 Conductor 会重新 open，handlers 字典可能已经被换回
+		// KAGEX 自带的那一份（delayrun 这类标签又一次「不存在」）。开播前重装。
+		try { __installCompatTags(1); } catch(eRI) {}
+		// `[sceneplay]` 不带 storage 时**不是** scenelist（那是章节列表，
+		// 解析成 scenes 必失败）。真游戏里此刻要播的就是
+		// `tf.start_storage` —— start.ks 的 `*envplay` 段正是这个结构。
+		if(st == "" || st == "scn/scenelist.scn")
+		{
+			try
+			{
+				if(typeof global.tf == "Object" && global.tf.start_storage !== void)
+					st = "" + global.tf.start_storage;
+			}
+			catch(eS0) {}
+			// 还是空就退回「最近一次 next/exit/scenestart 拿到的 storage」。
+			// 真包 *envplay 段 `[sceneplay]` 无参，靠的就是这个上下文。
+			if(st == "" && _nxtStorage != "") st = _nxtStorage;
+		}
+		var hitp = _scnResolve(st);
+		if(hitp != "") st = hitp;
+		else
+		{
+			// M129d：真包的图鉴名是 CJK（「001・アーサー王ver1.07.ks」），
+			// `Storages.isExistentStorage` 对这类名字不保证命中。没有扩展名时
+			// 直接按真包布局拼出真实路径，交给宿主自己读 —— 读不到时它会
+			// 打出「哪个 storage、什么原因」，比在这里静默空转强。
+			// 真包布局是**固定**的：图鉴名 `001・アーサー王ver1.07.ks`
+			// → 真实字节码 `scn/001・アーサー王ver1.07.ks.scn`。
+			// 只要不是已经是 .scn，就一律按这个规则拼（`.ks` 尾也要拼，
+			// 因为真文件名是 `xx.ks.scn`）。
+			var tl4 = "";
+			if(st.length > 4) tl4 = st.substring(st.length - 4, 4);
+			if(st != "" && tl4 != ".scn") st = "scn/" + st + ".scn";
+		}
+		_scnPlayStorage = st;
+		_scnBeginLog = (_scnBeginLog == "") ? ("[" + st + "]")
+			: (_scnBeginLog + "[" + st + "]");
+		if(_scnBeginLog.length > 400)
+			_scnBeginLog = _scnBeginLog.substring(_scnBeginLog.length - 400, 400);
+		var len = -1;
+		try { len = GalBoxVisual.loadScnScript(st); }
+		catch(e1) { _scnPlayErr = "" + e1.message; }
+		if(len > 0)
+		{
+			_scnPlayOk++;
+			_scnPlayLen = len;
+			_scnActive = 1;
+			_scnSegCalls = 0;
+			_scnSegEnd = 0;
+			try { __menuButton(); } catch(eMB) {}
+			try { _scnSegPlay(); } catch(eSP) { _scnSegErr = "begin:" + eSP.message; }
+			return 1;
+		}
+		try { _scnPlayErr = "" + GalBoxVisual.scnPlayError(); }
+		catch(e3) {}
+		return 0;
+	}
+
 	// M4y：剧情入口。真实 start.ks 用 `[sceneplay]` 把控制权交给编译剧本
 	// （.scn）—— 45 188 句对白全在 .scn 里，.ks 只是系统页面。
 	// ⚠️ 单下划线，不用 `__`：TJS2 的 `__` 私有成员**按类隔离**，探针从外面
@@ -493,6 +577,42 @@ class KAGParser
 	var _scnPlayLen = 0;
 	var _scnPlayStorage = "";
 	var _scnPlayErr = "";
+	// M129d：`[next storage="…"]` —— 真游戏进剧情的**唯一**入口。
+	// scenario/start.ks 的 `*jump` 段是：
+	//     [next storage=&tf.start_storage target=&tf.start_target]
+	// 而 tf.start_storage 是「001・アーサー王ver1.07.ks」这种**不带扩展名**的
+	// 图鉴名，真正的字节码在 `scn/<同名>.ks.scn` 里。此前我们没有 next 这个
+	// handler，它落进「未知标签」兜底被静默吃掉 —— 于是标题页按下去、
+	// 剧本一号文件也读到了，正文却一句都没播（textOps=0 的最后一道门）。
+	var _nxtCalls = 0;
+	var _nxtOk = 0;
+	var _nxtErrs = 0;
+	var _nxtErrMsg = "";
+	var _nxtStorage = "";
+	var _nxtResolved = "";
+	var _nxtTried = "";
+	var _scnBeginLog = "";
+	var _nxtLog = "";
+	var __ifPathOk = 0;
+	// M129d 诊断：最后一个被派发的标签（真包「谁把 class 读炸」只能靠它定位）
+	var _dbgTag = "";
+	var _dbgTagLine = 0;
+	var _dbgTagCount = 0;
+	var _dbgTrace = "";
+	var __scnTimeCalls = 0;
+	var __macPreloaded = 0;
+	var __macPreloadCount = 0;
+	var __setCalls = 0;
+	var __setDel = 0;
+	var __setEval = 0;
+	var __setErr = "";
+	var __setTfStart = "";
+	// M129e：KAGEX 的 Conductor 里有一张「这些标签算等待」的表 `waitTags`
+	// （官方 KAGParser 自带）。真编译剧本每句对白末尾的 `[s]` 一走，
+	// KAGEX 的 wait 逻辑就读它 —— 我们没有这个成员，
+	// `Member "waitTags" does not exist` 会被当成致命错误盖掉当前行。
+	// 语义按官方：值 = 1 的标签在 skip 时可以被跳过。
+	var excommands = %[];
 	var __jumpLimit = 512;
 	var __jumpTotal = 0;
 	var __repeatTg = "";
@@ -738,6 +858,8 @@ class KAGParser
 		__jumpTotal = 0;
 		__loopGuarded = 0;
 		__installCompatTags(1);
+		// M129d：宏表预载（scenario/macro.ks）。必须在正文开始前完成。
+		try { __scPreloadMacros(); } catch(ePM) {}
 		// M3d：GalBox 音频后端只有 Wave（libopus + stb_vorbis）。官方 Config 的
 		// `type` 在部分夹具/合成脚本里会残留成 MIDI，BGM 就会 new KAGMIDISoundBuffer
 		// 并去查 .mid；MIDI 骨架没有真正播放面，整条 bgm 静默失效。
@@ -900,9 +1022,17 @@ class KAGParser
 	function __scTag(name, args)
 	{
 		if(name == "image" || name == "img") __imgSeen++;
+		_dbgTag = name;
+		_dbgTagLine = curLine;
+		_dbgTagCount++;
+		_dbgTrace = (_dbgTrace + name + ":" + curLine + ",");
+		if(_dbgTrace.length > 260)
+			_dbgTrace = _dbgTrace.substring(_dbgTrace.length - 260, 260);
 		if(__tagTrace == "") __tagTrace = name;
 		else if(__tagTrace.length < 200) __tagTrace = __tagTrace + "," + name;
-		var dic = %["tagname" => name, "line" => curLine];
+		// M129d：标记「这是我们造的标签元素」—— 原生侧见到它就按原版语义
+		// 把「没有的属性」当 void（见 tjsObject.cpp 的同段注释）。
+		var dic = %["tagname" => name, "line" => curLine, "__gbElm" => 1];
 		var toks = __scSplitArgs(args);
 		var i = 0;
 		while(i < toks.count)
@@ -1044,11 +1174,58 @@ class KAGParser
 
 	// M129：求值并**保留值**（`&` 前缀的属性用）。__scEvalExp 只回真假，
 	// 这里要的是字符串/数字本身。
+	// M129d：`&tf.start_storage` 这类**简单点路径**直接按全局对象走一遍。
+	// 实测 `Scripts.eval("tf.start_storage")` 在真包里返回 void —— 那个求值
+	// 上下文看不见全局 `tf`（宏里刚 set 过的值读不回来），于是
+	//     [next storage=&tf.start_storage]
+	// 拿到空 storage，`scenestart` 也是空，整条「进正文」的链全断。
+	function __scGetPath(str)
+	{
+		var path = __fgSplitSep(str, ".");
+		if(path.count == 0) return void;
+		var cur = void;
+		try { cur = global[path[0]]; } catch(eGP0) { return void; }
+		if(cur === void) return void;
+		var i = 1;
+		while(i < path.count)
+		{
+			var nx = void;
+			try { nx = cur[path[i]]; } catch(eGP1) { return void; }
+			cur = nx;
+			i++;
+		}
+		return cur;
+	}
+
+	function __scIsSimplePath(str)
+	{
+		if(str == "") return 0;
+		var i = 0;
+		while(i < str.length)
+		{
+			var c = str.substring(i, 1);
+			if(!((c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+				|| (c >= "0" && c <= "9") || c == "_" || c == "."))
+				return 0;
+			i++;
+		}
+		return 1;
+	}
+
 	function __scEvalValue(exp)
 	{
 		if(exp === void) return "";
 		var str = "" + exp;
 		if(str == "") return "";
+		if(__scIsSimplePath(str) == 1)
+		{
+			var pv = __scGetPath(str);
+			if(pv !== void && pv !== null)
+			{
+				__ifPathOk++;
+				return pv;
+			}
+		}
 		try {
 			var r = Scripts.eval(str);
 			if(r === void || r === null) return "";
@@ -1179,6 +1356,19 @@ class KAGParser
 			{
 				__jumpCalls++;
 				__jumpTotal++;
+				// M129d：`[jump target=*x cond="表达式"]` —— cond 为假时**不跳**。
+				// 真包 start.ks 的 `*jump` 段就是靠这条分流：
+				//     [jump target=*envstart cond=world_object.playerExecMode ignorewarn]
+				// 以前完全忽略 cond，无条件跳到 *envstart，于是下一行
+				// `[next storage=&tf.start_storage]`（真正进正文的那一步）
+				// 永远走不到；而且同一目标连跳 5 次后触发绕圈保护直接停。
+				var cnd = (t.cond === void) ? "" : ("" + t.cond);
+				if(cnd != "")
+				{
+					var cv = 0;
+					try { cv = this.__scEvalExp(cnd); } catch(eJC) { cv = 0; }
+					if(cv != 1) continue;
+				}
 				var _rtg = (t.target === void) ? "" : ("" + t.target);
 				if(_rtg != "" && _rtg == __repeatTg) __repeatStreak++;
 				else { __repeatTg = _rtg; __repeatStreak = 1; }
@@ -1256,9 +1446,19 @@ class KAGParser
 			if(body != "" && body.substring(0, 1) == "*")
 			{
 				var nm = body.substring(1);
+				// M129d：真包的标签定义带**行尾竖线**：`*envstart|`、`*start|`。
+				// 之前只做「去尾空白」，于是 nm 字面是 "envstart|"，和
+				// target=*envstart 永远对不上 —— 真包 4 次 `label:*envstart`
+				// 失败、整条剧情链断在 `[jump target=*envstart]` 之后。
+				// 竖线是 KAG 的「标签到此为止」记号；注释也一并切掉。
+				var bar = nm.indexOf("|");
+				if(bar >= 0) nm = nm.substring(0, bar);
+				var sem = nm.indexOf(";");
+				if(sem >= 0) nm = nm.substring(0, sem);
 				// 去掉名字后面的空白（`*yes   ; 注釈` 这种写法）
 				var j = 0;
-				while(nm != "" && j < nm.length && (nm.substring(j, 1) == " " || nm.substring(j, 1) == "\t"))
+				while(nm != "" && j < nm.length &&
+					(nm.substring(j, 1) == " " || nm.substring(j, 1) == "\t"))
 					nm = nm.substring(j + 1, nm.length - j - 1);
 				if(nm == name)
 					return %["pos" => (e < __scText.length ? e + 1 : e), "line" => ln + 1];
@@ -1383,6 +1583,96 @@ class KAGParser
 		if(body == "") body = " ";   // 空宏体：给一个空格占位，绝不落成空串
 		__macroDic[nm] = body;
 		return nm;
+	}
+
+
+	// M129d：**宏表预载**。真包的 `[ゲーム開始 …]` 定义在 scenario/macro.ks，
+	// 而 KAGEX 里这份宏是在启动阶段整体注册的（不是像 .scn 那样按需读）。
+	// 我们只在**当前剧本正文**里收集 `[macro]`，所以 start.ks 用到的
+	// ゲーム開始 一直是「未知标签」被静默吞掉 ——
+	//     [eval delete tf.afterstory]
+	//     [set name='tf.start_storage' value=%storage]
+	//     [exit storage=%storage target="*jump"]
+	// 三句一句都没执行，tf.start_storage 永远空，scenestart/sceneplay 拿到空路径，
+	// 于是真包永远停在「标题按下去、正文不进」。
+	// 注意 TJS2 的 String **没有 lastIndexOf**，从后往前找只能自己扫。
+	function __scScanMacros(src)
+	{
+		if(typeof src != "String" || src == "") return 0;
+		var cnt = 0;
+		var i = 0;
+		while(true)
+		{
+			var m = src.indexOf("[macro", i);
+			if(m < 0) break;
+			var lb = src.indexOf("]", m);
+			if(lb < 0) break;
+			var head = src.substring(m + 1, lb - m - 1);
+			var nmv = "";
+			var ni = head.indexOf("name=");
+			if(ni >= 0)
+			{
+				var rest = head.substring(ni + 5, head.length - ni - 5);
+				var q0 = rest.substring(0, 1);
+				if(q0 == "\"" || q0 == "'")
+				{
+					var qe = rest.indexOf(q0, 1);
+					nmv = (qe > 0) ? rest.substring(1, qe - 1) : rest.substring(1, rest.length - 1);
+				}
+				else
+				{
+					var sp = rest.indexOf(" ");
+					nmv = (sp < 0) ? rest : rest.substring(0, sp);
+				}
+			}
+			if(nmv == "") { i = lb + 1; continue; }
+			var em = src.indexOf("endmacro", lb);
+			if(em < 0) break;
+			var bodyStart = lb + 1;
+			var body = (em > bodyStart) ? src.substring(bodyStart, em - bodyStart) : "";
+			// 结尾会带上 `[endmacro` 的那个左括号。⚠️ 只能切「**真正的**结尾括号」：
+			// 之前是「找最后一个 [」，宏体里最后一句如果本身就是标签（真包
+			// ゲーム開始 的最后一句正是 `[exit storage=%storage target="*jump"]`），
+			// 那一句就被连根切掉 —— 结果是 tf.start_storage 被 set 了，exit 却没了。
+			var be = body.length;
+			while(be > 0)
+			{
+				var lc = body.substring(be - 1, 1);
+				if(lc == "\n" || lc == "\r" || lc == " " || lc == "\t") be--;
+				else break;
+			}
+			if(be > 0 && body.substring(be - 1, 1) == "[") be--;
+			if(be > 0) body = body.substring(0, be);
+			if(body != "") { __macroDic[nmv] = body; cnt++; }
+			var rb = src.indexOf("]", em);
+			i = (rb < 0) ? (em + 8) : (rb + 1);
+		}
+		return cnt;
+	}
+
+	function __scPreloadMacros()
+	{
+		if(__macPreloaded == 1) return __macPreloadCount;
+		__macPreloaded = 1;
+		var cands = ["scenario/macro.ks", "scenario/parsermacro.ks",
+			"scenario/replay.ks", "macro.ks"];
+		var i = 0;
+		while(i < cands.count)
+		{
+			var cp = cands[i];
+			var ex = 0;
+			try { if(Storages.isExistentStorage(cp) == 1) ex = 1; }
+			catch(eP0) { ex = 0; }
+			if(ex == 1)
+			{
+				var txt = "";
+				try { txt = Storages.readText(cp); } catch(eP1) { txt = ""; }
+				if(typeof txt != "String") txt = "" + txt;
+				if(txt != "") __macPreloadCount += __scScanMacros(txt);
+			}
+			i++;
+		}
+		return __macPreloadCount;
 	}
 
 	function __scPushText(t)
@@ -2986,6 +3276,23 @@ class KAGParser
 			"sysinit", "syscurrent", "init", "clearlayers", "select",
 			// M4y：真实 start.ks 的剧情入口；不在官方 handler 表里。
 			"sceneplay",
+			// M129d：真游戏进正文的**唯一**入口（start.ks 的 *jump 段）。
+			"next",
+			// 同一件事的三个写法：scenestart（*envstart 段）/ exit（宏 ゲーム開始）
+			// 都带 storage，语义都是「换到这本剧本」。缺了它们，真包的
+			// start.ks 无论走哪条分支都到不了正文。
+			"scenestart", "exit",
+			// M129d：宏「ゲーム開始」的正文是这三句 →
+			//     [eval delete tf.afterstory]
+			//     [set name='tf.start_storage' value=%storage]
+			//     [exit storage=%storage target="*jump"]
+			// 我们既没有 set 也没有 eval，于是 tf.start_storage 永远没被赋值，
+			// `[scenestart storage=&tf.start_storage]` 必然是空 → 播不到正文。
+			"set", "eval",
+			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
+			// 缺一个就整段播死（`__scn_seg.ks` 行 2 的 delayrun 就是第一刀）。
+			"delayrun", "delaywait", "nowait2", "waittrigger", "cancelwaittrigger",
+			"queuemotion", "waitmotion", "stopmotion", "motionplay",
 			// M4h：真实 title.ks 第 16~17 行的 `[stopbgm] [stopvideo]`。
 			// 它们在官方 handler 表里**有**条目，但骨架 MainWindow 没有
 			// 对应的停止面，真分发时炸 `Member "stop" does not exist`。
@@ -3469,36 +3776,235 @@ class KAGParser
 				// 而不是另起一套播放器（那会绕开已经验证过的对白/立绘/背景）。
 				else if(nm == "sceneplay")
 					h[nm] = function(elm) {
-						_scnPlayCalls++;
 						__titleTags = (__titleTags == "") ? "sceneplay"
 							: (__titleTags + ",sceneplay");
 						var st = (elm.storage === void) ? "" : "" + elm.storage;
-						if(st == "") st = "scn/scenelist.scn";
-						_scnPlayStorage = st;
-						var len = -1;
-						try { len = GalBoxVisual.loadScnScript(st); }
-						catch(e1) { _scnPlayErr = "" + e1.message; }
-						if(len > 0)
+						_scnBegin(st);
+						return 0;
+					} incontextof this;
+				// M129d：`[next storage="001・アーサー王ver1.07.ks"]`。
+				// 语义 = 「接下一本剧本」：把 storage 解析成真实文件后**直接开播**。
+				// 解析链按真实包的实际布局排：
+				//   ① scn/<storage>.scn        ← 真包主力（.ks 名对应 .ks.scn 字节码）
+				//   ② scn/<storage>            ← storage 自带 .scn 尾巴时命中
+				//   ③ <storage>.scn / <storage> ← 少数包直接平铺
+				// target 只有在「不是本文件」时才有意义；真剧本这里是空的。
+				else if(nm == "next")
+					h[nm] = function(elm) {
+						_nxtCalls++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						_nxtLog = (_nxtLog + ("" + elm.tagname) + "[" + st + "]");
+						if(_nxtLog.length > 300)
+							_nxtLog = _nxtLog.substring(_nxtLog.length - 300, 300);
+						_nxtStorage = st;
+						// `@next target=*after_mur eval="tf.afterstory==3"` ——
+						// 真包里 next 的另一半语义：**条件跳本地标签**（等价于
+						// `[jump target=*x cond=...]`，只是写法不同）。之前当成
+						// 「无 storage 的错误」直接吞掉，六条 afterstory 分流全部失效。
+						if(st == "")
 						{
-							_scnPlayOk++;
-							_scnPlayLen = len;
-							// M14：不再一次性 kag.process 全本（那会把 181 句在
-							// 一次同步 for(;;) 里播完，玩家根本来不及读），改成
-							// 一次只喂一句：_scnSegPlay 让宿主从缓存节点里取一句
-							// 写到 __scn_seg.ks，再交给 KAG。
-							_scnActive = 1;
-							_scnSegCalls = 0;
-							_scnSegEnd = 0;
-							// M27：剧情一开始就把「菜单」按钮挂上（存读档入口）。
-							try { __menuButton(); } catch(eMB) {}
-							_scnSegPlay();
+							var ltg = (elm.target === void) ? "" : ("" + elm.target);
+							if(ltg != "" && ltg.substring(0, 1) == "*")
+							{
+								var lev = (elm.eval === void) ? "" : ("" + elm.eval);
+								var lok = 1;
+								if(lev != "")
+								{
+									try { lok = this.__scEvalExp(lev); } catch(eNV) { lok = 0; }
+								}
+								if(lok == 1)
+								{
+									var lhit = this.__scLabelPos(ltg.substring(1));
+									if(typeof lhit == "Object")
+									{
+										__scPos = lhit["pos"];
+										curLine = lhit["line"];
+										_nxtOk++;
+										return 1;
+									}
+									_nxtErrs++; _nxtErrMsg = "label:" + ltg;
+									return 0;
+								}
+								_nxtErrs++; _nxtErrMsg = "skip:" + ltg;
+								return 0;
+							}
+							_nxtErrs++; _nxtErrMsg = "no-storage";
+							return 0;
 						}
+						var tgt = (elm.target === void) ? "" : "" + elm.target;
+						_nxtTried = "";
+						var hitp = _scnResolve(st);
+						if(hitp == "")
+						{
+							_nxtErrs++;
+							_nxtErrMsg = "not-found:" + st;
+							return 0;
+						}
+						_nxtResolved = hitp;
+						// 换本剧本：调用栈、连跳计数、循环保护都归零，
+						// 否则上一本的 __repeatStreak 会把这本的头几次 jump 判成绕圈。
+						__callDepth = 0;
+						__callStackDic = %[];
+						__repeatStreak = 0;
+						__repeatTg = "";
+						__loopGuarded = 0;
+						curStorage = st;
+						_histLines = 0;
+						if(_scnBegin(hitp) == 1) { _nxtOk++; return 1; }
+						_nxtErrs++;
+						_nxtErrMsg = "play:" + _scnPlayErr;
+						return 0;
+					} incontextof this;
+				// M129d：真包 .scn 段里的「时序/动画」类标签：先都收成 noop，
+				// 只记账，不让它们把整段播死在行 2。
+				else if(nm == "delayrun" || nm == "delaywait" || nm == "nowait2"
+					|| nm == "waittrigger" || nm == "cancelwaittrigger"
+					|| nm == "queuemotion" || nm == "waitmotion"
+					|| nm == "stopmotion" || nm == "motionplay")
+					h[nm] = function(elm) {
+						__compatNoops++;
+						__compatLast = "scnTime";
+						__scnTimeCalls++;
+						return 0;
+					} incontextof this;
+				// M129d：`[set name='tf.start_storage' value='xxx']`。
+				// KAG 的 set 是「给一个点路径赋值」，路径首段是全局对象（tf / f / sf…）。
+				// 中间层不存在就现造一个字典，这样宏里先 set 后用的写法才成立。
+				else if(nm == "set")
+					h[nm] = function(elm) {
+						var nmp = (elm.name === void) ? "" : "" + elm.name;
+						if(nmp == "") return 0;
+						var val = (elm.value === void) ? 0 : elm.value;
+						var path = __fgSplitSep(nmp, ".");
+						if(path.count == 0) return 0;
+						var cur = void;
+						try { cur = global[path[0]]; } catch(eG0) { cur = void; }
+						if(typeof cur != "Object")
+						{
+							cur = %[];
+							try { global[path[0]] = cur; } catch(eG1) { return 0; }
+						}
+						var pi = 1;
+						while(pi < path.count - 1)
+						{
+							var seg = path[pi];
+							var nx = void;
+							try { nx = cur[seg]; } catch(eG2) { nx = void; }
+							if(typeof nx != "Object")
+							{
+								nx = %[];
+								try { cur[seg] = nx; } catch(eG3) { return 0; }
+							}
+							cur = nx;
+							pi++;
+						}
+						var last = path[path.count - 1];
+						try { cur[last] = val; } catch(eG4) { return 0; }
+						__setCalls++;
+						if(nmp == "tf.start_storage") __setTfStart = "" + val;
+						return 0;
+					} incontextof this;
+				// `[eval delete tf.afterstory]` / `[eval exp="..."]`。
+				// 只做两件真包用得到的事：delete 点路径、以及把表达式丢给 Scripts.eval。
+				else if(nm == "eval")
+					h[nm] = function(elm) {
+						var ex = (elm.exp === void) ? "" : ("" + elm.exp);
+						if(ex == "" && elm.__args !== void) ex = "" + elm.__args;
+						if(ex == "") return 0;
+						var e2 = ex;
+						if(e2.substring(0, 7) == "delete ")
+						{
+							var dp = __fgSplitSep(e2.substring(7, e2.length - 7), ".");
+							if(dp.count == 1) { try { delete global[dp[0]]; __setDel++; } catch(eD0) {} }
+							else if(dp.count >= 2)
+							{
+								var ro = void;
+								try { ro = global[dp[0]]; } catch(eD1) { ro = void; }
+								if(typeof ro == "Object")
+								{
+									try { delete ro[dp[1]]; __setDel++; } catch(eD2) {}
+								}
+							}
+							return 0;
+						}
+						try { Scripts.eval(e2); __setEval++; } catch(eE) { __setErr = "" + eE.message; }
+						return 0;
+					} incontextof this;
+				// M129d：`[scenestart storage=… target=…]`（*envstart 段）。
+				// 与 next 同一个语义，只是名字不同 —— KAGEX 里两条名字都在用。
+				else if(nm == "scenestart")
+					h[nm] = function(elm) {
+						_nxtCalls++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						_nxtLog = (_nxtLog + ("" + elm.tagname) + "[" + st + "]");
+						if(_nxtLog.length > 300)
+							_nxtLog = _nxtLog.substring(_nxtLog.length - 300, 300);
+						_nxtStorage = st;
+						if(st == "") { _nxtErrs++; _nxtErrMsg = "ss:no-storage"; return 0; }
+						if(_scnBegin(st) == 1) { _nxtOk++; return 1; }
+						_nxtErrs++; _nxtErrMsg = "ss:" + _scnPlayErr;
+						return 0;
+					} incontextof this;
+				// `[exit storage="start.ks" target="*gameend_title"]` ——
+				// 宏「ゲーム開始」展开后的第一句，也是「进正文」的正门。
+				else if(nm == "exit")
+					h[nm] = function(elm) {
+						_nxtCalls++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						_nxtLog = (_nxtLog + ("" + elm.tagname) + "[" + st + "]");
+						if(_nxtLog.length > 300)
+							_nxtLog = _nxtLog.substring(_nxtLog.length - 300, 300);
+						var tgt = (elm.target === void) ? "" : "" + elm.target;
+						if(st != "") _nxtStorage = st;
+						// ⚠️ `[exit storage="start.ks" target="*jump"]` 里的 start.ks 是
+						// **字面值**：宏「ゲーム開始」就是靠它「回到 start.ks 的 *jump
+						// 段」，再由那段 `[next storage=&tf.start_storage]` 进正文。
+						// 之前把它当「要去播这本剧本」直接 loadScnScript(start.ks)，
+						// 于是 start.ks 被当成剧本重播一遍（真包表现为
+						// `.ks parsed start.ks` + 16 段垃圾 + 永远进不了正文）。
+						var same = 0;
+						if(st == "" || st == curStorage) same = 1;
 						else
 						{
-							try { _scnPlayErr = "" + GalBoxVisual.scnPlayError(); }
-							catch(e3) { _scnPlayErr = _scnPlayErr; }
+							try
+							{
+								var pa = Storages.getPlacedPath(st);
+								var pb = Storages.getPlacedPath("" + curStorage);
+								if(pa != "" && pa == pb) same = 1;
+							}
+							catch(eSQ) {}
 						}
-						return 0;
+						if(same == 1)
+						{
+							if(tgt != "" && tgt.substring(0, 1) == "*")
+							{
+								var ehit = this.__scLabelPos(tgt.substring(1));
+								if(typeof ehit == "Object")
+								{
+									__scPos = ehit["pos"];
+									curLine = ehit["line"];
+									_nxtOk++;
+									return 1;
+								}
+								_nxtErrs++; _nxtErrMsg = "exit-label:" + tgt;
+								return 0;
+							}
+							// 没有 target 就是「本剧本到此为止」
+							__callDepth = 0;
+							if(typeof __scText == "String" && __scStackLen == 0)
+								__scPos = __scText.length;
+							_nxtOk++;
+							return 1;
+						}
+						// 真的是**另一个文件**：切过去（不返回），再跳目标标签。
+						if(this.__scPushCall(st) == 1) __callDepth--;
+						if(tgt != "" && tgt.substring(0, 1) == "*")
+						{
+							var ehit2 = this.__scLabelPos(tgt.substring(1));
+							if(typeof ehit2 == "Object") { __scPos = ehit2["pos"]; curLine = ehit2["line"]; }
+						}
+						_nxtOk++;
+						return 1;
 					} incontextof this;
 				// M4g：真实 title.ks 用到、而我们没有的 5 个状态标签。
 				// ⚠️ 每个名字必须**各自一个 handler**：`nm` 是外层 while 的
