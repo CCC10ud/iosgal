@@ -3398,6 +3398,18 @@ ok("ImportCancelToken" in _lib_swift and "正在取消" in _lib_swift and
 ok("isUbiquitousItem" in _lib_swift and "startDownloadingUbiquitousItem" in _lib_swift,
    "导入：「文件」App 里的 iCloud 占位文件先触发下载再拷")
 
+ok("PackageBookmarks" in _lib_swift and "resolvingBookmarkData" in _lib_swift and
+   "linked-packages.json" in _lib_swift and "bookmarkData(options:" in _lib_swift,
+   "添加：security-scoped bookmark 记住文件夹，原地读不拷贝（列表里标「原地读取（未拷贝）」）")
+ok("PackageProbe" in _lib_swift and "xp3Mark" in _lib_swift and
+   "playableRoot" in _lib_swift and "findXP3(in: url)" in _lib_swift,
+   "添加：先探 XP3 标记（和内核 kMark 一字节不差），读得出来才走原地读")
+ok("beginBackgroundTask" in _lib_swift and "endBackgroundTask" in _lib_swift,
+   "拷贝：走 beginBackgroundTask，切到别的 App 后还能多跑一段再停手")
+ok("srcSize > 0 && dstSize == srcSize" in _lib_swift and
+   "已拷贝的部分留着" in _lib_swift,
+   "拷贝：断点续拷（同大小文件直接跳过），中断后再导同一个接着拷而不是从头")
+
 ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
    "SettingsViewController.swift" in _pbx and
    _pbx.count("in Sources */,") >= 12,

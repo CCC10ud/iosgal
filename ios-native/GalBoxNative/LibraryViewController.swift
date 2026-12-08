@@ -2,10 +2,144 @@ import UIKit
 import UniformTypeIdentifiers
 
 private struct PackageItem {
+    enum Source {
+        case path(String)          // Documents 里的拷贝，或随包内置的演示
+        case bookmark(String)      // 「文件」App 里原地读取，id 指向 PackageBookmarks
+    }
     let title: String
-    let path: String
+    let source: Source
     let engine: String
     let detail: String
+}
+
+// MARK: - 原地读取的书签库
+
+/// 选中的游戏可以**不拷贝**：把 security-scoped bookmark 存下来，每次玩的时候
+/// 重新解析 + startAccessing，内核直接 fopen 那个路径。省掉 4 GB 的二次占用，
+/// 也省掉「拷到一半」这档事。
+struct LinkedPackage: Codable {
+    var id: String
+    var name: String
+    var bookmark: Data
+    var engine: String
+    var isFolder: Bool
+    var addedAt: Date
+}
+
+final class PackageBookmarks {
+
+    static let shared = PackageBookmarks()
+
+    private var loaded = false
+    private var list: [LinkedPackage] = []
+
+    private var fileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("linked-packages.json")
+    }
+
+    private func loadIfNeeded() {
+        guard !loaded else { return }
+        loaded = true
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([LinkedPackage].self, from: data) else { return }
+        list = decoded
+    }
+
+    var all: [LinkedPackage] {
+        loadIfNeeded()
+        return list
+    }
+
+    func add(_ p: LinkedPackage) {
+        loadIfNeeded()
+        list.removeAll { $0.name == p.name }
+        list.append(p)
+        save()
+    }
+
+    func remove(id: String) {
+        loadIfNeeded()
+        list.removeAll { $0.id == id }
+        save()
+    }
+
+    func replaceBookmark(id: String, data: Data) {
+        loadIfNeeded()
+        if let i = list.firstIndex(where: { $0.id == id }) { list[i].bookmark = data; save() }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    /// 解析失败（文件被挪走/权限失效）返回 nil，UI 提示重新添加。
+    func resolve(_ p: LinkedPackage) -> URL? {
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: p.bookmark,
+                                 options: [.withoutUI], relativeTo: nil,
+                                 bookmarkDataIsStale: &stale) else { return nil }
+        if stale, let fresh = try? url.bookmarkData(options: [],
+                                                   includingResourceValuesForKeys: nil,
+                                                   relativeTo: nil) {
+            replaceBookmark(id: p.id, data: fresh)
+        }
+        return url
+    }
+}
+
+/// 判断一个选中的位置能不能「原地读」。能读就不用拷。
+enum PackageProbe {
+
+    /// XP3 的起始标记（和内核 kMark 完全一致）。
+    static let xp3Mark = Data([0x58, 0x50, 0x33, 0x0d, 0x0a, 0x20,
+                               0x0a, 0x1a, 0x8b, 0x67, 0x01])
+
+    static func isReadableXP3(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        guard let head = try? h.read(upToCount: 11), head.count == 11 else { return false }
+        return head == xp3Mark
+    }
+
+    static func findXP3(in dir: URL, depth: Int = 3) -> URL? {
+        let fm = FileManager.default
+        var preferred: URL?
+        var fallback: URL?
+        var level = [dir]
+        for _ in 0..<depth {
+            var next: [URL] = []
+            for d in level {
+                guard let names = try? fm.contentsOfDirectory(atPath: d.path) else { continue }
+                for n in names.sorted() {
+                    let u = d.appendingPathComponent(n)
+                    if n.lowercased().hasSuffix(".xp3") {
+                        if n.lowercased() == "data.xp3" { preferred = u }
+                        else if fallback == nil { fallback = u }
+                    } else if !n.hasPrefix("."),
+                              (try? u.resourceValues(forKeys: [.isDirectoryKey])?.isDirectory) == true {
+                        next.append(u)
+                    }
+                }
+            }
+            level = next
+        }
+        return preferred ?? fallback
+    }
+
+    /// 返回可以直接交给内核的路径（.xp3 文件或游戏文件夹）；读不出来返回 nil。
+    static func playableRoot(_ url: URL, isFolder: Bool) -> URL? {
+        if !isFolder {
+            return isReadableXP3(url) ? url : nil
+        }
+        if let xp3 = findXP3(in: url), isReadableXP3(xp3) { return url }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        if names.contains(where: { $0.hasSuffix(".ks") || $0.hasSuffix(".tjs") || $0.hasSuffix(".scn") }) {
+            return url
+        }
+        return nil
+    }
 }
 
 /// 取消令牌：导入跑在后台线程，UI 线程只翻一个受锁保护的布尔值。
@@ -84,7 +218,6 @@ final class ImportHUD: UIView {
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
             card.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
 
             captionLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 18),
             captionLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
@@ -160,7 +293,8 @@ enum FileImport {
         return p
     }
 
-    /// 整个文件夹逐文件拷贝，保留子目录结构。
+    /// 整个文件夹逐文件拷贝，保留子目录结构。目标里已存在且大小一致的直接跳过 →
+    /// 上次被系统挂起/手动取消，再导同一个会接着拷而不是从头来。
     @discardableResult
     static func copyTree(_ src: URL, toDir dst: URL, token: ImportCancelToken,
                          onBytes: @escaping (Int64, String) -> Void) throws -> Int {
@@ -194,6 +328,13 @@ enum FileImport {
     static func copyFile(_ src: URL, to dst: URL, token: ImportCancelToken,
                          onBytes: @escaping (Int64, String) -> Void) throws {
         let fm = FileManager.default
+        let srcSize = Int64((try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        // 断点续拷：目标已有且大小一致，视作已拷完。
+        let dstSize = Int64((try? dst.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1)
+        if srcSize > 0 && dstSize == srcSize {
+            onBytes(dstSize, src.lastPathComponent)
+            return
+        }
         var attempt = 0
         while true {
             attempt += 1
@@ -279,7 +420,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
 
         let header = UILabel()
-        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n可导入 .xp3 / .zip，也可直接选整个游戏文件夹（zip 自动解压），按特征文件判定引擎后启动"
+        header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n可直接选游戏文件夹原地读取（不拷贝），读不出来的再拷进 App"
         header.numberOfLines = 0
         header.textColor = .secondaryLabel
         header.font = .systemFont(ofSize: 13)
@@ -316,10 +457,17 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         // Bundled sample package so the app is playable immediately after install.
         if let demo = Bundle.main.path(forResource: "demo-game", ofType: "xp3") {
             found.append(PackageItem(title: "内置演示 · 星屑来信",
-                                     path: demo, engine: "kirikiri",
+                                     source: .path(demo), engine: "kirikiri",
                                      detail: "随 App 附带的合法 XP3 夹具，含 .ks 剧本与压缩图片"))
         }
 
+        // ① 原地读取的书签（没拷贝，不占第二份空间）
+        for p in PackageBookmarks.shared.all {
+            found.append(PackageItem(title: p.name, source: .bookmark(p.id), engine: p.engine,
+                                     detail: (p.isFolder ? "文件夹" : "XP3") + " · 原地读取（未拷贝）"))
+        }
+
+        // ② Documents 里的拷贝（老路径 + 网盘退回拷贝的情况）
         let fm = FileManager.default
         let root = documentsURL()
         let names = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
@@ -331,12 +479,12 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 if name.hasSuffix(".app") || name == "saves" || name.hasPrefix(".") { continue }
                 let engine = GBEngineBridge.detectEngine(atPath: path)
                 let count = (try? fm.contentsOfDirectory(atPath: path).count) ?? 0
-                found.append(PackageItem(title: name, path: path, engine: engine,
+                found.append(PackageItem(title: name, source: .path(path), engine: engine,
                                          detail: "文件夹 · \(count) 个条目"))
             } else if name.lowercased().hasSuffix(".xp3") {
                 let attrs = try? fm.attributesOfItem(atPath: path)
                 let bytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                found.append(PackageItem(title: name, path: path, engine: "kirikiri",
+                found.append(PackageItem(title: name, source: .path(path), engine: "kirikiri",
                                          detail: String(format: "XP3 归档 · %.1f MB", Double(bytes) / 1048576.0)))
             }
         }
@@ -351,22 +499,15 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         present(picker, animated: true)
     }
 
-    // MARK: - import（后台跑，全程可视化进度；.xp3 / 普通文件 / 整个文件夹 / .zip 四种都在这一条路）
+    // MARK: - 添加游戏：先试原地读取，读不出来才拷贝（拷贝走带进度条那条路）
 
     private var importOverlay: ImportHUD?
 
-    func documentPicker(_ controller: UIDocumentPickerViewController,
-                        didPickDocumentsAt urls: [URL]) {
-        let picked = urls.filter { !$0.lastPathComponent.hasPrefix(".") }
-        guard !picked.isEmpty else { return }
-
-        let hud = ImportHUD()
-        let token = ImportCancelToken()
+    private func addOverlay(_ hud: ImportHUD, cancel token: ImportCancelToken) {
         hud.onCancel = {
-            hud.update(fraction: 0, caption: "正在取消…", detail: "已拷贝的部分会被删掉")
+            hud.update(fraction: 0, caption: "正在取消…", detail: "已拷贝的部分会留着，下次接着拷")
             token.cancel()
         }
-        hud.update(fraction: 0, caption: "正在统计导入内容…", detail: "")
         view.addSubview(hud)
         NSLayoutConstraint.activate([
             hud.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -375,25 +516,98 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             hud.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         importOverlay = hud
+    }
 
-        let fm = FileManager.default
-        let docs = documentsURL()
+    private func dismissOverlay() {
+        importOverlay?.removeFromSuperview()
+        importOverlay = nil
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController,
+                        didPickDocumentsAt urls: [URL]) {
+        let picked = urls.filter { !$0.lastPathComponent.hasPrefix(".") }
+        guard !picked.isEmpty else { return }
+
+        let hud = ImportHUD()
+        let token = ImportCancelToken()
+        hud.update(fraction: 0, caption: "正在检查能否原地读取…", detail: "能读的包不占额外空间，立刻就进列表")
+        addOverlay(hud, cancel: token)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            for url in picked { _ = url.startAccessingSecurityScopedResource() }
+            let fm = FileManager.default
+            var linked: [LinkedPackage] = []
+            var toCopy: [URL] = []
 
-            // 1) 统计总量：文件夹逐文件累加字节，zip 只能按条目数报
+            for url in picked {
+                let scoped = url.startAccessingSecurityScopedResource()
+                var isDir: ObjCBool = false
+                fm.fileExists(atPath: url.path, isDirectory: &isDir)
+                let readable = PackageProbe.playableRoot(url, isFolder: isDir.boolValue) != nil
+                let bookmark = try? url.bookmarkData(options: [],
+                                                    includingResourceValuesForKeys: nil,
+                                                    relativeTo: nil)
+                if readable, let bookmark = bookmark {
+                    linked.append(LinkedPackage(id: UUID().uuidString,
+                                                name: url.lastPathComponent,
+                                                bookmark: bookmark,
+                                                engine: GBEngineBridge.detectEngine(atPath: url.path),
+                                                isFolder: isDir.boolValue,
+                                                addedAt: Date()))
+                    // 故意不 stopAccessing：原地读取整个游戏期间都要这次授权
+                } else {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    toCopy.append(url)
+                }
+            }
+
+            DispatchQueue.main.async {
+                for p in linked { PackageBookmarks.shared.add(p) }
+            }
+
+            if toCopy.isEmpty {
+                DispatchQueue.main.async {
+                    self.dismissOverlay()
+                    self.reload()
+                    let names = picked.map { $0.lastPathComponent }.joined(separator: "、")
+                    self.showMessage("已添加（原地读取）",
+                                     "\(names)\n没有拷贝文件，直接从「文件」App 里读。")
+                }
+                return
+            }
+
+            DispatchQueue.main.async {
+                hud.update(fraction: 0, caption: "需要拷贝这部分…",
+                           detail: "「文件」App 里的位置读不出来（网盘/云端占位），转成拷进 App")
+            }
+            self.runCopy(toCopy, hud: hud, token: token, linkedCount: linked.count)
+        }
+    }
+
+    /// 拷贝兜底：1 MB 分块 + 字节级进度 + 后台任务 + 断点续拷。
+    private func runCopy(_ urls: [URL], hud: ImportHUD, token: ImportCancelToken,
+                         linkedCount: Int) {
+        let fm = FileManager.default
+        let docs = documentsURL()
+        // 切到别的 App 后被系统挂起前，争取多跑一会儿；到期就停手，半截目录留着续拷。
+        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "galbox-import") {
+            token.cancel()
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            for url in urls { _ = url.startAccessingSecurityScopedResource() }
+
             var totalBytes: Int64 = 0
             var hasZip = false
-            for url in picked {
+            for url in urls {
                 if url.pathExtension.lowercased() == "zip" { hasZip = true; continue }
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
                 totalBytes += FileImport.plan(for: url, isDirectory: isDir.boolValue).bytes
             }
 
-            let slots = Double(picked.count)
+            let slots = Double(urls.count)
             var doneBytes: Int64 = 0
             var imported: [String] = []
             var failure: String?
@@ -405,7 +619,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 return min(0.999, Double(doneBytes) / Double(totalBytes))
             }
 
-            for (idx, url) in picked.enumerated() {
+            for (idx, url) in urls.enumerated() {
                 if token.isCancelled { failure = "已取消"; break }
                 let isZip = url.pathExtension.lowercased() == "zip"
                 let stem = isZip ? url.deletingPathExtension().lastPathComponent
@@ -415,8 +629,8 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 fm.fileExists(atPath: url.path, isDirectory: &isDir)
 
                 do {
-                    try? fm.removeItem(at: dest)
                     if isZip {
+                        try? fm.removeItem(at: dest)   // zip 无法续拷
                         var lastEmit: CFAbsoluteTime = 0
                         _ = try ZipArchive.extract(url, to: dest) { done, total, name in
                             let now = CFAbsoluteTimeGetCurrent()
@@ -467,25 +681,23 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                         imported.append(stem)
                     }
                 } catch ImportError.cancelled {
-                    try? fm.removeItem(at: dest)
-                    failure = "已取消（未完成的拷贝已删除）"
+                    failure = "已暂停：已拷贝的部分留着，再导同一个会接着拷"
                     break
                 } catch {
-                    try? fm.removeItem(at: dest)
                     failure = error.localizedDescription
                     break
                 }
             }
 
-            for url in picked { url.stopAccessingSecurityScopedResource() }
+            for url in urls { url.stopAccessingSecurityScopedResource() }
 
             DispatchQueue.main.async {
-                self.importOverlay?.removeFromSuperview()
-                self.importOverlay = nil
+                UIApplication.shared.endBackgroundTask(bgTask)
+                self.dismissOverlay()
                 self.reload()
                 if let failure = failure {
                     self.showMessage("导入中断", failure)
-                } else if imported.isEmpty {
+                } else if imported.isEmpty && linkedCount == 0 {
                     self.showMessage("导入",
                         "没有可导入的内容（请选择 .xp3 / .zip 或整个游戏文件夹）。")
                 } else {
@@ -493,7 +705,10 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                         let path = docs.appendingPathComponent(name).path
                         return "\(name)（\(Self.engineNames[GBEngineBridge.detectEngine(atPath: path)] ?? "未识别")）"
                     }
-                    self.showMessage("导入完成", "已导入 " + engines.joined(separator: "、"))
+                    var parts: [String] = []
+                    if linkedCount > 0 { parts.append("原地读取 \(linkedCount) 个（未拷贝）") }
+                    if !engines.isEmpty { parts.append("已拷贝 " + engines.joined(separator: "、")) }
+                    self.showMessage("添加完成", parts.joined(separator: "\n"))
                 }
             }
         }
@@ -531,7 +746,31 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let item = items[indexPath.row]
-        let vc = GameViewController(packagePath: item.path, title: item.title)
-        navigationController?.pushViewController(vc, animated: true)
+        switch item.source {
+        case .path(let path):
+            let vc = GameViewController(packagePath: path, title: item.title)
+            navigationController?.pushViewController(vc, animated: true)
+        case .bookmark(let id):
+            guard let p = PackageBookmarks.shared.all.first(where: { $0.id == id }),
+                  let url = PackageBookmarks.shared.resolve(p) else {
+                showMessage("打不开这个位置",
+                            "书签已失效（文件可能被挪走或删掉了），请重新添加一次。")
+                PackageBookmarks.shared.remove(id: id)
+                reload()
+                return
+            }
+            guard url.startAccessingSecurityScopedResource() else {
+                showMessage("没有读取权限", "系统拒绝了这个位置的访问授权，请重新添加一次。")
+                return
+            }
+            guard PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil else {
+                url.stopAccessingSecurityScopedResource()
+                showMessage("这个位置现在读不出来",
+                            "多半是网盘/云端的占位文件。重新添加一次，App 会把它拷进来。")
+                return
+            }
+            let vc = GameViewController(packagePath: url.path, title: item.title)
+            navigationController?.pushViewController(vc, animated: true)
+        }
     }
 }
