@@ -474,3 +474,66 @@ M2H_RESULT=OK
 - `python3 tests/native.test.py` → **1539 PASS / 0 FAIL**（流语义改成「读不到返回 NULL」
   没有打坏任何既有用例）。
 - 真包：`M2H_RESULT=OK`，`fatal=""`，`imageDecoded=2`，`stand ok=75`，`picturedLayers=5`。
+
+---
+
+# M129h —— 图全绿（0 失败）+ pimg 解析器对上了真文件
+
+## 1. 这一轮把「图像」这条线清零
+
+| 判据 | M129g | 现在 |
+|---|---|---|
+| `imageFailures` | 1（`read:cannot-open:sqscrmask`） | **0** |
+| `imageFailReason` | `read:cannot-open:sqscrmask` | **空** |
+| `imageDecoded` | 2 | **3** |
+| 立绘 `stand ok` | 75/124 | **116/124** |
+| `picturedLayers / picturedInWindow` | 5 / 5 | 5 / 5 |
+| 对白 / 剧本段 | 193 / 194 | 193 / 194 |
+
+两件事：
+
+1. **`image/sys/` 补进 autoPath**。`sysscn/sqscr.tjs` 的 `sqscrMaskFile = "sqscrmask"`
+   是**裸名**，真文件叫 `image/sys/sqscrmask.png`（28,854 字节）。宿主 `decodeImage`
+   的 autoPath 目录表里只有 `image/`，没有 `image/sys/`，所以「屏幕遮罩」一直报
+   `read:cannot-open`。补一层目录后遮罩解析成功，`imageFailures` 归零。
+2. **补切茉子 / レナ 两套立绘**（502 文件 / 25.01 MB，走同一条 CDN 通路），
+   `stand ok` 从 75 涨到 **116/124**。剩下 8 次全是 `玄十郎.stand`：
+   真包里**根本没有** `fgimage/玄十郎.stand`（只有 芳乃/茉子/レナ/小春/ムラサメ/芦花
+   六份 `.stand`），所以这不是样本缺件，是这名配角走的是另一套立绘声明方式。
+
+## 2. pimg（PSD UI）到底卡在哪：解析没问题，是没人请求
+
+一直以为卡在「PSB 解不出来」。这轮把真 UI 文件切进来（`uipsd/cn/dialog_cn.pimg`
+158,588 B + `window_cn` / `quickmenu` / `voicebar` / `chapter` / 等 9 张 + `uipsd/_func`，
+共 46 文件 / 0.98 MB），真包跑完仍是 `pimgNames=0 / pimgBlocks=0 / bgPimgTries=2 / hits=0`
+—— **没有一处代码去请求 pimg**。
+
+于是加了一个自检口 `GALBOX_PIMG_TEST=<storage>`（启动阶段直接对真文件跑 `ParsePimg`）：
+
+```
+[pimgtest] uipsd/cn/dialog_cn.pimg bytes=158588 ok=1 names=33 blocks=30
+           [#bg] [@confirm_off:defo] [@confirm_off:over] [@confirm_on:defo] [@confirm_on:over] [@cont_bg]
+```
+
+和 Python 独立解析的结果**逐项一致**：33 个控件名（`@<控件>:<状态>` + `_<组>`）、
+30 个 RIFF/WEBP 像素块。结论：**pimg 容器解析是对的**，
+缺的是 `[syspage uiload]` / `UILoader.tjs` 这条 UI 栈 —— 它现在是桩，
+所以标题菜单、存读档界面、快捷菜单这些 `uipsd` 控件一个都不会被建出来。
+
+## 3. 下一步（就剩两块，且已经定界）
+
+- **UI 栈**：让 `[syspage uiload page=…]` 真的走 UILoader → 读 `uipsd/<page>_<lang>.pimg`
+  → 按 `_func/*.func` 的控件顺序建层 → 每层取对应 `@控件:状态` 的 WEBP 块。
+  这是「像不像原版」的唯一入口，也是存读档界面能不能显示的前提。
+- **E-mote**：千恋的立绘动作（`Plugins.link("motionplayer.dll")`、`Motion.Player.useD3D`），
+  属固有限制，不在「能玩」的必需路径上。
+
+## 4. 回归
+
+- `python3 tests/native.test.py` → **1539 PASS / 0 FAIL**。
+- 真包：`M2H_RESULT=OK`、`fatal=""`、`imageFailures=0`、`stand ok=116/124`、`picturedLayers=5`。
+
+## 5. 新增诊断开关
+
+- `GALBOX_PIMG_TEST=<storage>`：启动时对指定 pimg 跑一遍 `ParsePimg`，
+  打印 `bytes/ok/names/blocks` 和前 6 个控件名（判「解析器对不对」而不是「有没有人请求」）。

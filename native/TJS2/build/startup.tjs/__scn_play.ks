@@ -60,6 +60,7 @@
 [bg storage="bgimage/街_通学路A.png" time=1000 trans=crossfade]
 [playbgm storage="bgm51" volume=100 loop=1]
 [playvoice storage="voice/mak008_001.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=17 time=0]
 茉子「就是这么一回事」
 [playvoice storage="voice/yos008_001.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=01 time=0]
@@ -69,29 +70,38 @@
 茉子「应该是的。其实放学后的锻炼似乎更加艰苦」
 [playvoice storage="voice/yos008_002.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=39 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=03 time=0]
 芳乃「为什么……到底是从什么时候开始锻炼的……？」
 [playvoice storage="voice/mak008_003.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=20 time=0]
 茉子「他应该是感受到了自己的无力吧」
 [playvoice storage="voice/mak008_004.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=21 time=0]
 茉子「然后，芳乃大人您也是原因之一」
 [playvoice storage="voice/yos008_003.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=36 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=34 time=0]
 芳乃「……哎？我？」
 [playvoice storage="voice/mak008_005.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=05 time=0]
 茉子「看到芳乃大人您每天刻苦练习、努力献舞，他大概深受感动吧」
 [playvoice storage="voice/yos008_004.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=01 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=03 time=0]
 芳乃「……」
 [playvoice storage="voice/mak008_006.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=27 time=0]
 茉子「他每天早上也并不是睡过头，大都是因为要做刚才那番锻炼的缘故吧」
 [playvoice storage="voice/mak008_007.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=04 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=48 time=0]
 茉子「当然了，上课时打瞌睡肯定不是什么好事」
 [playvoice storage="voice/mak008_008.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=35 time=0]
 茉子「但是我觉得，我们就这样再观望一阵子也未尝不可吧」
 [playvoice storage="voice/yos008_005.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=36 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=01 time=0]
 芳乃「我该说什么好……这实在是……实在是……」
 [bg storage="bgimage/空_青空.png" time=1000 trans=crossfade]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=31 time=0]
@@ -113,26 +123,36 @@
 这……该怎么办啊……
 将臣「那个……怎么了？怎么突然说这话？」
 [playvoice storage="voice/mak008_009.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=41 time=0]
 茉子「芳乃大人昨天不是指责你又是睡懒觉、又是上课打瞌睡，生活太懒散了吗？」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=42 time=0]
 将臣「朝武说得很对，根本用不着道歉……伏地谢罪也太夸张了」
 将臣「我才应该跟你们道歉呢」
 [playvoice storage="voice/mak008_010.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=43 time=0]
 茉子「但是，你之所以会那样，其实是有原因的吧？」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=26 time=0]
 将臣「原因也不过是……哎？」
 将臣「难道……被发现了？」
 [playvoice storage="voice/mak008_011.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=27 time=0]
 茉子「不光是早上，你放学后也去锻炼了吧？」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=49 time=0]
 将臣「……」
 偷偷努力的事情竟然被发现了，突然感觉好难为情啊。
 将臣「即便如此，我疏于自我管理也是事实」
 [playvoice storage="voice/mak008_012.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=48 time=0]
 茉子「但是芳乃大人在毫不知情的情况下责备了你，这让她十分愧疚」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=34 time=0]
 将臣「可我还是……」
 [playvoice storage="voice/mur008_006.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=35 time=0]
 ムラサメ「真顽固，脑子就不能灵活一点吗」
 [playvoice storage="voice/mak008_013.ogg"]
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=30 time=0]
 茉子「这既是芳乃大人的长处，也是她的短处了」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=20 time=0]
 过于较真也很成问题啊……
 将臣「真的，快抬起头来吧，那些话我根本不在意的」
 [playvoice storage="voice/yos008_010.ogg"]
@@ -165,15 +185,20 @@
 将臣「……唉。就算你说要赎罪…………」
 将臣「……常陆……」
 [playvoice storage="voice/mak008_014.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=34 time=0]
 茉子「不要用那种小奶狗一样可爱的目光看我……」
 将臣「别偷着乐了，快帮帮忙」
 [playvoice storage="voice/mak008_015.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=36 time=0]
 茉子「才没有偷着乐呢」
 [playvoice storage="voice/mak008_016.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=46 time=0]
 茉子「只是……芳乃大人一旦这样了，你就算拿千斤顶来都撬不动她」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=41 time=0]
 将臣「怎么能这样……」
 为什么被道歉的我反而成了被胁迫的一方？
 [playvoice storage="voice/mur008_007.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=46 time=0]
 ムラサメ「既然如此，主人直接下个命令不就完事儿了吗？」
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=03 time=0]
 将臣「……」
@@ -193,6 +218,7 @@
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=27 time=0]
 茉子「呵呵」
 这笑容，太可怕了……
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=25d time=0]
 将臣「……唉……好吧。那我就拜托你一件事」
 将臣「总之能不能先抬起头来听我说？」
 [playvoice storage="voice/yos008_017.ogg"]
@@ -208,6 +234,7 @@
 ムラサメ「哎哟，原来是要拜托难为情的事？」
 将臣「别开玩笑。只是稍微有点害羞罢了」
 [playvoice storage="voice/mak008_018.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=23d time=0]
 茉子「……」
 将臣「常陆，你也把你的杀气收起来！」
 [playvoice storage="voice/yos008_019.ogg"]
@@ -225,9 +252,11 @@
 将臣「“既然彼此都是被强加的婚约，一起想办法渡过这一关就好了”」
 [playvoice storage="voice/mak008_019.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=36 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=47 time=0]
 茉子「哎呀……芳乃大人还说过这种话？」
 [playvoice storage="voice/mur008_011.ogg"]
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=33 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=43 time=0]
 ムラサメ「而且是面无表情冷冰冰地说的」
 [playvoice storage="voice/yos008_021.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=24 time=0]
@@ -236,6 +265,7 @@
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=33 time=0]
 茉子「芳乃大人……」
 [playvoice storage="voice/yos008_022.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=36 time=0]
 芳乃「我也没办法啊！这是为了避免他接近祟神！」
 [playvoice storage="voice/yos008_023.ogg"]
 芳乃「万一拉近了关系，会把他卷进去的啊」
@@ -273,11 +303,14 @@
 茉子「反而是有地一直在努力跟您搭话吧？」
 [playvoice storage="voice/yos008_028.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=01 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=47 time=0]
 芳乃「连茉子也这么说！？」
 [playvoice storage="voice/mak008_022.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=48 time=0]
 茉子「那紧张的气氛，让我这个看客都累得不轻」
 [playvoice storage="voice/yos008_029.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=08 time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=13 time=0]
 芳乃「……唔……对不起」
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=13 time=0]
 将臣「过去的事情就不需要道歉了，重要的是今后」
@@ -325,6 +358,7 @@
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=09 time=0]
 茉子「要更随意、更可爱、更亲密」
 [playvoice storage="voice/mur008_017.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=18 time=0]
 ムラサメ「不是有很多年轻人使用的词汇吗？」
 [playvoice storage="voice/yos008_035.ogg"]
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=03 time=0]
@@ -348,10 +382,13 @@
 [playvoice storage="voice/mak008_025.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=06h time=0]
 茉子「芳乃大人大概是想让“请多指教”听起来更亲和一些，想来想去最终选了这么一个词……」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=47 time=0]
 将臣「我猜也是……可是，在穗织这边朋友之间都会说“请多几教”吗？」
 [playvoice storage="voice/mak008_026.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=49 time=0]
 茉子「不，我也是第一次听到这种说法」
 [playvoice storage="voice/mur008_019.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=17 time=0]
 ムラサメ「本座倒是很久以前有所耳闻。可是这“请多几教”……呜噗噗！」
 [playvoice storage="voice/yos008_039.ogg"]
 [fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=28 time=0]
@@ -359,13 +396,17 @@
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=24h time=0]
 将臣「现在该怎么办……？我也回一句请多几教比较好？」
 [playvoice storage="voice/mak008_027.ogg"]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=03 time=0]
 茉子「既然芳乃大人都这么努力了，你就回一句意思意思呗？」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=43 time=0]
 将臣「对，说的也是」
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=48 time=0]
 将臣「请多几教，朝武」
 [playvoice storage="voice/mak008_028.ogg"]
 茉子「我也是，今后请请多几教，芳乃大人」
 [playvoice storage="voice/yos008_040.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=08h time=0]
+[fg storage="fgimage/２茉子/茉子a" dress=制服 face=01 time=0]
 芳乃「呜呜呜呜呜呜呜哇啊啊啊啊啊啊啊啊啊啊啊啊啊！」
 [playvoice storage="voice/mur008_020.ogg"]
 [fg storage="fgimage/１芳乃/芳乃a" dress=制服 face=19h time=0]

@@ -2495,7 +2495,11 @@ static bool ReadImageStorageBytes(const std::string &storage,
     if (slash == std::string::npos) {
         // 官方 autoPath 之外，补两个真实 pack 里常见的：system/（行末
         // 换行图 PageBreak/LineBreak）与 rule/（转场遮罩 trans1/nami）。
-        static const char *kDirs[] = {"image/", "bgimage/", "fgimage/",
+        // M129h：`image/sys/` 是这套 KAGEX 放系统图的地方。`sysscn/sqscr.tjs`
+        // 里 `sqscrMaskFile = "sqscrmask"` 是**裸名**，真文件叫
+        // `image/sys/sqscrmask.png` —— 少了这一层目录，「屏幕遮罩」永远
+        // 报成 read:cannot-open:sqscrmask（M129g 的 imageFailReason）。
+        static const char *kDirs[] = {"image/", "image/sys/", "bgimage/", "fgimage/",
                                       "bg/", "fg/", "graphics/", "cg/",
                                       "system/", "rule/"};
         static const char *kExts[] = {"", ".png", ".tlg", ".jpg", ".jpeg",
@@ -2511,6 +2515,7 @@ static bool ReadImageStorageBytes(const std::string &storage,
     return false;
 }
 
+
 static bool ReadStorageBytes(const std::string &storage,
                              std::vector<unsigned char> &out,
                              std::string &err) {
@@ -2525,6 +2530,32 @@ static bool ReadStorageBytes(const std::string &storage,
     }
     delete stream;
     return true;
+}
+
+// M129h：pimg 解析自检。样本里原本一张 .pimg 都没有（uipsd/ 只有 _func），
+// 于是 `pimgNames=0 / pimgBlocks=0` 到底该怪「没人请求」还是「解析器不对」，
+// 一直分不清。GALBOX_PIMG_TEST=<storage> 时启动阶段直接对真文件跑一遍。
+static void GbPimgSelfTest() {
+    static bool done = false;
+    if (done) return;
+    const char *want = std::getenv("GALBOX_PIMG_TEST");
+    if (!want || !*want) return;
+    done = true;
+    std::vector<unsigned char> bytes;
+    std::string err;
+    if (!ReadStorageBytes(want, bytes, err)) {
+        std::fprintf(stderr, "[pimgtest] %s -> read failed (%s)\n", want, err.c_str());
+        return;
+    }
+    std::vector<std::string> names;
+    std::vector<PimgBlock> blocks;
+    const bool ok = ParsePimg(bytes, &names, &blocks);
+    std::fprintf(stderr, "[pimgtest] %s bytes=%lu ok=%d names=%lu blocks=%lu",
+                 want, (unsigned long)bytes.size(), (int)ok,
+                 (unsigned long)names.size(), (unsigned long)blocks.size());
+    for (size_t i = 0; i < names.size() && i < 6; ++i)
+        std::fprintf(stderr, " [%s]", names[i].c_str());
+    std::fprintf(stderr, "\n");
 }
 
 std::string JsonEscape(const std::string &s) {
@@ -2868,6 +2899,7 @@ static bool LoadScnIntoCache(const std::string &storage) {
 class tTJSNC_GalBoxVisual : public tTJSNativeClass {
 public:
     tTJSNC_GalBoxVisual() : tTJSNativeClass(TJS_W("GalBoxVisual")) {
+        GbPimgSelfTest();
         TJS_BEGIN_NATIVE_MEMBERS(GalBoxVisual)
         TJS_DECL_EMPTY_FINALIZE_METHOD
 

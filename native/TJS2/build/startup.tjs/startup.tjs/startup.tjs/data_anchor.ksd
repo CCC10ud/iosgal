@@ -239,7 +239,7 @@
    "msgstate" => 0,
    "stage" => void,
    "time" => void,
-   "cpropsact" => null /* (object) "(object 0x0x561a048f9cc0:0x0x561a048f9cc0)" */,
+   "cpropsact" => null /* (object) "(object 0x0x55db3eee68d0:0x0x55db3eee68d0)" */,
    "showdate" => (const) %[
     "nowShow" => void,
     "date" => void,
@@ -247,7 +247,7 @@
     "back" => void
    ],
    "name" => "env",
-   "memo" => null /* (object) "(object 0x0x561a048f9ef0:0x0x561a048f9ef0)" */,
+   "memo" => null /* (object) "(object 0x0x55db3eee6b00:0x0x55db3eee6b00)" */,
    "cname" => (const) %[
     "name" => "environment"
    ]
@@ -258,7 +258,7 @@
   "chUserMode" => 1,
   "textLanguageType" => 0,
   "quaking" => 0,
-  "storeTime" => 1796719241000,
+  "storeTime" => 1796721301000,
   "autoface" => (const) %[
    "eventShow" => 0,
    "autoHide" => 1,
@@ -280,7 +280,7 @@
   "autoWCEnabled" => 0,
   "noeffectEnabled" => 1,
   "currentNum" => 0,
-  "playTime" => 1796719241000,
+  "playTime" => 1796721301000,
   "movies" => (const) [
    (const) %[
     "segmentLoopEndFrame" => 0,
