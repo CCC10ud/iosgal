@@ -3384,7 +3384,7 @@ ok("ZipArchive.extract(url, to: dest)" in _lib_swift and
 ok("ImportHUD" in _lib_swift and "UIProgressView" in _lib_swift and
    '"%.0f%%"' in _lib_swift,
    "导入：进度条 + 百分比（不再只有转圈，2.3 GB 整包能看出走到哪了）")
-ok("forOpeningContentTypes: [.item, .folder]" in _lib_swift and
+ok("[.folder]" in _lib_swift and
    "FileImport.copyTree" in _lib_swift and "FileImport.copyFile" in _lib_swift,
    "导入：整个游戏文件夹也支持（不是只能选 .xp3），内核 openDir 会去找 data.xp3")
 ok("chunkSize = 1 << 20" in _lib_swift and "FileHandle(forReadingFrom:" in _lib_swift and
@@ -3420,6 +3420,16 @@ ok("galbox-import.log" in _lib_swift and "copystart" in _lib_swift and
 ok("enum Timed" in _lib_swift and "sem.wait(timeout:" in _lib_swift and
    "Timed.run(14)" in _lib_swift and "makeBookmark" in _lib_swift,
    "导入：探针与建书签都套硬超时（网盘占位文件的 open() 会无限阻塞，那就是「一直转圈」的根因）")
+
+ok("forOpeningContentTypes: folders ? [.folder] : [.item]" in _lib_swift and
+   "asCopy: false" in _lib_swift and "选择游戏文件夹" in _lib_swift,
+   "添加：选文件夹用纯 .folder 模式（和 .item 混用时点文件夹只会导航进去，delegate 不回调）")
+ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift and
+   "recentLog" in _lib_swift,
+   "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")
+ok("tap add build=" in _lib_swift and "present picker folders=" in _lib_swift and
+   "open \\(p.name) path=" in _lib_swift,
+   "诊断：点 +、弹选择器、点开书签都落一行日志（哪一步没发生一眼可见）")
 
 ok("ZipArchive.swift" in _pbx and "CGGalleryViewController.swift" in _pbx and
    "SettingsViewController.swift" in _pbx and

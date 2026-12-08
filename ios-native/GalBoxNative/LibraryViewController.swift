@@ -435,6 +435,51 @@ enum FileImport {
     }
 }
 
+/// 只读诊断面板：构建标记 / Documents / 书签 / 导入日志末几行。真机上没法连
+/// 调试器时，这是唯一能看清「到底走到哪一步」的通道（左上角「诊断」）。
+final class DiagnosticsViewController: UIViewController {
+
+    private let text = UITextView()
+    private var body = ""
+
+    init(body: String) {
+        self.body = body
+        super.init(nibName: nil, bundle: nil)
+        title = "诊断"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.06, green: 0.07, blue: 0.11, alpha: 1)
+        text.text = body
+        text.isEditable = false
+        text.textColor = .white
+        text.backgroundColor = UIColor(red: 0.09, green: 0.10, blue: 0.15, alpha: 1)
+        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            text.topAnchor.constraint(equalTo: view.topAnchor),
+            text.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "复制", style: .plain, target: self, action: #selector(copyAll))
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            title: "关闭", style: .plain, target: self, action: #selector(close))
+    }
+
+    @objc private func copyAll() {
+        UIPasteboard.general.string = body
+        navigationItem.rightBarButtonItem?.title = "已复制"
+    }
+
+    @objc private func close() { dismiss(animated: true) }
+}
+
 final class LibraryViewController: UIViewController, UITableViewDataSource,
                                    UITableViewDelegate, UIDocumentPickerDelegate {
 
@@ -462,6 +507,8 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            title: "诊断", style: .plain, target: self, action: #selector(showDiagnostics))
 
         let header = UILabel()
         header.text = "iOS 多引擎 Galgame 播放器 · 原生 C++ 内核\n构建 \(Self.buildTag) · 可直接选游戏文件夹原地读取（不拷贝）"
@@ -556,9 +603,32 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     }
 
     @objc private func importPackage() {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .folder])
+        Self.log("tap add build=\(Self.buildTag)")
+        // 关键：iPad 上「.item + .folder」混在一起等于「打开」模式 —— 点文件夹会
+        // 导航进去，而不是选中它，delegate 永远不回调，看起来就是「点了没反应」。
+        // 选文件夹必须用纯 .folder（这时点文件夹=选中，导航栏出现「打开」按钮）。
+        let sheet = UIAlertController(
+            title: "添加游戏",
+            message: "选文件夹：原地读取，一个字节都不用拷。\n选文件：适合 .xp3 / .zip。",
+            preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "选择游戏文件夹", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: true)
+        })
+        sheet.addAction(UIAlertAction(title: "选择 .xp3 / .zip 文件", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: false)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(sheet, animated: true)
+    }
+
+    private func presentPicker(folders: Bool) {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: folders ? [.folder] : [.item],
+            asCopy: false)
         picker.allowsMultipleSelection = true
         picker.delegate = self
+        Self.log("present picker folders=\(folders)")
         present(picker, animated: true)
     }
 
@@ -593,7 +663,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
         let hud = ImportHUD()
         let token = ImportCancelToken()
-        hud.update(fraction: 0, caption: "正在检查能否原地读取…", detail: "能读的包不占额外空间，立刻就进列表")
+        hud.update(fraction: 0, caption: "正在登记…", detail: "只记访问书签、不读文件内容，秒进列表")
         Self.log("pick n=\(picked.count) build=\(Self.buildTag)")
         addOverlay(hud, cancel: token)
 
@@ -602,30 +672,26 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             let fm = FileManager.default
             var linked: [LinkedPackage] = []
             var toCopy: [URL] = []
-            var slowProvider = false
 
+            // 关键：这里**不读文件内容**。网盘/云端占位文件的 open() 会无限期阻塞，
+            // 之前就是在「添加」这一步探 XP3 头，把 HUD 卡在 0%。现在只建书签，
+            // 能不能真读，等用户点开游戏时再判（那时有明确的「拷贝进 App」选项）。
             for url in picked {
                 let scoped = url.startAccessingSecurityScopedResource()
                 var isDir: ObjCBool = false
                 fm.fileExists(atPath: url.path, isDirectory: &isDir)
                 DispatchQueue.main.async {
-                    hud.update(fraction: 0, caption: "正在检查 \(url.lastPathComponent)…",
-                               detail: "网盘/云端的占位文件可能会卡住，最多等 6 秒就转拷贝")
+                    hud.update(fraction: 0, caption: "正在登记 \(url.lastPathComponent)…",
+                               detail: "只存访问授权，不读内容")
                 }
                 let t0 = CFAbsoluteTimeGetCurrent()
-                let probed = Timed.run(14) {
-                    PackageProbe.playableRoot(url, isFolder: isDir.boolValue) != nil
-                }
-                if probed == nil { slowProvider = true }
-                let readable = probed ?? false
-                let bookmark = readable ? PackageBookmarks.shared.makeBookmark(url) : nil
-                let probeMs = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
-                Self.log("probe \(url.lastPathComponent) readable=\(readable) bookmark=\(bookmark != nil) ms=\(probeMs)")
-                if readable, let bookmark = bookmark {
+                let bookmark = PackageBookmarks.shared.makeBookmark(url)
+                Self.log("link \(url.lastPathComponent) isDir=\(isDir.boolValue) bookmark=\(bookmark != nil) ms=\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))")
+                if let bookmark = bookmark {
                     linked.append(LinkedPackage(id: UUID().uuidString,
                                                 name: url.lastPathComponent,
                                                 bookmark: bookmark,
-                                                engine: GBEngineBridge.detectEngine(atPath: url.path),
+                                                engine: "kirikiri",
                                                 isFolder: isDir.boolValue,
                                                 addedAt: Date()))
                     // 故意不 stopAccessing：原地读取整个游戏期间都要这次授权
@@ -637,28 +703,31 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
             DispatchQueue.main.async {
                 for p in linked { PackageBookmarks.shared.add(p) }
+                self.dismissOverlay()
+                self.reload()
+                Self.log("added linked=\(linked.count) toCopy=\(toCopy.count)")
             }
 
-            Self.log("linked=\(linked.count) toCopy=\(toCopy.count)")
             if toCopy.isEmpty {
                 DispatchQueue.main.async {
-                    self.dismissOverlay()
-                    self.reload()
                     let names = picked.map { $0.lastPathComponent }.joined(separator: "、")
-                    self.showMessage("已添加（原地读取）",
-                                     "\(names)\n没有拷贝文件，直接从「文件」App 里读。")
+                    self.showMessage("已添加",
+                                     "\(names)\n只记了路径，没拷贝文件。点开就能玩；"
+                                     + "如果它其实在网盘里读不到，会提示你拷进 App。")
                 }
                 return
             }
 
+            // 连访问书签都拿不到（不是「读不到内容」，是「连授权都拿不到」）才拷贝
             DispatchQueue.main.async {
-                hud.update(fraction: 0, caption: "需要拷贝这部分…",
-                           detail: slowProvider
-                           ? "这个位置是网盘/云端：先等它把文件下载下来，进度条会先停一会儿，之后才会走字"
-                           : "「文件」App 里的位置读不出来，转成拷进 App")
+                let copyHud = ImportHUD()
+                let copyToken = ImportCancelToken()
+                copyHud.update(fraction: 0, caption: "需要拷贝…",
+                               detail: "这个位置拿不到长期访问授权，只能拷进 App")
+                self.addOverlay(copyHud, cancel: copyToken)
+                self.runCopy(toCopy, hud: copyHud, token: copyToken,
+                             linkedCount: linked.count, slowProvider: true)
             }
-            self.runCopy(toCopy, hud: hud, token: token,
-                         linkedCount: linked.count, slowProvider: slowProvider)
         }
     }
 
@@ -796,6 +865,51 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         }
     }
 
+    /// 点开时读不出来 → 当场给「拷进 App」，而不是让用户回去重新添加。
+    private func offerCopy(_ p: LinkedPackage, url: URL) {
+        let a = UIAlertController(
+            title: "这个位置读不出来",
+            message: "「\(p.name)」在网盘/云端，占位文件不能直接播。\n"
+                   + "拷进 App 就能玩；拷到一半断了，再导一次会接着拷。",
+            preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "拷贝进 App", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let hud = ImportHUD()
+            let token = ImportCancelToken()
+            hud.update(fraction: 0, caption: "开始拷贝 \(p.name)…",
+                       detail: "网盘会先把文件真正下载下来，这段进度条会先停一会儿")
+            self.addOverlay(hud, cancel: token)
+            self.runCopy([url], hud: hud, token: token, linkedCount: 0, slowProvider: true)
+        })
+        a.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(a, animated: true)
+    }
+
+    @objc private func showDiagnostics() {
+        var lines: [String] = []
+        lines.append("构建: \(Self.buildTag)")
+        let docs = documentsURL()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: docs.path)) ?? []
+        lines.append("Documents: \(docs.path)")
+        lines.append("Documents 条目数: \(names.count)")
+        lines.append("\n书签（原地读取）: \(PackageBookmarks.shared.all.count) 个")
+        for p in PackageBookmarks.shared.all {
+            lines.append("· \(p.name) \(p.isFolder ? "[文件夹]" : "[文件]")")
+        }
+        lines.append("\n— galbox-import.log 末 40 行 —")
+        lines.append(contentsOf: Self.recentLog(40))
+        let vc = DiagnosticsViewController(body: lines.joined(separator: "\n"))
+        present(UINavigationController(rootViewController: vc), animated: true)
+    }
+
+    /// 读日志末 n 行（文件不在了就返回提示）。
+    static func recentLog(_ n: Int) -> [String] {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("galbox-import.log")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return ["(还没有日志)"] }
+        return Array(text.split(separator: "\n").suffix(n)).map(String.init)
+    }
+
     private func showMessage(_ title: String, _ msg: String) {
         let a = UIAlertController(title: title, message: msg, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "好", style: .default))
@@ -845,15 +959,30 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 showMessage("没有读取权限", "系统拒绝了这个位置的访问授权，请重新添加一次。")
                 return
             }
-            Self.log("open bookmark \(p.name) path=\(url.path) readable=\(PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil)")
-            guard PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil else {
-                url.stopAccessingSecurityScopedResource()
-                showMessage("这个位置现在读不出来",
-                            "多半是网盘/云端的占位文件。重新添加一次，App 会把它拷进来。")
-                return
+            let hud = ImportHUD()
+            let token = ImportCancelToken()
+            hud.update(fraction: 0, caption: "正在打开 \(p.name)…",
+                       detail: "网盘位置的占位文件最多等 6 秒，超时就会问你要不要拷进 App")
+            addOverlay(hud, cancel: token)
+            Self.log("open \(p.name) path=\(url.path)")
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let t0 = CFAbsoluteTimeGetCurrent()
+                let readable = Timed.run(14) {
+                    PackageProbe.playableRoot(url, isFolder: p.isFolder) != nil
+                } ?? false
+                Self.log("probe \(p.name) readable=\(readable) ms=\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))")
+                DispatchQueue.main.async {
+                    self.dismissOverlay()
+                    if readable {
+                        let vc = GameViewController(packagePath: url.path, title: item.title)
+                        self.navigationController?.pushViewController(vc, animated: true)
+                    } else {
+                        url.stopAccessingSecurityScopedResource()
+                        self.offerCopy(p, url: url)
+                    }
+                }
             }
-            let vc = GameViewController(packagePath: url.path, title: item.title)
-            navigationController?.pushViewController(vc, animated: true)
         }
     }
 }
