@@ -866,4 +866,4 @@ fatal、`imageFailures=0`；千恋 193 句不变。
   `try?` 外面。
 
 产物：`GalBoxNative-M186-adhoc.ipa`（1,702,047 B）、`GalBoxNative-M187-adhoc.ipa`
-（1,706,? 见 galbox_out），两份都 15 PASS / 0 FAIL。
+（1,719,633 B），两份都 15 PASS / 0 FAIL。
