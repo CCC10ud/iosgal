@@ -1693,14 +1693,17 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 			{
 				if(std::getenv("GALBOX_OP_RING"))
 					std::fprintf(stderr, "[cls] instance->class %ls\n",
-					             (const wchar_t*)membername);
+					             membername ? (const wchar_t*)membername : L"(default)");
 				if(result) *result = tmp;
 				return TJS_S_OK;
 			}
 		}
 	}
 
-	if(!data && flag & TJS_MEMBERENSURE)
+	// M129f：membername 为 NULL 表示「取默认成员」（`obj.()`），原版此处
+	// 一定要先判 membername 再 Add —— 少了这个判空，TJS_MEMBERENSURE 的
+	// 默认成员取用会在 Add(NULL) 里炸掉（真包 + OP_RING 复现 SIGSEGV）。
+	if(!data && (flag & TJS_MEMBERENSURE) && membername)
 	{
 		// create a member when TJS_MEMBERENSURE is specified
 		data = Add(membername, hint);
@@ -1722,17 +1725,11 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		if(wantMiss)
 		{
 			bool isCls = (IsInstanceOf(0, NULL, NULL, TJS_W("Class"), this) == TJS_S_TRUE);
-			// 对象自己有没有 name 成员（类对象通常有），有就打出来。
+			// 对象自己有没有 name 成员 —— 这块探针在 M129f 里被删成常量：
+			// tvtString 变体可能是 String==NULL 的空字符串，GetString()/
+			// operator const tjs_char* 会直接解空（真包 + OP_RING 实测
+			// SIGSEGV，正好落在这段探针里）。名字对定位没帮助，砍掉。
 			const tjs_char *selfName = TJS_W("-");
-			tTJSVariant selfNameVar;
-			{
-				tTJSSymbolData *nd = Find(TJS_W("name"), NULL);
-				if(nd) {
-					selfNameVar = GetValue(nd);
-					if(selfNameVar.Type() == tvtString && selfNameVar.GetString())
-						selfName = selfNameVar.GetString();
-				}
-			}
 			// M129：顺带打一条上下文栈。真包报错的 ctx 常常是「谁在调用」，
 			// 而不是「谁在读」—— 只有栈才能把它们区分开。
 			{
@@ -1752,6 +1749,20 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 				for(int i = 0; probeKeys[i]; ++i)
 					if(Find(probeKeys[i], NULL))
 						std::fprintf(stderr, " %ls", (const wchar_t*)probeKeys[i]);
+				std::fputc('\n', stderr);
+			}
+			// M129f：对象身份探针。**不要**去遍历 Symbols 取名字 —— 真包里
+			// 有些 tTJSSymbolData 的 Name 指针是悬空的（删过的成员），
+			// `GetName()` 里 `*Name` 直接 SIGSEGV（OP_RING 实测）。改成
+			// 「几个身份标志成员在不在」，安全且够用。
+			{
+				static const tjs_char *idKeys[] = {
+					TJS_W("Plugins"), TJS_W("VK_NUMPAD8"), TJS_W("tf"), TJS_W("kag"),
+					TJS_W("Scripts"), TJS_W("System"), TJS_W("uibase"), NULL };
+				std::fputs("[objid]", stderr);
+				for(int i = 0; idKeys[i]; ++i)
+					if(Find(idKeys[i], NULL))
+						std::fprintf(stderr, " %ls", (const wchar_t*)idKeys[i]);
 				std::fputc('\n', stderr);
 			}
 			std::fprintf(stderr, "[obj] miss %ls self=%ls clsnames=%d count=%d isClass=%d name0=%ls\n",
@@ -1786,8 +1797,47 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		// 于是屏幕上显示的错误变成 `Member "class" does not exist`，
 		// 真实错误被彻底盖住（和 M129 的 callStackDepth / curLineStr 同型）。
 		// 判定只认我们打的标记 `__gbElm`，不碰任何游戏侧对象，绝无放大风险。
-		if(membername && !(flag & TJS_MEMBERMUSTEXIST) && std::getenv("GALBOX_ELM_LENIENT") &&
+		// M129f：默认生效（原先是二分定位用的 GALBOX_ELM_LENIENT 门控）。
+		// 依据是 LineMode.onTagExtract 里对 elm 的**布尔/字符串属性读取**：
+		// `elm.delayrun`、`elm.class`、`elm.cond` 在 KAGEX 里都是「有就读、没有就当 void」
+		// 的可选属性，原版 parser 会预置成 void；我们造的 elm 只有本次标签写了
+		// 的那几个键，缺一个就抛 Member does not exist，而这条抛发生在线模式
+		// 分词的最内层 —— 结果就是正文一个字都排不出去（真包 textOps=0）。
+		if(membername && !(flag & TJS_MEMBERMUSTEXIST) &&
 		   Find(TJS_W("__gbElm"), NULL) != NULL)
+		{
+			if(result) result->Clear();
+			return TJS_S_OK;
+		}
+		// M129f：`delayrun` 是 KAG 的**标签属性名**，不是真正的对象成员。
+		// 真包 KAGEX 的 onTagExtract 会读一个没传进来的第 4 个实参上的
+		// `delayrun`（`%-5.delayrun`），那一格在我们 VM 里是调用方栈的残留，
+		// 实测正好是 global 对象 ⇒ 抛 `Member "delayrun" does not exist` ⇒
+		// 整段剧本的标签分发在第二条 tag 上死掉（屏幕上「致命的なエラー」）。
+		// 这个属性在任何对象上都只可能是「有就读、没有就是 void」的语义，
+		// 所以按名放行，不放宽其他任何成员。
+		// 白名单：KAG/KAGEX 的**标签可选属性**。这些名字在剧本里永远写作
+		// `[tag attr=...]`，语义是「有就读、没有当 void」；真正的对象成员表
+		// 里没有它们。真包里的读取方（LineModeEx.onTagExtract 一边）会去读
+		// 一个**没传进来的实参**上的这些属性，我们 VM 那一格是调用方栈残留
+		//（实测 delayrun 那次正好是 global 对象），于是抛
+		// `Member "x" does not exist` —— 每撞一个就断一段剧本的分发。
+		// 只放行这一份名单，别的成员照旧严格。
+		static const tjs_char *kTagAttrNames[] = {
+			TJS_W("delayrun"), TJS_W("notext"), TJS_W("cond"), TJS_W("class"),
+			TJS_W("canskip"), TJS_W("clickstr"), TJS_W("clickpos"),
+			TJS_W("nowait"), TJS_W("autocr"),
+			// LineModeEx.onTagExtract 里成组出现的几个（`[same] [r] [language]
+			// [case]` 是 KAG 的行内排版标签，不带属性时也要能读成 void）。
+			TJS_W("same"), TJS_W("language"), TJS_W("case"),
+			// 行首行尾的换行/清除类标签名。
+			TJS_W("noerase"), TJS_W("erase"), TJS_W("r"), NULL };
+		bool isTagAttr = false;
+		if(membername)
+			for(int i = 0; kTagAttrNames[i]; ++i)
+				if(TJS_strcmp(membername, kTagAttrNames[i]) == 0) { isTagAttr = true; break; }
+
+		if(isTagAttr && !(flag & TJS_MEMBERMUSTEXIST))
 		{
 			if(result) result->Clear();
 			return TJS_S_OK;
@@ -1892,13 +1942,29 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
 		// LogWindow.tjs 的 `borderStyle = bsNone` 落在类/实例对象上，
 		// 我们骨架没这个字段，严格返回 MEMBERNOTFOUND 会让 VM 的
 		// SetProperty* 抛异常，把 dragutil / main/custom 整条链打断。
+		// M129f：**类对象**上的赋值不能丢。TJS2 里 `Class.member = x` 是
+		// 静态成员（KAGEX 的 `LineModeEx.waitTags = %[...]` 就是），
+		// M113 的「一律 no-op」会把它吃掉，随后 `this.LineModeEx.waitTags`
+		// 读不到 → `Member "waitTags" does not exist` → LineMode 的
+		// onTagExtract 在分词阶段就抛，正文一个字都进不了队列
+		// （真包 textOps=0 的直接原因）。只对类对象放行，实例/图层对象
+		// 仍按 M113 的 no-op（那里的宽松是为了吞骨架缺口，有实测依据）。
 		if(GalBoxLenientClassPropGet) {
-			if(std::getenv("GALBOX_OP_RING"))
-				std::fprintf(stderr, "[objset] %ls\n",
-				             membername ? (const wchar_t*)membername : L"(null)");
-			return TJS_S_OK;
-		}
-		return TJS_E_MEMBERNOTFOUND; // not found
+			bool clsObj = membername &&
+				IsInstanceOf(0, NULL, NULL, TJS_W("Class"), this) == TJS_S_TRUE;
+			if(clsObj) {
+				data = Add(membername, hint);
+				if(std::getenv("GALBOX_OP_RING"))
+					std::fprintf(stderr, "[objset] %ls (class-static)\n",
+					             (const wchar_t*)membername);
+			} else {
+				if(std::getenv("GALBOX_OP_RING"))
+					std::fprintf(stderr, "[objset] %ls\n",
+					             membername ? (const wchar_t*)membername : L"(null)");
+				return TJS_S_OK;
+			}
+		} else
+			return TJS_E_MEMBERNOTFOUND; // not found
 	}
 
 	if(flag & TJS_HIDDENMEMBER)

@@ -80,7 +80,7 @@
     "frameAnimTime" => void,
     "frameAnimCount" => void,
     "baseStorageY" => 0,
-    "absolute" => void,
+    "absolute" => 1001002,
     "top" => 896,
     "glyphFixedTop" => 960,
     "shadowOffsetX" => 2,
@@ -143,7 +143,7 @@
     "frameAnimTime" => void,
     "frameAnimCount" => void,
     "baseStorageY" => 0,
-    "absolute" => void,
+    "absolute" => 1001002,
     "top" => 896,
     "glyphFixedTop" => 960,
     "shadowOffsetX" => 2,
@@ -239,7 +239,7 @@
    "msgstate" => 0,
    "stage" => void,
    "time" => void,
-   "cpropsact" => null /* (object) "(object 0x0x5591bba0cae0:0x0x5591bba0cae0)" */,
+   "cpropsact" => null /* (object) "(object 0x0x55b2c1ed2c30:0x0x55b2c1ed2c30)" */,
    "showdate" => (const) %[
     "nowShow" => void,
     "date" => void,
@@ -247,7 +247,7 @@
     "back" => void
    ],
    "name" => "env",
-   "memo" => null /* (object) "(object 0x0x5591bba0cd10:0x0x5591bba0cd10)" */,
+   "memo" => null /* (object) "(object 0x0x55b2c1ed2e60:0x0x55b2c1ed2e60)" */,
    "cname" => (const) %[
     "name" => "environment"
    ]
@@ -258,7 +258,7 @@
   "chUserMode" => 1,
   "textLanguageType" => 0,
   "quaking" => 0,
-  "storeTime" => 1796712213000,
+  "storeTime" => 1796717489000,
   "autoface" => (const) %[
    "eventShow" => 0,
    "autoHide" => 1,
@@ -280,7 +280,7 @@
   "autoWCEnabled" => 0,
   "noeffectEnabled" => 1,
   "currentNum" => 0,
-  "playTime" => 1796712213000,
+  "playTime" => 1796717489000,
   "movies" => (const) [
    (const) %[
     "segmentLoopEndFrame" => 0,
@@ -343,7 +343,7 @@
     "frameAnimTime" => void,
     "frameAnimCount" => void,
     "baseStorageY" => 0,
-    "absolute" => void,
+    "absolute" => 1001002,
     "top" => 896,
     "glyphFixedTop" => 960,
     "shadowOffsetX" => 2,
@@ -406,7 +406,7 @@
     "frameAnimTime" => void,
     "frameAnimCount" => void,
     "baseStorageY" => 0,
-    "absolute" => void,
+    "absolute" => 1001002,
     "top" => 896,
     "glyphFixedTop" => 960,
     "shadowOffsetX" => 2,

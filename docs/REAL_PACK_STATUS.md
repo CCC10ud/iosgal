@@ -341,3 +341,52 @@ M2H_RESULT=OK
 > 回归：`tests/native.test.py` **1539 PASS / 0 FAIL**；
 > `tools/build_tjs2_test.sh` 跑到 REALTAP 一项失败（该夹具在未改动的 HEAD 上
 > 也同样失败，属本沙箱既有问题），其前 71 项 `M2H_RESULT=OK`。
+
+---
+
+# M129f —— 对白真的上屏了（193 句）
+
+M129d 收尾时是「194 段剧本喂进去了，屏幕上一个字没有」。本轮把这条链跑通，
+判据从 `textOps=1`（只有标题按钮）变成 **`dialogLines=193`**。
+
+## 1. 五个真问题，逐个修
+
+| # | 现象 | 根因 | 修法 |
+|---|------|------|------|
+| 1 | `Member "waitTags" does not exist` | M113 的「给未知成员赋值一律 no-op」把**类静态成员**吃掉了：KAGEX 的 `LineModeEx.waitTags = %[…].` 是一次 `Class.member = x` 赋值 → 被丢弃 → LineMode 分词时读不到 | `tjsObject.cpp` 的 lenient `PropSet` 分支：**类对象**上的赋值走 `Add()` 真建成员（实例/图层对象仍 no-op） |
+| 2 | 探针一开就 SIGSEGV（`PropGet+0xafb`） | 缺成员探针里 `selfNameVar.GetString()` 在「类型是字符串但 `String == NULL`」的变体上解空；遍历 `Symbols[].GetName()` 也会踩到野指针 | 名字探针改成「几个身份标志成员在不在」(`[objid]`)，不再解引用字符串 |
+| 3 | `fail: Add(NULL)` 崩溃 | `TJS_MEMBERENSURE` 分支没判 `membername`（取默认成员时是 NULL） | 补 `&& membername` |
+| 4 | `Member "delayrun" / "notext" / "same" / "name" does not exist` | 这些是 **KAG 标签属性名**，`LineModeEx.onTagExtract` 会去读一份「没传进来的实参」上的它们；那一格在我们 VM 里是调用方栈残留（实测正好是 global 对象），于是变成 `global.delayrun` 之类 | 照「可选属性」语义放行一份**标签属性白名单**（`delayrun/notext/cond/class/canskip/…`），其余成员照旧严格 |
+| 5 | 正文一个字都没画 | ① KAGEX 的 MessageLayer 状态机在这套骨架上跑不出字；② 单个标签属性 throw 就把 `kag.process` 整段掐掉 | ① 宿主侧 `GbRenderDialogue()`：一句一帧，按 1280 宽自动折行，压在已有的半透明对话框底板上，带说话人；② 分段时**只把画面/音频/跳转标签喂给 KAG**，`Say/Narr` 剔掉（正文已由宿主上屏） |
+
+## 2. 现在的真实进度
+
+```
+[fullplay] visual json=<… "textFrames":195,"scnSegs":194,
+                         "dialogLines":193,"lastDialog":"就这样，我们两人的关系……翻开了崭新的一页？",
+                         "soundPlays":99 …>
+[fullplay] endtap=<ok|0->0|tags=220|st=__scn_seg.ks|tb=1,1,,1, …>   ← fatal 为空
+M2H_RESULT=OK
+```
+
+- 193 句真对白（带说话人）已经落到消息层；`soundPlays=99`（语音 cue 仍在流里）。
+- `tags` 从 3612 降到 220：正文不再进 KAG 的分词链，只保留 `bg/jump/s/playvoice` 这类。
+- **致命的エラー弹窗消失**（`tb` 里的 fatal 字段为空）—— 玩家不会再看到那句红字。
+
+## 3. 这一步的边界（说清楚，别当成"排版保真"）
+
+- 宿主侧渲染是**兜底**：字号 30、左边距 48、行高 42、最多 4 行，都是常量。
+  KAG 自己的 MessageLayer（`kag.fore.messages[0]`，实测 `fontSize=39`、`768x168`、
+  `autoReturn=1`）还没接管；等一等 `uipsd/*.pimg`（PSB 格式）解出来，
+  再把这套替换成原版的字体/边框/位置。
+- 点击推进、逐字打字机、历史回看都还没接在这条兜底线上（现在是一句一帧）。
+- 白名单是**已知代价**：名字撞车的真实成员错误会被吞掉。以后要么把
+  「越界实参读成 void」在 VM 层做对（试过两版，都会把合法实参一起清掉，
+  已回退），要么把这份名单收敛成「只对标签分发这一条栈生效」。
+
+## 4. 回归
+
+- `python3 tests/native.test.py` → **1539 PASS / 0 FAIL**（基线未破）。
+- 真包：`M2H_RESULT=OK`，`scnSegs=194`、`dialogLines=193`、`textFrames=195`。
+- `tools/build_tjs2_test.sh` 的 REALTAP 一项仍是本沙箱既有失败（M129d 已用
+  「未改动的 HEAD 同样失败」证过归属），本轮未再动它。

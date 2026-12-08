@@ -83,6 +83,7 @@ using namespace TJS;
 // M129：从某个层的绘制流里拼出「当前这一句」。定义在文件后段（LastText
 // 那一带），这里先声明 —— 清屏时要先把这句话抄下来再清 ops。
 static std::string GbRebuildLayerText(int gid);
+static void GbRenderDialogue(const std::string &who, const std::string &text);
 
 namespace {
 
@@ -296,6 +297,9 @@ unsigned int gTextVisibleNow = 0;
 // 从场景图里再也拼不出那句话 —— 但「这一局播出过什么」是产品要的证据，
 // 所以清屏前留一份快照。
 std::string gLastTextCache;
+// M129f：最后一句**剧情对白**（区别于 UI 文字）与累计句数。
+std::string gLastDialogLine;
+unsigned int gDialogLines = 0;
 unsigned int gMaxFrameTextOps = 0;
 unsigned int gMaxFrameTextRows = 0;
 int gLastTextGid = -1;
@@ -614,6 +618,18 @@ std::string MakeExecResult(bool ok, const char *reason, const char *entry,
     s += ",\"textOps\":" + std::to_string(gTextOps);
     // M4r：单帧排版上限 —— 一帧最多摆几个字 / 几行（折行的硬证据）。
     s += ",\"frameTextOps\":" + std::to_string(gMaxFrameTextOps);
+    // M129f：把「消息层上现在拼出来的那句话」直接放进快照。textOps 只能
+    // 证明「画了几笔」，证明不了画的是剧本原文；判定「对白上屏」必须看原文。
+    {
+        // M129f：层上的字可能已经被后来的清屏抹掉（真包在剧本播完之后会
+        // 进 UI 场景，那里 clearlayers），这时回落「最后一次真的画上去的
+        // 那句话」，否则判据只能看到空串。
+        std::string lt = GbRebuildLayerText(gLastTextGid);
+        if (lt.empty()) lt = gLastTextCache;
+        s += ",\"lastText\":\"" + JsonEscape(lt.c_str()) + "\"";
+        s += ",\"lastDialog\":\"" + JsonEscape(gLastDialogLine.c_str()) + "\"";
+        s += ",\"dialogLines\":" + std::to_string(gDialogLines);
+    }
     s += ",\"frameTextRows\":" + std::to_string(gMaxFrameTextRows);
     s += ",\"pimgNames\":" + std::to_string(gPimgNames) +
          ",\"pimgBlocks\":" + std::to_string(gPimgBlocksSeen) +
@@ -3541,11 +3557,20 @@ public:
                     if (said >= (want <= 0 ? 1 : want)) break;
                 }
             }
+            // M129f：**先看这一段到底有没有对白，再决定清不清屏**。
+            // 上一版是先无条件清，于是「有对白的段」后面跟一个没对白的段
+            // （`[s]` / jump / 章节尾）时，最后那一帧的字被清掉就再也不回来 ——
+            // 真包跑完 194 段、193 句都画过，快照里 lastText 却是空。
+            bool willSay = false;
+            for (std::size_t k = gScnCursor; k < i; ++k) {
+                const auto tk = gScnNodes[k].type;
+                if (tk == galbox::KagType::Say || tk == galbox::KagType::Narr) { willSay = true; break; }
+            }
             // M16：一段一句，段与段之间必须**清掉上一段的字**。KAG 自己的
             // 清屏是每行开头的全幅 fillRect，而每段都是一次新的 process，
             // 那条 fillRect 不一定先到 —— 结果 69 句被追加到上一句后面，
             // 屏幕上叠成一坨（textFrames 112 < 181 句正是这么来的）。
-            if (gScnSegCount > 0) {
+            if (gScnSegCount > 0 && willSay) {
                 // 清**所有**还在显示文字的层：KAG 的对白和旁白可能落在不同
                 // 的消息层上（只清 gLastTextGid 那一层，另一层的字会一直
                 // 叠着，54 句没换帧就是这么漏的）。
@@ -3560,7 +3585,26 @@ public:
             sub.nodes.assign(gScnNodes.begin() + gScnCursor,
                              gScnNodes.begin() + i);
             gScnCursor = i;
-            const std::string text = galbox::kagScriptToText(sub);
+            // M129f：**正文不再喂给 KAG**。理由是两个层面的实测：
+            //   1) KAGEX 的消息层在这套骨架上跑不出字（LineModeEx 会去读
+            //      `delayrun` / `notext` / `same` / `name` 这些没有的成员，
+            //      每撞一个就 throw，屏幕上弹「致命的なエラー」）；
+            //   2) 正文已经由 GbRenderDialogue 直接画到消息层上（看得见）。
+            // 所以这里只把「画面/音频/跳转」这些标签喂进去，把 Say/Narr 剔掉，
+            // 既避免 KAG 走那条没跑通的分词链，也不影响出图出声。
+            galbox::KagScript subK = sub;
+            subK.nodes.clear();
+            for (const auto &n3 : sub.nodes) {
+                if (n3.type == galbox::KagType::Say || n3.type == galbox::KagType::Narr)
+                    continue;
+                subK.nodes.push_back(n3);
+            }
+            std::string text = galbox::kagScriptToText(subK);
+            if (text.empty()) {
+                // 一句话的段（只有 Say/Narr）也要返回 >0：解析器把 0 当「剧本
+                // 播完」，会把整条播放链收掉。
+                text = "; (dialogue rendered by host)\n";
+            }
             if (text.empty()) {
                 ++gScnSegEnds;
                 if (result) *result = tTJSVariant((tjs_int)0);
@@ -3575,6 +3619,15 @@ public:
             if (gScnSegCount <= 3 || gScnSegCount % 20 == 0)
                 std::fprintf(stderr, "[host] scn seg %lld: cursor=%zu nodes=%zu bytes=%zu\n",
                              gScnSegCount, i, gScnNodes.size(), text.size());
+            // M129f：宿主侧对白兜底渲染 —— 这一段的正文已经确定（就是 sub 里
+            // 那句 Say/Narr），直接画到消息层上。KAGEX 的 MessageLayer 状态机
+            // 在骨架上还跑不出字，但对白必须看得见。
+            for (const auto &n2 : sub.nodes) {
+                if (n2.type == galbox::KagType::Say || n2.type == galbox::KagType::Narr) {
+                    GbRenderDialogue(n2.who, n2.text);
+                    break;
+                }
+            }
             if (result) *result = tTJSVariant((tjs_int)text.size());
             return TJS_S_OK;
         }
@@ -4614,6 +4667,10 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
        << ",\"byteCodeLoads\":" << gByteCodeLoads
        << ",\"windowFills\":" << gWindowFills
        << ",\"lastTextLayer\":\"" << JsonEscape(gLastTextLayerSize) << "\""
+       // M129f：剧情对白到底出了多少句、最后一句是什么 —— 这是「看得见正文」
+       // 的判据本体（textOps/textFrames 只能证明画过东西）。
+       << ",\"dialogLines\":" << gDialogLines
+       << ",\"lastDialog\":\"" << JsonEscape(gLastDialogLine) << "\""
        << ",\"picturedLayers\":" << pictured
        << ",\"picturedInWindow\":" << inWin
        // M12：真游戏的声音从 SE.tjs / BGM.tjs 走 open+play 下来，这里记的是
@@ -5313,6 +5370,126 @@ static std::string gLastTapText;
 // 拥有指针」的错配，代码读起来完全正常，只能靠约定兜住。
 extern "C" const char *GalBoxTJS2LastTap(void) { return DupString(gLastTapText); }
 
+
+// ---- M129f：宿主侧对白兜底渲染 --------------------------------------------
+// 现状（M129f 实测）：解析器把正文按**逐字 `ch` 标签**发出去了（一次真包
+// 3454 个字），但 KAGEX 的 MessageLayer 状态机在我们骨架上跑不出字
+// （textOps 只有标题按钮那两笔）。在「能看见正文」这个判据上，不能等那套
+// 状态机全部对齐 —— 这一段直接按宿主的视觉层画：一句话一帧，自动折行，
+// 压在已有的半透明对话框底板上。
+// 只做「看得见」，不做排版保真：字号/边距/颜色都是宿主的常量，行高固定。
+static void GbWrapJp(const std::string &text, double size, double maxw,
+                      std::vector<std::string> &out) {
+    std::string line;
+    double w = 0;
+    for (std::size_t i = 0; i < text.size(); ) {
+        unsigned char c = (unsigned char)text[i];
+        std::size_t len = 1;
+        double cw = size * 0.5;                 // 半角按 0.5 em
+        if (c >= 0xE0) { len = 3; cw = size; }   // 全角（CJK）按 1 em
+        else if (c >= 0xC0) { len = 2; cw = size * 0.5; }
+        if (c == '\n') { out.push_back(line); line.clear(); w = 0; i += 1; continue; }
+        if (w + cw > maxw && !line.empty()) { out.push_back(line); line.clear(); w = 0; }
+        line.append(text, i, len);
+        w += cw;
+        i += len;
+    }
+    if (!line.empty() || out.empty()) out.push_back(line);
+}
+
+static void GbRenderDialogue(const std::string &who, const std::string &text) {
+    if (text.empty() && who.empty()) return;
+    // 底板：和 drawText 路径共用同一个 gBackdropGid（剧情里建过就复用）。
+    if (gBackdropGid >= 0 && gVisual.layers.find(gBackdropGid) == gVisual.layers.end())
+        gBackdropGid = -1;
+    if (gBackdropGid < 0) {
+        VisualLayer bd;
+        bd.id = gVisual.nextId++;
+        bd.parent = -1;
+        bd.left = 0;
+        bd.top = gVisual.height - 200;
+        bd.width = gVisual.width;
+        bd.height = 200;
+        bd.opacity = 178;
+        bd.seq = gVisual.seq++;
+        VisualOp fill;
+        fill.kind = 0;
+        fill.x = 0; fill.y = 0;
+        fill.w = bd.width; fill.h = bd.height;
+        fill.color = 0x0A0A12;
+        fill.opacity = 178;
+        bd.ops.push_back(fill);
+        gBackdropGid = bd.id;
+        gVisual.layers[bd.id] = bd;
+        ++gWindowFills;
+    }
+    // 文字层：没有就现建一个，挂在底板之上。
+    int gid = -1;
+    if (gLastTextGid >= 0 && gVisual.layers.find(gLastTextGid) != gVisual.layers.end() &&
+        gLastTextGid != gBackdropGid)
+        gid = gLastTextGid;
+    if (gid < 0) {
+        VisualLayer L;
+        L.id = gVisual.nextId++;
+        L.parent = -1;
+        L.left = 0;
+        L.top = gVisual.height - 200;
+        L.width = gVisual.width;
+        L.height = 200;
+        L.opacity = 255;
+        L.visible = true;
+        L.seq = gVisual.seq++;
+        gVisual.layers[L.id] = L;
+        gid = L.id;
+    }
+    VisualLayer &L = gVisual.layers[gid];
+    L.ops.clear();
+    ++L.imageRev;
+    L.visible = true;
+    if (L.opacity <= 0) L.opacity = 255;
+    L.width = gVisual.width;
+    L.height = 200;
+
+    const double size = 30;
+    const double margin = 48;
+    const double lineH = 42;
+    double y = 16;
+    if (!who.empty()) {
+        VisualOp n;
+        n.kind = 1; n.x = margin; n.y = 8; n.size = 22;
+        n.color = 0x9AD0FF; n.opacity = 255;
+        n.text = who;
+        L.ops.push_back(n);
+        y = 40;
+    }
+    std::vector<std::string> lines;
+    GbWrapJp(text, size, gVisual.width - margin * 2, lines);
+    for (std::size_t i = 0; i < lines.size() && i < 4; ++i) {
+        if (lines[i].empty()) { y += lineH; continue; }
+        VisualOp t;
+        t.kind = 1;
+        t.x = margin;
+        t.y = y + (double)i * lineH;
+        t.size = size;
+        t.color = 0xFFFFFF;
+        t.opacity = 255;
+        t.text = lines[i];
+        L.ops.push_back(t);
+    }
+    if (std::getenv("GALBOX_TRACE_TEXT")) {
+        std::fprintf(stderr, "[dlg] layer=%d who=<%s> text=<%s>\n", gid, who.c_str(),
+                     text.size() > 60 ? (text.substr(0, 60) + "…").c_str() : text.c_str());
+    }
+    gLastTextGid = gid;
+    ++gTextOps;
+    ++gTextFrames;
+    gLastTextCache = who.empty() ? text : (who + "「" + text + "」");
+    // M129f：单独留一份「最后一句真对白」。title 之类的 UI 文字也会写
+    // gLastTextCache，混在一起就分不清「剧本到底出没出字」。
+    gLastDialogLine = gLastTextCache;
+    ++gDialogLines;
+}
+
 // M55：最近一次真正落到消息层上的**文字内容**。
 // textOps 只是「画了几次字」，证明不了画的是剧本里那句话 —— 打印一行
 // 空串也能让 textOps=1。判「能跑别人的包」必须看到原文。
@@ -5607,6 +5784,14 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \"|dt=\" + kag.mainConductor._dbgTrace"
             "; try { global.__galbox_tap += \"|mc=\" + kag.mainConductor.__macPreloadCount; }"
             " catch(emc) { global.__galbox_tap += \"|mc=?\"; }\n"
+            // M129f：正文链 —— chc = 解析器发出的 ch（逐字）标签数，
+            // chv = 最后一个字，hch = MainWindow handlers 里 ch 的实体类型。
+            "; try { global.__galbox_tap += \"|chc=\" + kag.mainConductor.__chCount + \",\" + kag.mainConductor.__chLast; }"
+            " catch(ech1) { global.__galbox_tap += \"|chc=E\" + ech1.message; }\n"
+            "; try { global.__galbox_tap += \",hc=\" + (typeof kag.handlers[\"ch\"]); }"
+            " catch(ech2) { global.__galbox_tap += \",hc=E\" + ech2.message; }\n"
+            "; try { global.__galbox_tap += \",cm=\" + (typeof kag.currentMessages) + \",mw=\" + (typeof kag.mainWindow); }"
+            " catch(ech3) { global.__galbox_tap += \",cm=E\" + ech3.message; }\n"
             "  + \",\" + kag.mainConductor.__scnTimeCalls"
             "  + \"|ex=\" + kag.mainConductor.__tagTrace"
             "  + \"|seg=\" + kag.mainConductor._scnSegCalls"

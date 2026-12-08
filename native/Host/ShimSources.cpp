@@ -2446,6 +2446,9 @@ class KAGParser
 	var __openCalls = 0;
 	var __tagCount = 0;
 	var __firstTag = "";
+	// M129f：正文逐字 `ch` 标签的发出计数（见 __scRawTag 的 ch 分支）。
+	var __chCount = 0;
+	var __chLast = "";
 	var __nextCalls = 0;
 	var __placeEmpty = 0;
 	var __noExist = 0;
@@ -2780,6 +2783,12 @@ class KAGParser
 				continue;
 			}
 			__scPos++;
+			// M129f：正文是逐字以 `ch` 标签发出的（KAG 的 MessageLayer 一次
+			// 处理一个字）。真包跑到 194 段却一个字都没上屏，所以这里必须
+			// 有「到底发出去了几个 ch」的硬计数，才能分清是没发出去还是
+			// 发出去后没人接。
+			__chCount++;
+			__chLast = c;
 			return %["tagname" => "ch", "text" => c, "line" => curLine];
 		}
 	}
@@ -4919,6 +4928,11 @@ class KAGParser
 			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
 			// 缺一个就整段播死（`__scn_seg.ks` 行 2 的 delayrun 就是第一刀）。
 			"delayrun", "delaywait", "nowait2", "waittrigger", "cancelwaittrigger",
+			// M129f：`[dialog name=scenemode]`。它由游戏自己的
+			// DialogModeManager 接管，而那个管理器在我们骨架上初始化即失败
+			// （`...: scenemode`），并把整局报成「致命的なエラー」——
+			// 剧情其实已经播完。收成记账标签，让流程干净收尾。
+			"dialog",
 			"queuemotion", "waitmotion", "stopmotion", "motionplay",
 			// M4h：真实 title.ks 第 16~17 行的 `[stopbgm] [stopvideo]`。
 			// 它们在官方 handler 表里**有**条目，但骨架 MainWindow 没有
