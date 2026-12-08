@@ -4547,6 +4547,21 @@ ok("bytes[0] == 'P'" in bridge_cpp and "bytes[2] == 'B'" in bridge_cpp,
 ok("pick=%dx%d bytes=%lu" in bridge_cpp,
    "M129k：pimg 自检顺带验「真的能挑出一张图」，不只验容器解得开")
 
+# ---- M184：KAG3 官方 demo 的两处停死 -------------------------------------
+# 第二个真样本（krkrsdl2/kag3 官方演示）第一次跑起来只有 30 句，之后 335 次
+# 点击全烧在 `*syokai_start` 的菜单循环里。查出来是两件事。
+_glayer_tjs = read("native/KAG/src/system/GalBoxLayer.tjs")
+ok("typeof method == \"object\"" in _glayer_tjs,
+   "M184：beginTransition 认两种调用形状（GraphicLayer 只传 elm 字典，方法名在 elm.method）")
+ok("if(window !== void) window.transCount = 0;" in _glayer_tjs,
+   "M184：过渡瞬时完成时 transCount 直接归 0（-1 抵不掉中途抛出的那次 ++）")
+ok("kag.messageLayer.onButtonClick(0)" in bridge_cpp,
+   "M184：点击驱动接上 KAG3 的 [link] 可点区域（官方 KAG3 demo 的菜单入口）")
+ok("kag.mainConductor._selCount == 0" in bridge_cpp,
+   "M184：链接点击以 _selCount==0 为闸门，不碰 KAGEX 已验证的选择肢路径")
+ok("GALBOX_DBG_STALL" in _i9_cpp,
+   "M184：停点探针（lastTagName / transCount / status），跑包不推进时能定位到标签")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

@@ -5803,10 +5803,37 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   if(_sn !== void && _sn > 0) segfed = 1;"
             "  }"
             " } catch(esg0) {}\n"
+            // M184：KAG3（不是 KAGEX）的超链接菜单。
+            //
+            // 官方 KAG3 demo 的入口是 `[start_select] -> [link target=*章节]…
+            // [endlink] -> [end_select] -> [s]`。这些 link 是 MessageLayer 里
+            // 的**可点区域**：官方 MessageLayer.tjs:40 走
+            // `parent.onButtonClick(linkNum)` → `processLink(num)` → 跳目标。
+            // 但宿主这一拍只发 `onPrimaryClick()`（无坐标的「任意处点击」），
+            // 永远选不中任何链接，于是每次都落到「メニューに戻る」那条，
+            // 回退到 *syokai_start 反复重画同一屏 —— 官方 demo 30 句就停死、
+            // 335 次点击全在一个循环里烧掉的根因。
+            //
+            // 闸门用 `_selCount == 0`：KAGEX 的 `[sel]` 由宿主拨游标
+            // （_tapChoice="sel<i>" + _selectPick）走自己那条路，_selCount > 0
+            // 时这里一律不动，避免把千恋那条已验证的 193 句路径改坏。
+            " var linkpicked = 0;\n"
+            " try {\n"
+            "  if(menupicked == 0 && selpicked == 0 && segfed == 0 && apulse == 0\n"
+            "     && kag.mainConductor._selCount == 0\n"
+            "     && kag.conductor.status != kag.conductor.mRun\n"
+            "     && (typeof kag.messageLayer) != \"undefined\"\n"
+            "     && kag.messageLayer.numLinks > 0\n"
+            "     && kag.messageLayer.selProcessLock != 1) {\n"
+            "   kag.messageLayer.onButtonClick(0);\n"
+            "   linkpicked = 1;\n"
+            "  }\n"
+            " } catch(elk) { global.__galbox_tap = \"link:\" + elk.message; }\n"
             " var before = kag.conductor.status;\n"
             " try {\n"
             "  if(menupicked == 1) { /* 菜单动作（存/读档/开关）不该再推进剧情 */ }\n"
             "  else if(selpicked == 1) { /* 选项已经选过并喂了新段，别再推进 */ }\n"
+            "  else if(linkpicked == 1) { /* 链接触发了跳转，这一拍不再推进 */ }\n"
             "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }"
             "  else if(apulse == 1) { /* 自动拍：交给下面的自动段，按时间闸门决定 */ }\n"
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"

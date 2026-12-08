@@ -5030,6 +5030,25 @@ static int RunCaseFullPlay(const char *dir, bool mustArchive = false,
         // 判定只看「有没有出句」，不看「空转多久」，所以这里收工不影响判据。
         if (lines > 0 && (taps - lastLineTap) > 300) break;
     }
+    // M184：停点探针。跑包时最常见的现象是「句数不多、点击也不推进」，
+    // 而 endtap 里的 dt 是**各标签的累计次数**，看不出最后停在哪个标签上。
+    // Conductor.tjs 有 lastTagName（每次 onTag 前置），直接读它就能定位。
+    // 仅在 GALBOX_DBG_STALL=1 时打印，不影响任何判据。
+    if (const char *sd = std::getenv("GALBOX_DBG_STALL")) {
+        if (*sd) {
+            char *q = GalBoxTJS2ExecScript(
+                "startup.tjs",
+                "(kag && kag.mainConductor ? ('lasttag=' + "
+                "(kag.mainConductor.lastTagName === void ? '?' : kag.mainConductor.lastTagName) + "
+                "' transCount=' + kag.fore.transCount + "
+                "' status=' + kag.mainConductor.status + "
+                "' inProc=' + (kag.mainConductor.inProcessing ? 1 : 0) + "
+                "' waitN=' + (kag.mainConductor.waitUntil === void ? -1 : 1)) : 'nokag')");
+            std::printf("[stalldbg] %s\n", q ? q : "(null)");
+            std::fflush(stdout);
+            if (q) GalBoxTJS2Free(q);
+        }
+    }
     // 游戏自己注册标签：真包的系统层就是靠 `kag.tagHandlers["名字"] = function`
     // 把 dialog / syspage 这类装进来的。这条通路不通，游戏自带的那 47% 标签
     // 全部白搭。

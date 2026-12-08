@@ -860,26 +860,38 @@ class Layer
 
 	function beginTransition(method, withchildren, src, elm)
 	{
+		// M184 —— 两个真缺陷：调用形状 + 计数归零。
+		//
+		// ① 形状：GraphicLayer.tjs:120 只传两个参数 `(elm, comp)`，所以到这里
+		//    method 收到的是 elm 字典，真名在 elm.method、时长在 elm.time；
+		//    原来 `"" + method` 把字典 toString 当方法名、ms 恒 0 上报。
+		//
+		// ② 计数：KAGLayer 先 `window.transCount++` 再 super 下来，我们 -1 只
+		//    抵得掉「成功走到这一行」的那一次。中间任一成员抛出，++ 就不还，
+		//    transCount 卡 1，`[wt]` 的 waitTransition 见 !=0 便 wait('trans')，
+		//    而单页模型永不发该事件。官方 KAG3 demo first.ks:103-107
+		//    `[backlay][layopt page=back][trans][wt]` 30 句后停死即此。
+		//    瞬时完成语义下计数本就该是 0，直接归零（多图层并发同样成立）。
 		try
 		{
-			var ms = 0;
-			if(elm !== void && elm.time !== void) ms = +elm.time;
-			var m = "";
-			if(method !== void) m = "" + method;
+			var ms = 0, m = "";
+			if(method !== void && typeof method == "object")
+			{
+				if(method.time !== void) ms = +method.time;
+				if(method.method !== void) m = "" + method.method;
+			}
+			else
+			{
+				if(method !== void) m = "" + method;
+				if(elm !== void && elm.time !== void) ms = +elm.time;
+			}
 			GalBoxVisual.setLayerTransition(_gid, ms, m);
 		}
 		catch(eT1) {}
 		try
 		{
 			this.inTransition = false;
-			if(window !== void)
-			{
-				var n = window.transCount;
-				// KAGLayer 刚做过 ++，transCount 没初始化时这里已经是 NaN
-				if(n != n) window.transCount = 0;
-				else if(n > 0) window.transCount = n - 1;
-				else window.transCount = 0;
-			}
+			if(window !== void) window.transCount = 0;
 		}
 		catch(eT2) {}
 	}

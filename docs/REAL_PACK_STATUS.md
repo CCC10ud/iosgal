@@ -723,3 +723,42 @@ entries=3 overlays=1
 
 真包回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
 scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
+
+## 9. 第二个真样本：官方 KAG3 演示（M184）
+
+广度一直只有「千恋」一个包。这次把官方演示包补齐跑起来了：
+
+- 来源：`krkrsdl2/kag3` 的 `data/`（4.8 MB，KAG 3.32 stable rev.2）叠上
+  `samples/pudemo/data-demo/`（覆盖层：bgimage / fgimage / image / rule /
+  scenario），合成 59 个文件的最小流通包。以前跑不起来是因为少了
+  `external/kag3` 那个空子模块。
+- 首跑：`M2H_RESULT=OK`、`fatal=""`、`imageDecoded=7 / imageFailures=0`、
+  `textVisiblePeak=495`、`taps=335 / lines=30`。**没有音频标签**，所以
+  `soundPlays=0` 不是缺陷（这个包本身一首 bgm 都没有）。
+
+但它只走了 30 句就停死（首本 `first.ks` 有 134 行正文），停点在
+`*syokai_start` 的链接菜单：`[start_select] -> [link target=…] -> [end_select]`
+-> `[s]`。335 次点击全烧在「回到菜单」这一个循环里。查出来两处：
+
+1. **过渡调用形状 + 计数**（`GalBoxLayer.tjs`）。`GraphicLayer.tjs:120` 只传
+   两个参数 `(elm, comp)`，于是 `method` 收到的是 elm 字典，原来直接
+   `"" + method` 把字典 toString 成方法名、时长恒 0；更要紧的是
+   `KAGLayer` 先 `window.transCount++` 再 super 下来，我们 `-1` 只抵得掉
+   「成功走到那一行」的那次 —— 中途任一成员抛出（本包实测
+   `Unknown failure : FFFFFFFF`），`++` 不还，`transCount` 卡 1，
+   `[wt]` 的 `waitTransition` 就 `conductor.wait('trans')` 挂住，而单页模型
+   永不发这个事件。现在：认两种调用形状，并在瞬时完成语义下把
+   `transCount` 直接归 0。
+2. **KAG3 的 `[link]` 可点区域**。官方 `MessageLayer.tjs:40` 走
+   `parent.onButtonClick(linkNum)` → `processLink(num)`，而宿主这一拍只发
+   无坐标的 `onPrimaryClick()`，永远选不中任何链接。现在点击驱动里补一条
+   「有链接就点第一项」，闸门 `kag.mainConductor._selCount == 0`，
+   KAGEX 的 `[sel]` 路径（千恋 193 句那条）一律不动。
+
+结果：句数仍是 30 行（链接点击接上了，但没有把 demo 走完），**这一条记为
+未解决**，下一轮继续查。同时加了停点探针 `GALBOX_DBG_STALL=1`：跑包不推进
+时直接读实时引擎的 `lastTagName / transCount / status`，不用再靠 `dt`
+的累计次数猜。
+
+千恋回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
+scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
