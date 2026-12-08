@@ -2183,6 +2183,63 @@ static bool ParsePimg(const std::vector<unsigned char> &b,
     return true;
 }
 
+// pimg（PSB）容器里挑出「那一整张图」。
+//
+// 事件 CG 与 PSD UI 都用这个容器：一个 pimg 里几十个 RIFF/WEBP 块（整图 +
+// 按钮的各状态）。宿主只需要能画的那一张，所以取块策略按「谁最像整图」：
+//   ① 块数 == 名字数且有 `#` 开头的基名（`#bg` 这种没有 `:状态` 后缀）→ 取它；
+//   ② 否则取**像素面积最大**的块（CG 主体最大，按钮/边框都是小件）；
+//   ③ 面积拿不到（VP8X 头缺失）就退回「字节最大」。
+// 拿不到任何块就报错，别静默画一张黑图。
+static bool PimgPickImage(const std::vector<unsigned char> &b,
+                          std::vector<unsigned char> *out,
+                          int *pw, int *ph, std::string *err) {
+    std::vector<std::string> names;
+    std::vector<PimgBlock> blocks;
+    if (!ParsePimg(b, &names, &blocks)) {
+        if (err) *err = "pimg:not-psb";
+        return false;
+    }
+    if (blocks.empty()) {
+        if (err) *err = "pimg:no-webp-block";
+        return false;
+    }
+    size_t best = 0;
+    long bestArea = -1;
+    long bestSize = -1;
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        long area = (long)blocks[i].w * (long)blocks[i].h;
+        if (area > bestArea || (area == bestArea && blocks[i].size > bestSize)) {
+            bestArea = area;
+            bestSize = blocks[i].size;
+            best = i;
+        }
+    }
+    if (names.size() == blocks.size() && best < names.size()) {
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (!names[i].empty() && names[i][0] == '#' &&
+                names[i].find(':') == std::string::npos) {
+                best = i;
+                break;
+            }
+        }
+    }
+    const PimgBlock &blk = blocks[best];
+    if (blk.off < 0 || blk.size <= 0 ||
+        (size_t)blk.off + (size_t)blk.size > b.size()) {
+        if (err) *err = "pimg:block-out-of-range";
+        return false;
+    }
+    out->assign(b.begin() + blk.off, b.begin() + blk.off + blk.size);
+    if (pw) *pw = blk.w;
+    if (ph) *ph = blk.h;
+    if (out->size() < 16 || (*out)[0] != 'R' || (*out)[8] != 'W') {
+        if (err) *err = "pimg:block-not-webp";
+        return false;
+    }
+    return true;
+}
+
 // M30：已播过的对白行（0 .. gScnCursor 之间的 Say/Narr）。
 static bool gScnIsLine(const galbox::KagNode &n) {
     return n.type == galbox::KagType::Say || n.type == galbox::KagType::Narr;
@@ -2499,7 +2556,11 @@ static bool ReadImageStorageBytes(const std::string &storage,
         // 里 `sqscrMaskFile = "sqscrmask"` 是**裸名**，真文件叫
         // `image/sys/sqscrmask.png` —— 少了这一层目录，「屏幕遮罩」永远
         // 报成 read:cannot-open:sqscrmask（M129g 的 imageFailReason）。
+        // M129k：`evimage/` 是**事件 CG** 的家（千恋 410 件 / 166 MB），
+        // 资源站包也普遍用它；少了这层目录，剧情一到 CG 事件就只会
+        // 报 read:cannot-open。`thum/` 是章节缩略图，顺手一起认。
         static const char *kDirs[] = {"image/", "image/sys/", "bgimage/", "fgimage/",
+                                      "evimage/", "thum/",
                                       "bg/", "fg/", "graphics/", "cg/",
                                       "system/", "rule/"};
         static const char *kExts[] = {"", ".png", ".tlg", ".jpg", ".jpeg",
@@ -2555,6 +2616,16 @@ static void GbPimgSelfTest() {
                  (unsigned long)names.size(), (unsigned long)blocks.size());
     for (size_t i = 0; i < names.size() && i < 6; ++i)
         std::fprintf(stderr, " [%s]", names[i].c_str());
+    // M129k：顺带把「真的能挑出一张图」也验掉 —— 只证明容器解得开，不代表
+    // 能画；这一步直接走 decodeImage 用的同一个取块函数。
+    std::vector<unsigned char> picked;
+    int pw = 0, ph = 0;
+    std::string perr;
+    if (PimgPickImage(bytes, &picked, &pw, &ph, &perr))
+        std::fprintf(stderr, " pick=%dx%d bytes=%lu",
+                     pw, ph, (unsigned long)picked.size());
+    else
+        std::fprintf(stderr, " pick=FAIL(%s)", perr.c_str());
     std::fprintf(stderr, "\n");
 }
 
@@ -3198,6 +3269,36 @@ public:
             // not-png，画面永远黑着。改成先嗅字节头。
             // M123：JPEG 同理 —— 宿主持有 ImageIO，没必要自带解码器；
             // 只要读得出画布尺寸，就把原始字节交给平台（和 WebP 块同一条通路）。
+            // M129k：pimg（PSB）容器 —— 事件 CG / PSD UI 的打包格式。
+            // 真实资产不会直接给 WEBP，而是一个几十块的容器；不解它，
+            // 事件场景就是黑屏。
+            if (bytes.size() >= 44 && bytes[0] == 'P' && bytes[1] == 'S' &&
+                bytes[2] == 'B') {
+                std::vector<unsigned char> picked;
+                int pw = 0, ph = 0;
+                std::string perr;
+                if (!PimgPickImage(bytes, &picked, &pw, &ph, &perr)) {
+                    ++gImageFailures;
+                    gLastImageError = perr + ":" + storage;
+                    if (gLastImageFailReason.empty()) gLastImageFailReason = gLastImageError;
+                    if (result) *result = tTJSVariant((tjs_int)0);
+                    return TJS_S_OK;
+                }
+                if (pw <= 0 || ph <= 0) { int ww = 0, hh = 0; WebpCanvasSize(picked, &ww, &hh); pw = ww; ph = hh; }
+                VisualLayer &L = it->second;
+                L.imgW = pw;
+                L.imgH = ph;
+                L.imagePath = storage;
+                L.image.clear();
+                L.imageB64.clear();
+                L.webpB64 = Base64Encode(picked.data(), picked.size());
+                ++L.imageRev;
+                ++gImagesDecoded;
+                ++gPimgBlocksUsed;
+                gLastImageError.clear();
+                if (result) *result = tTJSVariant((tjs_int)1);
+                return TJS_S_OK;
+            }
             bool isJpeg = bytes.size() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8;
             if (bytes.size() >= 16 && std::memcmp(bytes.data(), "RIFF", 4) == 0) {
                 int ww = 0, hh = 0;

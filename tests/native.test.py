@@ -4537,6 +4537,16 @@ ok("for (auto it = overlays_.rbegin(); it != overlays_.rend(); ++it)" in _xp3_cp
 ok("(*it)->find(name)) return (*it)->read(name, out, err)" in _xp3_cpp,
    "M129j：命中补丁的条目必须交给补丁自己读（段偏移属于它的文件）")
 
+# ---- M129k：事件 CG 的家与 pimg 容器解码 -------------------------------
+ok('"evimage/", "thum/"' in bridge_cpp,
+   "M129k：图片解码目录表含 evimage/（事件 CG）与 thum/（章节缩略图）")
+ok("static bool PimgPickImage" in bridge_cpp and "pimg:no-webp-block" in bridge_cpp,
+   "M129k：pimg(PSB) 容器能挑出一整块 WEBP（事件 CG / PSD UI 都是这个格式）")
+ok("bytes[0] == 'P'" in bridge_cpp and "bytes[2] == 'B'" in bridge_cpp,
+   "M129k：decodeImage 先嗅 PSB 头，再交给 pimg 取块")
+ok("pick=%dx%d bytes=%lu" in bridge_cpp,
+   "M129k：pimg 自检顺带验「真的能挑出一张图」，不只验容器解得开")
+
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

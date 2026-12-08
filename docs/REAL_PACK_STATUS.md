@@ -697,3 +697,29 @@ entries=3 overlays=1
 
 `tools/verify_ipa.py` → **15 PASS / 0 FAIL**（含 Mach-O arm64、可执行 2,011,888 B、
 内置 XP3 演示包、零 WebView）。
+
+## 8. 事件 CG：`evimage/` 目录 + pimg 容器解码（M129k）
+
+两个缺口叠在一起，事件场景才会「黑屏」：
+
+1. **图片解码的目录表里没有 `evimage/`**。事件 CG 就在这个目录（千恋
+   410 件 / 166 MB），`patch.xp3` 补的也正是它。少了这层，剧情一到 CG 事件
+   只会报 `read:cannot-open`。顺手把 `thum/`（章节缩略图）也认了。
+2. **`.pimg`（PSB）不是能直接画的图**，而是几十个 RIFF/WEBP 块的容器
+   （整图 + 按钮各状态）。宿主需要「挑出那一整块」：
+   块数 == 名字数且有 `#` 开头的基名（`#bg` 这种没有 `:状态` 后缀）就取它，
+   否则取**像素面积最大**的块（CG 主体最大，按钮/边框都是小件），
+   面积拿不到再退回字节最大。
+
+真容器实测（`uipsd/cn/dialog_cn.pimg`，33 个控件名 / 30 个块）：
+
+```
+[pimgtest] uipsd/cn/dialog_cn.pimg bytes=158588 ok=1 names=33 blocks=30
+           [#bg] [@confirm_off:defo] ... pick=662x370 bytes=68872
+```
+
+`pick=` 这一步是和 `decodeImage` **同一个**取块函数，所以它证明的不是
+「容器解得开」，而是「真的能拿出一张能画的 WEBP」。
+
+真包回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
+scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
