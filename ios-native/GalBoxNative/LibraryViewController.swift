@@ -647,7 +647,19 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         picker.allowsMultipleSelection = true
         picker.delegate = self
         Self.log("present picker folders=\(folders)")
-        present(picker, animated: true)
+        // 从 alert / action sheet 的 button handler 里同步 present，系统常常因为
+        // 「上一个 presentation 还没收尾」而把这次 present 丢掉（或被吞掉回调）。
+        // 让出一个 runloop 再弹。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self else { return }
+            Self.log("present now folders=\(folders)")
+            self.present(picker, animated: true)
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Self.log("picker cancelled")
+        dismissOverlay()
     }
 
     // MARK: - 添加游戏：先试原地读取，读不出来才拷贝（拷贝走带进度条那条路）
@@ -676,6 +688,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
+        Self.log("didPick n=\(urls.count) first=\(urls.first?.lastPathComponent ?? "-")")
         let picked = urls.filter { !$0.lastPathComponent.hasPrefix(".") }
         guard !picked.isEmpty else { return }
 
