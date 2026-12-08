@@ -755,10 +755,21 @@ scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
    「有链接就点第一项」，闸门 `kag.mainConductor._selCount == 0`，
    KAGEX 的 `[sel]` 路径（千恋 193 句那条）一律不动。
 
-结果：句数仍是 30 行（链接点击接上了，但没有把 demo 走完），**这一条记为
-未解决**，下一轮继续查。同时加了停点探针 `GALBOX_DBG_STALL=1`：跑包不推进
+后来的诊断（单拍诊断串补 `lt=` / `tc=` / `cs=`）给出确切断点：
+`lt=wt / tc=0 / cs=0 / st8=Unknown failure : FFFFFFFF` —— `transCount` 是 0，
+Conductor 也已停（status=0），所以**不是**在等过渡，是 `[wt]` 这一步直接抛了
+一个 `TJS_E_FAIL`。`GALBOX_EXC_LOG` 里能看到的唯一相关异常是
+`ctx=__installCompatTags msg=Member "handlers" does not exist`：这个包的
+KAGWindow 上没有 `handlers`，兼容标签表整段早退。
+试过把兼容表回退到 `kag.mainConductor.handlers` / `kag.getHandlers()`——
+REALPLAY 立刻红（绑定靠 `incontextof this`，换字典不换上下文，`bg` 直接装丢），
+已回退。结论：要修得连绑定上下文一起换，属下一轮的活。
+
+所以句数仍是 30 行（134 行正文），**这一条记为未解决**；不过断点已经从
+「靠 dt 猜」变成「可复现的一行状态」。同时加了停点探针 `GALBOX_DBG_STALL=1`：跑包不推进
 时直接读实时引擎的 `lastTagName / transCount / status`，不用再靠 `dt`
 的累计次数猜。
 
 千恋回归不变：`dialogLines=193 / picturedLayers=5 / picturedInWindow=5 /
 scnSegs=194 / soundPlays=99 / M2H_RESULT=OK`。
+基线：`native.test.py` 1562 PASS / 0 FAIL；`build_tjs2_test.sh` 87 OK / 0 FAIL。
