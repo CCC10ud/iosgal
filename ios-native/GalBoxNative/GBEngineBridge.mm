@@ -118,11 +118,21 @@ static NSDictionary<NSString *, id> *StepToDict(const galbox::Step &s) {
         // 宿主装不上不影响旧的 .ks 路径，但要在 UI 可查。
         SetError("TJS2 宿主安装失败（.ks 路径仍可用）");
     } else {
-        // M50：启动器口径 —— 一套运行时跑所有包。游戏自带的 system/、
-        // system_polyfill/、startup.tjs 一侓不参与（它们依赖吉里吉里原生
-        // 类面，逐类补齐是无底洞），剧本/图片/音频/根目录 Config.tjs 仍是
-        // 游戏自己的。见 native/Host/HostStreams.cpp 的 IsSystemPath。
-        GalBoxTJS2SetIgnoreGameSystem(1);
+        // M194：真运行口径 —— 包里有自己的 system/ 时，**用它自己的**
+        // MainWindow.tjs / MessageLayer.tjs / Conductor.tjs 和它自己的
+        // startup.tjs，宿主只提供原生类面与上屏。这才是「游戏自己跑」；
+        // M50 的「一套内置骨架跑所有包」把游戏的 UI 全换成了我们的壳，
+        // 屏幕上出现的旁白框、按钮、命令行正文都是壳的产物。
+        // 包里没有 system/ 的老式/精简包，才退回内置骨架。
+        bool gameHasSystem = false;
+        for (const auto &e : gArchive.entries()) {
+            std::string n = e.name;
+            for (auto &ch : n) if (ch == '\\') ch = '/';
+            if (n == "system/Initialize.tjs" || n == "system/MainWindow.tjs" ||
+                n == "system/Conductor.tjs") { gameHasSystem = true; break; }
+        }
+        GalBoxTJS2SetIgnoreGameSystem(gameHasSystem ? 0 : 1);
+        GalBoxTJS2SetGameSystemFirst(1);
         // M53：一个游戏一个存档目录。key 用包名（去扩展名），清洗在 host 层
         // 做 —— 包名里什么字符都有（空格、括号、日文），不能直接当路径。
         NSString *key = [[path lastPathComponent] stringByDeletingPathExtension];

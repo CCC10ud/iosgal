@@ -4735,6 +4735,10 @@ extern "C" void GalBoxTJS2SetIgnoreGameSystem(int v) {
     galbox::host::SetIgnoreGameSystem(v != 0);
 }
 
+extern "C" void GalBoxTJS2SetGameSystemFirst(int v) {
+    galbox::host::SetGameSystemFirst(v != 0);
+}
+
 // M50：读回开关。TJS 侧的 loadScenario 用它判断「要不要真解析剧本」，
 // ObjC++ 侧用它做诊断 —— 一直没有定义，第一次真编 iOS 时是九个
 // undeclared identifier 之一。

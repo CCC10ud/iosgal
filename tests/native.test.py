@@ -3427,6 +3427,19 @@ ok("forOpeningContentTypes: folders ? [.folder] : [.item]" in _lib_swift and
 ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift and
    "recentLog" in _lib_swift,
    "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")
+ok("GalBoxTJS2SetGameSystemFirst" in read("native/Host/HostBridge.h") and
+   "GalBoxTJS2SetGameSystemFirst" in read("native/Host/HostBridge.cpp") and
+   "SetGameSystemFirst(v != 0)" in read("native/Host/HostBridge.cpp"),
+   "真运行：宿主暴露 GameSystemFirst 开关（游戏的 system/ 与内置骨架同名时谁优先）")
+ok("gameHasSystem" in _bridge_mm and 'n == "system/Initialize.tjs"' in _bridge_mm and
+   "GalBoxTJS2SetIgnoreGameSystem(gameHasSystem ? 0 : 1)" in _bridge_mm,
+   "真运行：包里带自己的 system/ 就用它的 MainWindow/Conductor，骨架只在缺文件时兜底")
+ok("vc.playsKAG = true" in _lib_swift and "vc.packagePath = path" in _lib_swift and
+   _lib_swift.count("VisualSceneViewController()") >= 2,
+   "真运行：列表两条打开路径都进真跑页（打开包 → 跑包自己的 startup.tjs）")
+ok("refreshTimer" in read("ios-native/GalBoxNative/VisualSceneViewController.swift") and
+   "GBEngineBridge.openPackage(atPath: path)" in read("ios-native/GalBoxNative/VisualSceneViewController.swift"),
+   "真运行：真跑页自己开包、并按 0.45 秒只重画不推进")
 ok("asCopy: true" in _lib_swift and "fm.moveItem(at: url, to: dest)" in _lib_swift and
    "didPick n=" in _lib_swift,
    "导入：选择器改 asCopy:true（原地打开在别的 App 容器里会被系统判失败并 cancelled），"

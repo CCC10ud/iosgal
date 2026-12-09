@@ -82,6 +82,11 @@ int  GalBoxTJS2Available(void);
 void GalBoxTJS2SetIgnoreGameSystem(int v);
 int  GalBoxTJS2IgnoreGameSystem(void);
 
+/* M194：真运行 —— 包内 system/ 与内置骨架同名时谁优先。
+   true  = 游戏的 system/*.tjs 优先（真运行；缺文件才用骨架兜底）
+   false = 骨架优先（启动器兼容口径）。 */
+void GalBoxTJS2SetGameSystemFirst(int v);
+
 /* M53：per-game 隔离的目录 key（存档/已读/设置各自独立）。 */
 void GalBoxTJS2SetGameKey(const char *key);
 const char *GalBoxTJS2GameKey(void);

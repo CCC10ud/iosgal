@@ -4829,7 +4829,12 @@ static int RunCaseKsParse(const char *base) {
         arc.close();
         return Fail("KSPARSE cannot install", NULL);
     }
-    GalBoxTJS2SetIgnoreGameSystem(1);
+    // M194：真运行口径默认让游戏自己的 system/ 生效（见 iOS 的
+    // GBEngineBridge openPackage）。要复现旧的「内置骨架跑所有包」，设
+    // GALBOX_IGNORE_GAME_SYSTEM=1。
+    const char *ignoreSys = std::getenv("GALBOX_IGNORE_GAME_SYSTEM");
+    GalBoxTJS2SetIgnoreGameSystem(ignoreSys && atoi(ignoreSys) != 0 ? 1 : 0);
+    GalBoxTJS2SetGameSystemFirst(true);
     GalBoxTJS2SetRetainEngine(1);
 
     // probe 写进 storage（游戏目录），不污染仓库
