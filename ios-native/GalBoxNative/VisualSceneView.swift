@@ -153,6 +153,19 @@ final class VisualSceneView: UIView {
         return UIImage(cgImage: cg)
     }
 
+    /// 触摸点 → 游戏坐标。引擎自己的命中判定（标题按钮、选项、菜单）用的
+    /// 是**舞台坐标**（scene.window.size，本作 1920x1440），所以这里必须把
+    /// 视图坐标按 aspectFit 比例反算回去，不能把 UIKit 的点直接递进去。
+    func enginePoint(from point: CGPoint) -> CGPoint? {
+        guard stageSize.width > 0, stageSize.height > 0, let scene else { return nil }
+        let scale = scene.aspectFitScale(in: bounds.size)
+        guard scale > 0 else { return nil }
+        // stage 被 transform 缩放了，center 在视图中心：先换成 stage 内坐标。
+        let originX = stage.center.x - stageSize.width * scale / 2
+        let originY = stage.center.y - stageSize.height * scale / 2
+        return CGPoint(x: (point.x - originX) / scale, y: (point.y - originY) / scale)
+    }
+
     /// 0xRRGGBB → UIColor
     static func color(_ rgb: Int) -> UIColor {
         let r = CGFloat((rgb >> 16) & 0xFF) / 255

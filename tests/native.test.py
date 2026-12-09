@@ -3427,6 +3427,15 @@ ok("forOpeningContentTypes: folders ? [.folder] : [.item]" in _lib_swift and
 ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift and
    "recentLog" in _lib_swift,
    "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")
+_vsc_swift = read("ios-native/GalBoxNative/VisualSceneViewController.swift")
+ok("tjs2TapAtX:(double)x y:(double)y" in _bridge_h and
+   "GalBoxTJS2TapAt(x, y)" in _bridge_mm,
+   "真运行·触屏：桥接暴露带坐标的点击（先让引擎自己命中，再推进）")
+ok("func enginePoint(from point: CGPoint) -> CGPoint?" in
+   read("ios-native/GalBoxNative/VisualSceneView.swift") and
+   "sceneView.enginePoint(from: viewPoint)" in _vsc_swift and
+   "GBEngineBridge.tjs2Tap(x: Double(p.x), y: Double(p.y))" in _vsc_swift,
+   "真运行·触屏：视图点按 aspectFit 反算成舞台坐标，再交给 tjs2Tap")
 ok("GalBoxTJS2SetGameSystemFirst" in read("native/Host/HostBridge.h") and
    "GalBoxTJS2SetGameSystemFirst" in read("native/Host/HostBridge.cpp") and
    "SetGameSystemFirst(v != 0)" in read("native/Host/HostBridge.cpp"),
@@ -4163,8 +4172,9 @@ ok('var playsKAG: Bool = false' in _m4_vc and 'private func startKAG()' in _m4_v
    "M4a：预览页可切 KAG 真跑模式（不新开文件，免 pbxproj 登记）")
 ok('tjs2SetRetainEngine(true)' in _m4_vc and 'tjs2ExecStartup()' in _m4_vc,
    "M4a：KAG 页启动官方 startup.tjs 并保活引擎")
-ok('@objc private func onPlayTap()' in _m4_vc and 'tjs2AdvanceTap()' in _m4_vc,
-   "M4a：点击 → advanceTap → 拉快照重绘")
+ok('@objc private func onPlayTap(_ g: UITapGestureRecognizer)' in _m4_vc and
+   'tjs2AdvanceTap()' in _m4_vc and 'tjs2Tap(x:' in _m4_vc,
+   "M4a：点击 → 先按坐标命中（tjs2Tap）→ 无坐标时退回 advanceTap → 拉快照重绘")
 ok('if playsKAG { GBEngineBridge.tjs2SetRetainEngine(false) }' in _m4_vc,
    "M4a：关闭页面时释放引擎")
 ok('onKAGPlay' in _m4_gvc and 'playsKAG = true' in _m4_gvc,

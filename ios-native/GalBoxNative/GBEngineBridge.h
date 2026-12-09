@@ -118,6 +118,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Returns {"ok":bool,"tap":"ok|1->0|tags=26|st=scenario/title.ks"}.
 + (nullable NSDictionary<NSString *, id> *)tjs2AdvanceTap NS_SWIFT_NAME(tjs2AdvanceTap());
 
+// M194c：带坐标的点击。先让引擎自己的命中判定（标题按钮 / 选项 / 菜单 /
+// 立绘点击区）决定点到什么，再走同一条推进路径。坐标是**舞台坐标**
+// （1920x1440 那套），不是 UIKit 的点。
++ (BOOL)tjs2TapAtX:(double)x y:(double)y NS_SWIFT_NAME(tjs2Tap(x:y:));
+
 // M38：自动模式的一拍。TJS 侧自己按闸门判断要不要真的推进（不抢玩家点击），
 // 这边只负责按帧喂拍。
 // ⚠️ 实现早就在 .mm 里（M38 那一节），但一直没写进这个头文件 —— Swift 看不见，

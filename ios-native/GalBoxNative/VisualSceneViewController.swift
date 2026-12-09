@@ -76,7 +76,7 @@ final class VisualSceneViewController: UIViewController {
                 UIBarButtonItem(barButtonSystemItem: .done, target: self,
                                 action: #selector(dismissSelf))
             ]
-            let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap))
+            let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap(_:)))
             sceneView.addGestureRecognizer(tap)
             sceneView.isUserInteractionEnabled = true
             if packagePath.isEmpty {
@@ -122,9 +122,26 @@ final class VisualSceneViewController: UIViewController {
         }
     }
 
-    @objc private func onPlayTap() {
+    @objc private func onPlayTap(_ g: UITapGestureRecognizer) {
+        // 先把视图坐标还原成舞台坐标：引擎自己的命中判定用的是 1920x1440
+        // 那套坐标，标题按钮 / 选项 / 菜单都靠它。坐标算不出来时才退回到
+        // 「无坐标推进」（只够推进对白）。
+        let viewPoint = g.location(in: sceneView)
+        let enginePoint = sceneView.enginePoint(from: viewPoint)
         // 点击也要放后台：一次推进包含 timerCallback 与场景图重算。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if let p = enginePoint, GBEngineBridge.tjs2Tap(x: Double(p.x), y: Double(p.y)) {
+                // TapAt 内部已经推进过一拍，这里只要重画。
+                let snapshot = GBEngineBridge.visualSnapshotJSON()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let scene = snapshot.flatMap(VisualScene.decode) {
+                        let count = self.sceneView.load(scene)
+                        self.status.text = "运行中 · \(count) 层 · 点画面继续"
+                    }
+                }
+                return
+            }
             let tap = GBEngineBridge.tjs2AdvanceTap()
             let snapshot = GBEngineBridge.visualSnapshotJSON()
             DispatchQueue.main.async {

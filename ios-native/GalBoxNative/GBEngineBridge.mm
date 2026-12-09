@@ -649,6 +649,14 @@ static std::string lowerAscii(std::string s) {
 
 // M38：自动模式的一拍。TJS 侧自己按 1.2 秒的闸门判断要不要真的推进，
 // 这边只负责「按帧喂拍」——不点屏幕也能走，但不会抢玩家的点。
++ (BOOL)tjs2TapAtX:(double)x y:(double)y {
+#if defined(GALBOX_HAS_TJS2)
+    return GalBoxTJS2TapAt(x, y) ? YES : NO;
+#else
+    return NO;
+#endif
+}
+
 + (int)tjs2AutoTick {
 #if defined(GALBOX_HAS_TJS2)
     return GalBoxTJS2AutoTick();
