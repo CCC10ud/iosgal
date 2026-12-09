@@ -453,6 +453,23 @@ final class GameViewController: UIViewController, UITableViewDataSource, UITable
             }
         }
 
+        // 编译场景优先：这类包（scenelist.scn + 近百本 *.ks.scn）的剧情全在
+        // 编译剧本里，`.ks` 只剩系统脚本（start.ks 通篇是 @loadplugin / @if /
+        // [emb]）。以前先挑 .ks 用子集 parser 播，屏幕上就会出现
+        // `@loadplugin module=extrans.dll ...` 这种“乱码”——那其实是命令行。
+        // 有 scenelist.scn 就从第 1 章真正开演。
+        let chapters = GBEngineBridge.scnList()
+        if let first = chapters.first,
+           let path = first["archivePath"] as? String, !path.isEmpty,
+           GBEngineBridge.loadScn(atPath: path,
+                                  startLabel: first["target"] as? String ?? "",
+                                  lang: GalBoxSettings.langIndex) {
+            let title = first["title"] as? String ?? ""
+            toast(title.isEmpty ? "载入编译剧本 · 第 1 章" : "载入第 1 章：\(title)")
+            render(GBEngineBridge.currentStep())
+            return
+        }
+
         guard let name = findScript(in: files),
               let data = GBEngineBridge.data(forFile: name),
               let text = decodeScript(data), !text.isEmpty else {

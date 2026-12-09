@@ -1021,7 +1021,13 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         let item = items[indexPath.row]
         switch item.source {
         case .path(let path):
-            let vc = GameViewController(packagePath: path, title: item.title)
+            // 真运行：打开包 → 执行包自己的 startup.tjs → 由游戏自己的
+            // MainWindow / MessageLayer 建窗口、排版、出字，宿主只负责把
+            // 场景图画上屏、把触摸换成点击。GameViewController 的“子集解析”
+            // 留在长按菜单里当调试用，不再是从列表点进去的默认行为。
+            let vc = VisualSceneViewController()
+            vc.playsKAG = true
+            vc.packagePath = path
             navigationController?.pushViewController(vc, animated: true)
         case .bookmark(let id):
             guard let p = PackageBookmarks.shared.all.first(where: { $0.id == id }),
@@ -1052,7 +1058,10 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
                 DispatchQueue.main.async {
                     self.dismissOverlay()
                     if readable {
-                        let vc = GameViewController(packagePath: url.path, title: item.title)
+                        let vc = VisualSceneViewController()
+                        vc.playsKAG = true
+                        vc.packagePath = url.path
+                        vc.title = item.title
                         self.navigationController?.pushViewController(vc, animated: true)
                     } else {
                         url.stopAccessingSecurityScopedResource()

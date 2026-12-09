@@ -15,12 +15,19 @@ final class VisualSceneViewController: UIViewController {
     /// 而没有 macOS runner 时新 Swift 文件无法本地编译验证 —— 少一处登记就少一次翻车。
     var playsKAG: Bool = false
 
+    /// 真跑模式要打开的游戏包（.xp3 / 目录）。空串表示沿用上一次打开的包
+    /// （场景图预览页的老用法）。
+    var packagePath: String = ""
+
     private let sceneView = VisualSceneView()
     private let status = UILabel()
 
     // M38：自动模式。引擎侧按 1.2 秒闸门决定「这一拍要不要真的推进」，
     // 这里只负责按帧喂 —— 不点屏幕也能往下走，但绝不冒充玩家点击。
     private var autoTimer: Timer?
+    /// 真跑模式的画面刷新（只重画，不推进）。
+    private var refreshTimer: Timer?
+    private var refreshBusy = false
     private var autoOn = false
     private var autoBusy = false
     // M74：最近一次运行期失败的完整正文。status 只有一行、12pt 灰字，
@@ -60,7 +67,9 @@ final class VisualSceneViewController: UIViewController {
             UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(dismissSelf))
         ]
         if playsKAG {
-            title = "KAG 真跑"
+            // 从列表点进来时 title 就是游戏名，别用调试页的名字盖掉它。
+            let incoming = title ?? ""
+            title = incoming.isEmpty ? "运行游戏" : incoming
             navigationItem.rightBarButtonItems = [
                 UIBarButtonItem(title: "自动", style: .plain,
                                 target: self, action: #selector(onAutoToggle)),
@@ -70,7 +79,31 @@ final class VisualSceneViewController: UIViewController {
             let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap))
             sceneView.addGestureRecognizer(tap)
             sceneView.isUserInteractionEnabled = true
-            startKAG()
+            if packagePath.isEmpty {
+                startKAG()
+            } else {
+                // 先打开包，再执行包自己的 startup.tjs —— 顺序错了引擎会读
+                // 上一次的包（或什么都没有），启动链在第一句就断。
+                let path = packagePath
+                let title = self.title
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let opened = GBEngineBridge.openPackage(atPath: path)
+                    let err = opened ? "" : GBEngineBridge.lastError()
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if !opened {
+                            self.showFailure("游戏包打不开", detail: err, prefix: "打开")
+                            return
+                        }
+                        self.title = title
+                        self.startKAG()
+                    }
+                }
+            }
+            // 引擎自己会做换场/淡入淡出，画面靠定时快照刷新；点击只负责推进。
+            refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
+                self?.refreshFrame()
+            }
         } else {
             loadDemo()
         }
@@ -105,6 +138,34 @@ final class VisualSceneViewController: UIViewController {
                 }
             }
         }
+    }
+
+    /// 只重画不推进：引擎的过渡、光标闪烁都在自己的 tick 里变，画面得跟上。
+    private func refreshFrame() {
+        guard refreshBusy == false else { return }
+        refreshBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let snapshot = GBEngineBridge.visualSnapshotJSON()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshBusy = false
+                guard let scene = snapshot.flatMap(VisualScene.decode) else { return }
+                let count = self.sceneView.load(scene)
+                if count > 0, self.status.text?.hasPrefix("⚠") != true {
+                    self.status.text = "运行中 · \(count) 层 · 点画面继续"
+                }
+            }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        autoTimer?.invalidate()
+        autoTimer = nil
+        autoOn = false
+        GBEngineBridge.tjs2SetRetainEngine(false)
     }
 
     @objc private func onAutoToggle() {

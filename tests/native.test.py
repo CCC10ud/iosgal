@@ -3458,8 +3458,8 @@ ok(all(k in _settings_swift for k in ("GalBoxTypeSpeed", "GalBoxFontSize",
 ok("UserDefaults.standard.double(forKey: GalBoxSettings.autoDelay)" in _gvc and
    "forKey: GalBoxSettings.fontSize" in _gvc and
    "forKey: GalBoxSettings.volume" in _gvc and
-   _gvc.count("GalBoxSettings.langIndex") == 2,
-   "设置：字号/音量/AUTO 间隔即时生效，语言在两条载入路径上都读同一键")
+   _gvc.count("GalBoxSettings.langIndex") == 3,
+   "设置：字号/音量/AUTO 间隔即时生效，语言在三条载入路径（编译剧本 / .ks / 章节跳转）上都读同一键")
 ok("buildFloatingButtons" in _gvc and "#selector(onSettings)" in _gvc and
    "#selector(onCGGallery)" in _gvc,
    "外装：设置与 CG 从悬浮按钮进入，9 个按钮的工具栏不再挤")

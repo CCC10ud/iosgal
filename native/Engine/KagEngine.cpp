@@ -313,6 +313,15 @@ KagScript parseKag(const std::string& text) {
             continue;
         }
         if (s.empty() || s[0] == ';') continue;
+        // KAG 的命令行标签：`@bg storage=...`、`@if exp="..."`、`@loadplugin ...`。
+        // 旧实现只认行内 `[...]`，于是整行（连 @ 一起）被当旁白上屏 —— 真机
+        // 截图里旁白就是 `@loadplugin module=extrans.dll cond=...`。这里把
+        // `@` 行等价改写成行内标签，再走同一套扫描；带 `]` 的行（如
+        // `@eval exp="a[0]"`）只当命令丢弃，不让它污染正文。
+        if (s[0] == '@') {
+            if (s.find(']') != std::string::npos) { flush(); continue; }
+            s = "[" + s.substr(1) + "]";
+        }
         if (s[0] == '*') {
             flush();
             KagNode n;
@@ -485,14 +494,13 @@ KagScript parseKag(const std::string& text) {
                 continue;
             }
 
-            // Unknown tag: keep as text-ish but warn (handled as Unknown at runtime).
+            // 未支持的标签**不能**当正文（旧写法会把 `[linemode]`、
+            // `[emb exp=...]`、`[syshook]` 这些引擎命令原样混进对白，
+            // 真机上的“乱码”就是这些命令行本身）。KAG 里未知标签是错误，
+            // 但显示原文比不显示更糟：只记警告，正文跳过。
             if (linkMode) linkText.append("[").append(body).append("]");
-            else {
-                if (cur.empty() || cur.back().type != RunType::Text)
-                    cur.push_back({RunType::Text, std::string()});
-                cur.back().text.append("[").append(body).append("]");
-            }
             out.warnings.push_back("第 " + std::to_string(lineNo) + " 行未支持标签: " + tag);
+            continue;
         }
         if (linkMode)
             out.warnings.push_back("第 " + std::to_string(lineNo) + " 行 [link] 没有闭合 [endlink]");
