@@ -103,6 +103,9 @@ final class VisualSceneView: UIView {
         var detail = "\(built) 层"
         if scene.droppedOps > 0 { detail += " · 丢弃指令 \(scene.droppedOps)" }
         hint.text = detail
+        // 真运行时不把「N 层」这行字压在游戏画面上；只有拿不到场景数据时
+        // 才用它说明原因（空场景的诊断比干净画面重要）。
+        hint.isHidden = built > 0
         setNeedsLayout()
         return built
     }

@@ -20,6 +20,9 @@ final class VisualSceneViewController: UIViewController {
     var packagePath: String = ""
 
     private let sceneView = VisualSceneView()
+    /// 引擎自己混音（BGM / 语音 / SE），这里只负责把 PCM 拉到扬声器。
+    /// 真跑页以前完全没有音频对象 —— 屏幕上出字、耳朵里没声音。
+    private let audioOut = GameAudioOutput()
     private let status = UILabel()
 
     // M38：自动模式。引擎侧按 1.2 秒闸门决定「这一拍要不要真的推进」，
@@ -79,6 +82,8 @@ final class VisualSceneViewController: UIViewController {
             let tap = UITapGestureRecognizer(target: self, action: #selector(onPlayTap(_:)))
             sceneView.addGestureRecognizer(tap)
             sceneView.isUserInteractionEnabled = true
+            audioOut.start()
+            if let err = audioOut.lastError { toastLine(err) }
             if packagePath.isEmpty {
                 startKAG()
             } else {
@@ -137,7 +142,7 @@ final class VisualSceneViewController: UIViewController {
                     guard let self else { return }
                     if let scene = snapshot.flatMap(VisualScene.decode) {
                         let count = self.sceneView.load(scene)
-                        self.status.text = "运行中 · \(count) 层 · 点画面继续"
+                        self.status.isHidden = true
                     }
                 }
                 return
@@ -169,14 +174,22 @@ final class VisualSceneViewController: UIViewController {
                 guard let scene = snapshot.flatMap(VisualScene.decode) else { return }
                 let count = self.sceneView.load(scene)
                 if count > 0, self.status.text?.hasPrefix("⚠") != true {
-                    self.status.text = "运行中 · \(count) 层 · 点画面继续"
+                    self.status.isHidden = true
                 }
             }
         }
     }
 
+    /// 状态栏那行字的临时提示（音频起不来时用，不遮挡画面）。
+    private func toastLine(_ text: String) {
+        status.isHidden = false
+        status.textColor = UIColor(red: 1, green: 0.72, blue: 0.35, alpha: 1)
+        status.text = "⚠︎ " + text
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        audioOut.stop()
         refreshTimer?.invalidate()
         refreshTimer = nil
         autoTimer?.invalidate()

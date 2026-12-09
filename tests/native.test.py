@@ -3428,6 +3428,12 @@ ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift
    "recentLog" in _lib_swift,
    "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")
 _vsc_swift = read("ios-native/GalBoxNative/VisualSceneViewController.swift")
+ok("hint.isHidden = built > 0" in read("ios-native/GalBoxNative/VisualSceneView.swift") and
+   "self.status.isHidden = true" in _vsc_swift,
+   "真运行：成功出画面时不把「N 层」和状态行压在游戏上（只有报错才露出来）")
+ok("private let audioOut = GameAudioOutput()" in _vsc_swift and
+   "audioOut.start()" in _vsc_swift and "audioOut.stop()" in _vsc_swift,
+   "真运行：真跑页自带音频输出（引擎混音 → AVAudioEngine，BGM/语音/SE 才有声）")
 ok("tjs2TapAtX:(double)x y:(double)y" in _bridge_h and
    "GalBoxTJS2TapAt(x, y)" in _bridge_mm,
    "真运行·触屏：桥接暴露带坐标的点击（先让引擎自己命中，再推进）")
