@@ -87,6 +87,9 @@ int  GalBoxTJS2IgnoreGameSystem(void);
    false = 骨架优先（启动器兼容口径）。 */
 void GalBoxTJS2SetGameSystemFirst(int v);
 
+/* M194c：带坐标的一次点击（舞台坐标）。返回 1 = 已把点击喂进引擎。 */
+int  GalBoxTJS2TapAt(double x, double y);
+
 /* M53：per-game 隔离的目录 key（存档/已读/设置各自独立）。 */
 void GalBoxTJS2SetGameKey(const char *key);
 const char *GalBoxTJS2GameKey(void);

@@ -3434,6 +3434,8 @@ ok("hint.isHidden = built > 0" in read("ios-native/GalBoxNative/VisualSceneView.
 ok("private let audioOut = GameAudioOutput()" in _vsc_swift and
    "audioOut.start()" in _vsc_swift and "audioOut.stop()" in _vsc_swift,
    "真运行：真跑页自带音频输出（引擎混音 → AVAudioEngine，BGM/语音/SE 才有声）")
+ok("int  GalBoxTJS2TapAt(double x, double y);" in read("native/Host/HostBridge.h"),
+   "真运行·触屏：TapAt 进了 HostBridge.h —— iOS 侧直接引用的是它，缺声明就是真机编译红")
 ok("tjs2TapAtX:(double)x y:(double)y" in _bridge_h and
    "GalBoxTJS2TapAt(x, y)" in _bridge_mm,
    "真运行·触屏：桥接暴露带坐标的点击（先让引擎自己命中，再推进）")
