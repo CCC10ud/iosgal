@@ -632,7 +632,8 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             message: "1. 如果已经进到游戏目录里，先点左上角返回上一级；\n"
                    + "2. 单点文件夹本身（变蓝＝已选中），再点右上「打开」。\n"
                    + "在目录**里面**点「打开」不会有反应，因为那时没有选中任何文件夹。\n\n"
-                   + "嫌麻烦就选「.xp3 文件」那条路：挑 data.xp3 也会正常导入。",
+                   + "点「打开」后系统会先把整包拷进 App（这一段由系统画进度条），"
+                   + "拷完 App 里会立刻出现条目。",
             preferredStyle: .alert)
         tips.addAction(UIAlertAction(title: "知道了", style: .default) { [weak self] _ in
             self?.showSystemPicker(folders: folders)
@@ -641,9 +642,15 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     }
 
     private func showSystemPicker(folders: Bool) {
+        // asCopy: true 不是「我们想多拷一份」，而是**唯一能拿到交付的模式**：
+        // asCopy: false（原地打开）要求来源支持 in-place，而游戏目录常常在别的
+        // App 的容器里（百度网盘 HD / 其它模拟器），系统会直接判失败并回调
+        // documentPickerWasCancelled —— 真机日志里连续 5 次都是 cancelled、一次
+        // didPick 都没有，就是这个原因。改成 true 后由系统负责把东西拷进临时区
+        // （它自己画进度），我们再同卷 move 到 Documents，几乎不花时间。
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: folders ? [.folder] : [.item],
-            asCopy: false)
+            asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = self
         Self.log("present picker folders=\(folders)")
@@ -694,82 +701,109 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
         let hud = ImportHUD()
         let token = ImportCancelToken()
-        hud.update(fraction: 0, caption: "正在登记…", detail: "只记访问书签、不读文件内容，秒进列表")
-        Self.log("pick n=\(picked.count) build=\(Self.buildTag)")
+        hud.update(fraction: 0, caption: "正在接收…",
+                   detail: "系统已经把选定内容拷到临时区，这里只做一次同卷移动")
         addOverlay(hud, cancel: token)
+
+        let fm = FileManager.default
+        let docs = documentsURL()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            let fm = FileManager.default
-            var linked: [LinkedPackage] = []
-            var toCopy: [URL] = []
+            var imported: [String] = []
+            var failure: String?
+            var receivedBytes: Int64 = 0
+            var totalBytes: Int64 = 0
 
-            // 关键：这里**不读文件内容**。网盘/云端占位文件的 open() 会无限期阻塞，
-            // 之前就是在「添加」这一步探 XP3 头，把 HUD 卡在 0%。现在只建书签，
-            // 能不能真读，等用户点开游戏时再判（那时有明确的「拷贝进 App」选项）。
+            // 先量一遍总量（只是元数据，快；真读不出来也有超时兜底）
             for url in picked {
-                let scoped = url.startAccessingSecurityScopedResource()
                 var isDir: ObjCBool = false
                 fm.fileExists(atPath: url.path, isDirectory: &isDir)
-                DispatchQueue.main.async {
-                    hud.update(fraction: 0, caption: "正在登记 \(url.lastPathComponent)…",
-                               detail: "只存访问授权，不读内容")
-                }
-                // 选了 data.xp3 这类文件时，把**它的上级目录**当游戏根登记：
-                // 目录才能让内核 openDir 同时吃到 patch.xp3 这个补丁层。
-                var root = url
-                var rootIsFolder = isDir.boolValue
-                if !rootIsFolder, url.pathExtension.lowercased() == "xp3" {
-                    let parent = url.deletingLastPathComponent()
-                    if let b = PackageBookmarks.shared.makeBookmark(parent), !b.isEmpty {
-                        root = parent
-                        rootIsFolder = true
-                        Self.log("promote \(url.lastPathComponent) -> 父目录书签")
+                let size = (Timed.run(20) {
+                    isDir.boolValue
+                        ? FileImport.plan(for: url, isDirectory: true).bytes
+                        : Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                }) ?? 0
+                totalBytes += size
+            }
+
+            for (idx, url) in picked.enumerated() {
+                if token.isCancelled { failure = "已取消"; break }
+                var isDir: ObjCBool = false
+                fm.fileExists(atPath: url.path, isDirectory: &isDir)
+                let stem = url.lastPathComponent
+                let dest = docs.appendingPathComponent(stem, isDirectory: isDir.boolValue)
+                let itemBytes = (Timed.run(20) {
+                    isDir.boolValue
+                        ? FileImport.plan(for: url, isDirectory: true).bytes
+                        : Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                }) ?? 0
+                Self.log("receive \(stem) isDir=\(isDir.boolValue) bytes=\(itemBytes)")
+
+                do {
+                    try? fm.removeItem(at: dest)
+                    let base = receivedBytes
+                    do {
+                        // 同卷 move 是瞬时完成，不产生第二次拷贝
+                        try fm.moveItem(at: url, to: dest)
+                        receivedBytes = base + itemBytes
+                        DispatchQueue.main.async {
+                            hud.update(fraction: totalBytes > 0
+                                       ? Double(receivedBytes) / Double(totalBytes) : 1,
+                                       caption: "已接收 \(stem)",
+                                       detail: "\(FileImport.humanBytes(receivedBytes)) / \(FileImport.humanBytes(totalBytes))")
+                        }
+                    } catch {
+                        // 跨卷或 provider 不支持 move：退回分块拷贝（带字节进度）
+                        Self.log("move failed -> copy \(stem)")
+                        var lastEmit: CFAbsoluteTime = 0
+                        let onBytes: (Int64, String) -> Void = { done, file in
+                            let now = CFAbsoluteTimeGetCurrent()
+                            guard now - lastEmit > 0.1 || done == itemBytes else { return }
+                            lastEmit = now
+                            receivedBytes = base + done
+                            let fraction = totalBytes > 0
+                                ? min(0.999, Double(receivedBytes) / Double(totalBytes))
+                                : (Double(idx) + Double(done) / Double(max(itemBytes, 1)) / Double(picked.count))
+                            DispatchQueue.main.async {
+                                hud.update(fraction: fraction, caption: "导入 \(stem)",
+                                           detail: "\(FileImport.humanBytes(receivedBytes)) / \(FileImport.humanBytes(totalBytes))\n\(file)")
+                            }
+                        }
+                        if isDir.boolValue {
+                            try FileImport.copyTree(url, toDir: dest, token: token, onBytes: onBytes)
+                        } else {
+                            try FileImport.copyFile(url, to: dest, token: token, onBytes: onBytes)
+                        }
+                        receivedBytes = base + itemBytes
                     }
-                }
-                let t0 = CFAbsoluteTimeGetCurrent()
-                let bookmark = PackageBookmarks.shared.makeBookmark(root)
-                Self.log("link \(root.lastPathComponent) isDir=\(rootIsFolder) picked=\(url.lastPathComponent) bookmark=\(bookmark != nil) ms=\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))")
-                if let bookmark = bookmark {
-                    linked.append(LinkedPackage(id: UUID().uuidString,
-                                                name: root.lastPathComponent,
-                                                bookmark: bookmark,
-                                                engine: "kirikiri",
-                                                isFolder: rootIsFolder,
-                                                addedAt: Date()))
-                    // 故意不 stopAccessing：原地读取整个游戏期间都要这次授权
-                } else {
-                    if scoped { url.stopAccessingSecurityScopedResource() }
-                    toCopy.append(url)
+                    imported.append(stem)
+                    Self.log("received ok \(stem)")
+                } catch ImportError.cancelled {
+                    failure = "已取消"
+                    break
+                } catch {
+                    failure = error.localizedDescription
+                    Self.log("receive fail \(stem) err=\(error.localizedDescription)")
+                    break
                 }
             }
 
             DispatchQueue.main.async {
-                for p in linked { PackageBookmarks.shared.add(p) }
                 self.dismissOverlay()
                 self.reload()
-                Self.log("added linked=\(linked.count) toCopy=\(toCopy.count)")
-            }
-
-            if toCopy.isEmpty {
-                DispatchQueue.main.async {
-                    let names = picked.map { $0.lastPathComponent }.joined(separator: "、")
-                    self.showMessage("已添加",
-                                     "\(names)\n只记了路径，没拷贝文件。点开就能玩；"
-                                     + "如果它其实在网盘里读不到，会提示你拷进 App。")
+                Self.log("receive done imported=\(imported.count) failure=\(failure ?? "-") bytes=\(receivedBytes)")
+                if let failure = failure {
+                    self.showMessage("导入中断", failure)
+                } else if imported.isEmpty {
+                    self.showMessage("导入", "没有收到可导入的内容。")
+                } else {
+                    let names = imported.map { n -> String in
+                        let path = docs.appendingPathComponent(n).path
+                        return "\(n)（\(Self.engineNames[GBEngineBridge.detectEngine(atPath: path)] ?? "未识别")）"
+                    }
+                    self.showMessage("已导入", names.joined(separator: "、"))
                 }
-                return
-            }
-
-            // 连访问书签都拿不到（不是「读不到内容」，是「连授权都拿不到」）才拷贝
-            DispatchQueue.main.async {
-                let copyHud = ImportHUD()
-                let copyToken = ImportCancelToken()
-                copyHud.update(fraction: 0, caption: "需要拷贝…",
-                               detail: "这个位置拿不到长期访问授权，只能拷进 App")
-                self.addOverlay(copyHud, cancel: copyToken)
-                self.runCopy(toCopy, hud: copyHud, token: copyToken,
-                             linkedCount: linked.count, slowProvider: true)
             }
         }
     }

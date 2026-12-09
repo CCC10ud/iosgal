@@ -3427,6 +3427,10 @@ ok("forOpeningContentTypes: folders ? [.folder] : [.item]" in _lib_swift and
 ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift and
    "recentLog" in _lib_swift,
    "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")
+ok("asCopy: true" in _lib_swift and "fm.moveItem(at: url, to: dest)" in _lib_swift and
+   "didPick n=" in _lib_swift,
+   "导入：选择器改 asCopy:true（原地打开在别的 App 容器里会被系统判失败并 cancelled），"
+   "拿到的临时副本同卷 move 进 Documents")
 ok("showSystemPicker" in _lib_swift and "选文件夹的两个关键动作" in _lib_swift,
    "添加：弹系统选择器之前先讲清「返回上一级 → 单点选中文件夹 → 再点打开」")
 ok("tap add build=" in _lib_swift and "present picker folders=" in _lib_swift and
