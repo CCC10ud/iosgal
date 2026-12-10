@@ -304,6 +304,10 @@ class Layer
 	// restore() 的 setImageSize(dic.imageWidth, dic.imageHeight)，之后
 	// width/height 就算出 NaN 级污染，且不会报错（静默错）。
 	var imageWidth = 0;
+	// M195：记住本层当前图像的来源 storage，assignImages 要用它把同一张图
+	// 复制到目标层（官方 assignImages 是共享图像面，我们没有共享内存，
+	// 用「按同一 storage 再解一次」等价实现）。
+	var __imageStorage = "";
 	// M3e：真图像记账（loadImages 现在真的解码并 setImageSize）
 	var __imageLoads = 0;
 	var __imageFails = 0;
@@ -688,6 +692,7 @@ class Layer
 			if(okv == 1)
 			{
 				__imageLoads++;
+				__imageStorage = st;
 				setImageSize(GalBoxVisual.imageWidth(_gid), GalBoxVisual.imageHeight(_gid));
 				// M3g：图层框还没尺寸时按图幅撑开。官方 base 层在
 				// MainWindow 启动时已被 setImageSize(scWidth,scHeight) 撑满，
@@ -707,7 +712,26 @@ class Layer
 		return -1;
 	}
 
-	function assignImages(src) {}
+	// M195：官方 Layer.assignImages(src) 把 src 的图像面赋给本层，并把
+	// 本层的图像尺寸/层尺寸对齐到该图。骨架以前是空函数 ⇒ 触屏箭头、
+	// 遮罩、点击光标这些「先 loadImages 再 assignImages 到别的层」的层
+	// 永远 0×0，快照里 picturedInWindow 恒为 0，画面全黑。
+	function assignImages(src)
+	{
+		if(src === void) return;
+		var st = "";
+		try { st = "" + src.__imageStorage; } catch(eAS) { st = ""; }
+		if(st != "" && st != "undefined" && st != "void") { loadImages(st); return; }
+		try
+		{
+			if(src.imageWidth > 0 && src.imageHeight > 0)
+			{
+				setImageSize(src.imageWidth, src.imageHeight);
+				if(width <= 0 || height <= 0) setSizeToImageSize();
+			}
+		}
+		catch(eAS2) {}
+	}
 
 	function setPos(l, t, w, h)
 	{
@@ -940,7 +964,18 @@ class Window
 	var width = 640;
 	var height = 480;
 	var layer;
-	var primaryLayer;
+	// M195：真包 MainWindow.tjs 的 primaryLayer getter 字节码是
+	//   global -> gpd "Window" -> gpds "primaryLayer" -> chgthis this -> getp
+	// 也就是「在**类对象**上按 IGNOREPROP 取成员，再换 objthis 解引用」。
+	// 只有把 primaryLayer 声明成 property（有 getter/setter 的属性上下文），
+	// 类对象上才有可被 `*` 执行的属性体；写成 `var` 时取到的是普通值，
+	// `*` 直接 TJS_E_INVALIDTYPE，整条 react/AfterInit 链就断在这里。
+	var _primaryLayer;
+	property primaryLayer
+	{
+		getter() { return _primaryLayer; }
+		setter(v) { _primaryLayer = v; }
+	}
 	var children = [];
 	var parent;
 	var menu;

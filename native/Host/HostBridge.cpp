@@ -476,6 +476,10 @@ void ClearEngineScopedDiagnostics() {
 }
 
 void PushDebugLine(const std::string &line, bool notice) {
+    // 自验开关：把脚本自己的 Debug.notice / System.inform 直接回显到 stderr。
+    // 真运行排障时，这是唯一能看见「游戏脚本自己怎么说」的通道。
+    if (std::getenv("GALBOX_DEBUG_ECHO"))
+        std::fprintf(stderr, "[dbg] %s\n", line.c_str());
     if (notice) ++gDbg.noticeCalls;
     else ++gDbg.messageCalls;
     gDbg.last = line;
@@ -757,6 +761,9 @@ public:
 // _syncVisual 会写 window.names），两者不冲突。
 static void MaybePatchUiBase() {
     static bool applied = false;
+    // M195：包里真有 uipsd/*.pimg 时，游戏自己的 UILoader 会建出真 names。
+    // 这时再盖一层「不可见空层」替身反而把真 UI 顶掉。自验用开关关掉它。
+    if (std::getenv("GALBOX_NO_UI_PATCH")) { applied = true; return; }
     if (applied || !gActiveEngine) return;
     static const char *kPatch =
         "global.__gbUiTryPatch = function () {\n"
@@ -5148,33 +5155,137 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 // 不存在，于是 UILoader 直接 member-not-found，把 main/custom
                 // 那条「真正开始游戏」的链断掉。
                 "try { global.__gbCSV = void; global.__gbCSV_i = 0; } catch(e) {}\n"
-                "try { if(typeof global.CSVParser == \"undefined\") {"
-                " global.CSVParser = function() {"
-                "  this.initStorage = function(p) {"
-                "   global.__gbCSV = []; global.__gbCSV_i = 0;"
-                "   try {"
-                "    var t = Storages.readText(p);"
-                "    if(t !== void) global.__gbCSV = (t + \"\").split(\"\\n\");"
-                "   } catch(e) {}"
-                "  };"
-                "  this.getNextLine = function() {"
-                "   if(global.__gbCSV === void) return void;"
-                "   if(global.__gbCSV_i >= global.__gbCSV.count) return void;"
-                "   return global.__gbCSV[global.__gbCSV_i++];"
-                "  };"
-                " }; } } catch(e) {}\n"
+                // M195：必须是 **class**，不能是 function。TJS2 的 `new`
+                // 只接受类；对函数对象做 VM_NEW 直接 TJS_E_INVALIDTYPE
+                // （自验实测 UILoader.loadConfigFile 就死在 `new CSVParser()`）。
+                // M195：getNextLine 必须返回**字段数组**，不是整行字符串。
+                // 真包 UILoader 拿到行之后直接取 line[0]/line[1]/... 当
+                // type/name/x/y/w/h 用；回字符串时 line[0] 是单个字符，
+                // 于是 uiloadParse 出来的 UI 是空的，uiloadGetRect 全 void，
+                // yuzu_touchui.tjs:73 的 `with(arrowRect) .ox += .w` 就炸
+                // 「(void) to Object」，整条 react/AfterInit 链断在这里。
+                "global.__gbSplitCSV = function(s) {\n"
+                " var out = [], cur = \"\", q = false, i = 0, n = s.length;\n"
+                " while(i < n) {\n"
+                "  var c = s.substr(i, 1);\n"
+                "  if(q) {\n"
+                "   if(c == \"\\\"\") {\n"
+                "    if(i + 1 < n && s.substr(i + 1, 1) == \"\\\"\") { cur += \"\\\"\"; i += 2; continue; }\n"
+                "    q = false; i++; continue;\n"
+                "   }\n"
+                "   cur += c; i++; continue;\n"
+                "  }\n"
+                "  if(c == \"\\\"\") { q = true; i++; continue; }\n"
+                "  if(c == \",\") { out.push(cur); cur = \"\"; i++; continue; }\n"
+                "  cur += c; i++;\n"
+                " }\n"
+                " out.push(cur);\n"
+                " return out;\n"
+                "};\n"
+                "class GbCSVParser {\n"
+                " function GbCSVParser() { this.lines = void; this.i = 0; this.currentLineNumber = 0; }\n"
+                " function initStorage(p) {\n"
+                "  this.lines = []; this.i = 0; this.currentLineNumber = 0;\n"
+                "  try {\n"
+                "   var t = Storages.readText(p);\n"
+                "   if(t === void) return;\n"
+                "   var raw = (t + \"\").split(\"\\n\");\n"
+                "   for(var k = 0; k < raw.count; k++) {\n"
+                "    var ln = raw[k];\n"
+                "    if(ln.length > 0 && ln.substr(ln.length - 1, 1) == \"\\r\")\n"
+                "     ln = ln.substr(0, ln.length - 1);\n"
+                "    this.lines.push(ln);\n"
+                "   }\n"
+                "  } catch(e) {}\n"
+                " }\n"
+                // M195：真包 system/UILoader.tjs 里 `class UIListParser extends
+                // CSVParser`，它只重写 doLine(fields)，**读文件与切行全在基类**。
+                // 基类少了 parseStorage，UIListParser.parseStorage 里那句
+                // `CSVParser.parseStorage(...)` 就被 missing 吞掉，一行都不喂，
+                // 于是所有 UI（touchuibar/dialog/window/title）解析结果为空。
+                " function parseStorage(p) {\n"
+                "  this.currentLineNumber = 0;\n"
+                "  var t = Storages.readText(p);\n"
+                "  if(t === void) return;\n"
+                "  var raw = (t + \"\").split(\"\\n\");\n"
+                "  for(var k = 0; k < raw.count; k++) {\n"
+                "   var ln = raw[k];\n"
+                "   if(ln.length > 0 && ln.substr(ln.length - 1, 1) == \"\\r\")\n"
+                "    ln = ln.substr(0, ln.length - 1);\n"
+                "   this.currentLineNumber = k + 1;\n"
+                "   if(ln == \"\") continue;\n"
+                "   this.doLine(global.__gbSplitCSV(ln));\n"
+                "  }\n"
+                " }\n"
+                " function doLine(fields) { }\n"                " function getNextLine() {\n"
+                "  if(this.lines === void) return void;\n"
+                "  while(this.i < this.lines.count) {\n"
+                "   var ln = this.lines[this.i++];\n"
+                "   this.currentLineNumber = this.i;\n"
+                "   if(ln == \"\") continue;\n"
+                "   return global.__gbSplitCSV(ln);\n"
+                "  }\n"
+                "  return void;\n"
+                " }\n"
+                "}\n"
+                "try { if(typeof global.CSVParser == \"undefined\")"
+                " global.CSVParser = GbCSVParser; } catch(e) {}\n"
 
 
+                // M195：Kirikiri 原生 System 的绘制线程数。真包
+                // main/yuzu_touchui.tjs:294 `System.drawThreadNum != 1`
+                // 缺成员直接抛，触屏 UI 建到一半就断。单线程渲染口径 = 1。
+                "try { System.drawThreadNum = 1; } catch(e) {}\n"
+                "try { System.screenDensity = 1; } catch(e) {}\n"
+                "try { System.displayRotate = 0; } catch(e) {}\n"
                 "try { global.Motion = %[ \"Player\" => %[ \"useD3D\" => 1,"
                 " \"useD3DAdaptor\" => 0, \"contrast\" => 1.0,"
                 " \"setZoom\" => function(v) { return 0; },"
                 " \"getZoom\" => function() { return 1.0; },"
                 " \"setPitch\" => function(v) { return 0; },"
-                " \"setSpeed\" => function(v) { return 0; } ] ]; } catch(e) {}\n");
+                " \"setSpeed\" => function(v) { return 0; } ] ]; } catch(e) {}\n"
+                // M195：motionplayer.dll 还会注册 Motion.ResourceManager（运动
+                // 资源缓存）。真包 system/motion.tjs 的 MotionResourceManager
+                // 构造函数里就是 `new Motion.ResourceManager(prefix, cacheSize)`，
+                // 缺了它 = 对 void 做 VM_NEW，整条 system/Initialize.tjs 在这里
+                // 断掉（自验实测：[callvoid] fn=MotionResourceManager mode=NEW）。
+                // 给一个纯数据替身：缓存不做事，加载/卸载返回成功，动效本身
+                // 不播 —— 与「不做 E-mote」的既定口径一致，但启动链不再断。
+                "class GbMotionResourceManager {\n"
+                " function GbMotionResourceManager(prefix, cacheSize) {\n"
+                "  this.prefix = prefix; this.cacheSize = cacheSize; }\n"
+                " function load(p) { return 0; }\n"
+                " function unload(p) { return 0; }\n"
+                " function addRef(p) { return 0; }\n"
+                " function release(p) { return 0; }\n"
+                " function clearCache() { return 0; }\n"
+                " function getCacheSize() { return 0; }\n"
+                " function setCacheSize(v) { return 0; }\n"
+                " function isLoaded(p) { return false; }\n"
+                "}\n"
+                "try { if(typeof global.Motion.ResourceManager == \"undefined\")"
+                " global.Motion.ResourceManager = GbMotionResourceManager; } catch(e) {}\n");
             try {
-                engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
+                try {
+                    engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);
+                } catch (TJS::eTJS &eCompat) {
+                    std::fprintf(stderr, "[compat-fail] %ls\n",
+                        (const wchar_t*)eCompat.GetMessage().c_str());
+                    throw;
+                } catch (...) {
+                    std::fprintf(stderr, "[compat-fail] (unknown)\n");
+                    throw;
+                }
                 // M128：KAGEX 的 uibase 替身默认关闭（见 GalBoxWindow.tjs 里
                 // __gbUiStubOn 的说明）。排查 UI 链时用 GALBOX_UI_STUB=1 打开。
+                // M195：真运行开关。游戏自己的 Conductor 继承 KAGParser
+                // （Conductor.tjs: `BaseConductorExtendClass = KAGParser`），
+                // loadScenario 只有 __scLoadEnabled/__galboxAutoLoad/兼容模式
+                // 三者之一为真时才真解析。跑真游戏必须打开，否则剧本一行不读。
+                if (std::getenv("GALBOX_AUTOLOAD")) {
+                    engine->ExecScript(TJS_W("global.__galboxAutoLoad = 1;"),
+                                       NULL, NULL, TJS_W("GalBoxAutoLoad"), 0);
+                }
                 if (std::getenv("GALBOX_UI_STUB")) {
                     engine->ExecScript(TJS_W("global.__gbUiStubOn = 1;"), NULL, NULL,
                                        TJS_W("GalBoxUiStubOn"), 0);
@@ -5666,6 +5777,36 @@ extern "C" const char *GalBoxTJS2LastText(void) {
     return DupString(s);
 }
 
+// M195：在**保活引擎**上跑一段脚本（自验/诊断用）。
+// GalBoxTJS2ExecScript 每次都新建引擎，跑完就丢 —— 拿它探真包状态只会
+// 得到「Member "kag" does not exist」。要看游戏自己跑到哪了，必须在
+// 同一个上下文里执行。返回 {"ok":bool,"error":"..."}。
+extern "C" char *GalBoxTJS2EvalRetained(const char *script) {
+    if (!gRetainedEngine)
+        return DupString("{\"ok\":false,\"error\":\"no retained engine\"}");
+    std::wstring w = Utf8ToWide(script ? script : "");
+    try {
+        gRetainedEngine->ExecScript(w.c_str(), NULL, NULL, TJS_W("galbox-eval"), 0);
+    } catch (...) {
+        std::string msg, blk;
+        long long line = -1;
+        try {
+            throw;
+        } catch (const TJS::eTJSScriptException &e) {
+            msg = WideToUtf8(e.GetMessage().c_str());
+            if (e.GetBlockName()) blk = WideToUtf8(e.GetBlockName());
+            line = static_cast<long long>(e.GetSourceLine());
+        } catch (const TJS::eTJS &e) {
+            msg = WideToUtf8(e.GetMessage().c_str());
+        } catch (...) { msg = "unknown exception"; }
+        std::string out = "{\"ok\":false,\"error\":\"" + JsonEscape(msg)
+            + "\",\"block\":\"" + JsonEscape(blk)
+            + "\",\"line\":" + std::to_string(line) + "}";
+        return DupString(out.c_str());
+    }
+    return DupString("{\"ok\":true}");
+}
+
 // M23：带坐标的一次点击。先让 TJS 判「落在哪个按钮上」，再走同一条推进路径
 // —— 触点语义只在 TJS 里定义一次（矩形常量与画按钮时用的同一组）。
 extern "C" int GalBoxTJS2TapAt(double x, double y) {
@@ -5743,12 +5884,47 @@ extern "C" int GalBoxTJS2AutoTick(void) {
     return 1;
 }
 
+// M195：时间泵。真机由 CADisplayLink 每帧驱动；离线自验没有帧循环，
+// 必须显式把「导体运行 + 定时器 + 动作/转场」推若干拍，否则游戏停在
+// `[wt]` / `[wait]` 这类等时间的标签上永远不动（自验实测 scenemode.ks:27）。
+extern "C" int GalBoxTJS2Pump(int beats) {
+    if (!gRetainedEngine) return 0;
+    if (beats <= 0) beats = 1;
+    if (beats > 200000) beats = 200000;
+    std::string src =
+        "var __n = 0;\n"
+        "if((typeof global.kag) != \"undefined\") {\n"
+        " var __max = " + std::to_string(beats) + ";\n"
+        " while(__n < __max) {\n"
+        "  var __moved = 0;\n"
+        "  try { if(kag.conductor.status == kag.conductor.mRun) { kag.conductor.timerCallback(); __moved = 1; } } catch(e) {}\n"
+        "  try { if(kag.timerCallback !== void) { kag.timerCallback(); __moved = 1; } } catch(e) {}\n"
+        "  try { if(kag.actionTimerCallback !== void) { kag.actionTimerCallback(); __moved = 1; } } catch(e) {}\n"
+        "  __n++;\n"
+        "  if(__moved == 0) break;\n"
+        " }\n"
+        "}\n"
+        "global.__galboxPumped = __n;\n";
+    try {
+        std::wstring w = Utf8ToWide(src.c_str());
+        gRetainedEngine->ExecScript(w.c_str(), NULL, NULL, TJS_W("m195-pump"), 0);
+    } catch (...) { CaptureCurrentException(); return 0; }
+    try {
+        tTJSVariant v;
+        gRetainedEngine->EvalExpression(TJS_W("global.__galboxPumped"), &v, NULL,
+                                        TJS_W("m195-pump-r"), 0);
+        return (int)(tjs_int)v;
+    } catch (...) { return 0; }
+}
+
 extern "C" char *GalBoxTJS2AdvanceTap(void) {
     if (!gRetainedEngine) {
         static const char *kNone = "{\"ok\":false,\"reason\":\"no retained engine\"}";
         return DupString(kNone);
     }
     std::string tap;
+    std::string tapErr, tapBlk;
+    long long tapLine = -1;
     try {
         static const char *kTapSnippet =
             "global.__galbox_tap = \"\";\n"
@@ -5908,6 +6084,11 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " }"
             " var st = \"\";\n"
             " try { st = kag.mainConductor.curStorage; } catch(e3) { st = \"?\"; }\n"
+            // M195：这一大段状态串读的全是**骨架**成员（__tagCount /
+            // _titleBtnReady / transCount ...）。真运行用的是游戏自己的
+            // KAGEX，这些成员根本不存在 —— 不裹 try 的话，整拍点击会在
+            // 「拼诊断字符串」这一步抛出去，玩家看到的就是「点了没反应」。
+            " try {\n"
             " global.__galbox_tap = (global.__galbox_tap == \"\" ? \"ok\" : global.__galbox_tap)\n"
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
             "  + \"|tags=\" + kag.mainConductor.__tagCount\n"
@@ -5961,7 +6142,8 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  + \",\" + kag.mainConductor._nxtStorage"
             "  + \"|sb=\" + kag.mainConductor._scnBeginLog"
             "  + \"|nl=\" + kag.mainConductor._nxtLog"
-            "  + \"|dt=\" + kag.mainConductor._dbgTrace"
+            "  + \"|dt=\" + kag.mainConductor._dbgTrace;\n"
+            " } catch(eStat) { global.__galbox_tap = \"ok|stat:\" + eStat.message; }\n"
             "; try { global.__galbox_tap += \"|mc=\" + kag.mainConductor.__macPreloadCount; }"
             " catch(emc) { global.__galbox_tap += \"|mc=?\"; }\n"
             // M129f：正文链 —— chc = 解析器发出的 ch（逐字）标签数，
@@ -6111,10 +6293,33 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
     } catch (...) {
         CaptureCurrentException();
         tap = "tap threw";
+        // 自验：把这一拍真正抛出来的正文带回去，否则「tap threw」四个字
+        // 什么都说明不了（M195）。
+        try {
+            throw;
+        } catch (const TJS::eTJSScriptException &e) {
+            tapErr = WideToUtf8(e.GetMessage().c_str());
+            if (e.GetBlockName()) tapBlk = WideToUtf8(e.GetBlockName());
+            tapLine = static_cast<long long>(e.GetSourceLine());
+        } catch (const TJS::eTJSScriptError &e) {
+            tapErr = WideToUtf8(e.GetMessage().c_str());
+            if (e.GetBlockName()) tapBlk = WideToUtf8(e.GetBlockName());
+            tapLine = static_cast<long long>(e.GetSourceLine());
+        } catch (const TJS::eTJS &e) {
+            tapErr = WideToUtf8(e.GetMessage().c_str());
+        } catch (...) {
+            tapErr = "unknown C++ exception";
+        }
     }
     gLastTapText = tap;
     std::string out = "{\"ok\":true,\"tap\":\"";
     out += JsonEscape(tap.c_str());
+    out += "\"";
+    if (!tapErr.empty()) {
+        out += ",\"tapError\":\"" + JsonEscape(tapErr) + "\"";
+        out += ",\"tapBlock\":\"" + JsonEscape(tapBlk) + "\"";
+        out += ",\"tapLine\":" + std::to_string(tapLine);
+    }
     // M4r：单帧排版上限跟着每拍返回 —— 一整句可能在**一次 tap 内**打完又清掉，
     // 事后取快照只能看到残帧，这里读的是当场累计的峰值。
     out += "\",\"frameTextOps\":" + std::to_string(gMaxFrameTextOps);

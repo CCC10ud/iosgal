@@ -151,7 +151,11 @@ void TJSThrowVariantConvertError(const tTJSVariant & from, tTJSVariantType to)
 		char bb[200]; int bk = 0;
 		if(GalBoxCurBlockName) for(const tjs_char *q = GalBoxCurBlockName; *q && bk < 190; ++q) bb[bk++] = (*q < 128) ? (char)*q : '?';
 		bb[bk] = 0;
-		std::fprintf(stderr, "[cvterr] from=%d to=%d ctx=%s block=%s\n", (int)from.Type(), (int)to, cb, bb);
+		extern const tjs_char *GalBoxLastPropName;
+		char pb[160]; int pk = 0;
+		if(GalBoxLastPropName) for(const tjs_char *q = GalBoxLastPropName; *q && pk < 150; ++q) pb[pk++] = (*q < 128) ? (char)*q : '?';
+		pb[pk] = 0;
+		std::fprintf(stderr, "[cvterr] from=%d to=%d ctx=%s block=%s prop=%s\n", (int)from.Type(), (int)to, cb, bb, pb);
 		void *fr[24]; int n = backtrace(fr, 24);
 		backtrace_symbols_fd(fr, n, 2);
 	}

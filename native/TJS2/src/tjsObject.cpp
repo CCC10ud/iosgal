@@ -72,6 +72,8 @@ private:
 
 namespace TJS
 {
+const tjs_char *GalBoxLastPropName = nullptr;
+
 // tjsInterCodeExec.cpp（M129 诊断）
 const tjs_char **GalBoxCtxRingExtern();
 bool GalBoxInTagExtract();
@@ -1514,6 +1516,15 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
 		return TJS_E_MEMBERNOTFOUND; // member not found
 	}
 
+	// 诊断（GALBOX_VOIDCALL）：成员存在但值是 void，却被当函数调用。
+	// 宽松成员读法会把骨架缺口变成 void，真正的断点就藏在这一步之后的
+	// 「Cannot convert ((void) to Object)」里 —— 这里把名字打出来。
+	if(std::getenv("GALBOX_VOIDCALL") && GetValue(data).Type() == tvtVoid)
+	{
+		std::fprintf(stderr, "[voidcall] member=%ls ctx=%ls\n",
+			(const wchar_t*)(membername ? membername : L"(null)"),
+			GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+	}
 	return TJSDefaultFuncCall(flag, GetValue(data), result, numparams, param, objthis);
 }
 //---------------------------------------------------------------------------
@@ -1566,6 +1577,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 	tTJSVariant *result,
 	iTJSDispatch2 *objthis)
 {
+	// 诊断：记住最近一次属性读的名字，getter 里抛错时才说得出是谁。
+	GalBoxLastPropName = membername;
 	if(RebuildHashMagic != TJSGlobalRebuildHashMagic)
 	{
 		RebuildHash();

@@ -11,6 +11,9 @@
 
 #include <cstring>
 #include <cstdio>
+#include <set>
+#include <string>
+#include <cstring>
 #include "tjsCommHead.h"
 #include <vector>
 
@@ -32,6 +35,8 @@
 
 namespace TJS
 {
+extern const tjs_char *GalBoxLastPropName;
+
 // M97：兼容模式开关，见 tTJSInterCodeContext::PropGet 里的说明。
 bool GalBoxLenientClassPropGet = false;
 // 诊断：最近进入 ExecuteCode 的上下文名（不做栈式恢复，只需就近那个）。
@@ -40,6 +45,8 @@ const tjs_char *GalBoxCurCtx = NULL;
 // 而那里拿不到引擎指针（没有全局的 TJSGetEngine），所以在这里存一份。
 tTJS *GalBoxEngine = NULL;
 const tjs_char *GalBoxCurBlockName = NULL;
+static const tjs_int32 *GalBoxGetPCode = NULL;
+static tTJSInterCodeContext *GalBoxGetPThis = NULL;
 // M129：上下文栈（只给诊断用）。取成员失败时打一条 [stack]，能直接看出
 // 「是谁在读这个成员」—— KAGEX 的 getEnvObject 读 `.class` 就靠它定位。
 const tjs_char *GalBoxCtxRing[64] = {0};
@@ -1151,6 +1158,51 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 	tjs_int32 *codesave;
 	GalBoxCurCtx = Name;
 	GalBoxCurBlockName = Block ? Block->GetName() : NULL;
+	{
+		// GALBOX_DISASM=<函数名子串>：第一次进入该函数上下文时把它的字节码
+		// 反汇编到 stderr。真包大量 .tjs 是 TJS2100 字节码，没有源码时这是
+		// 唯一能看清游戏自己在做什么的通道。
+		static const char *disWant = std::getenv("GALBOX_DISASM");
+		static const char *disBlock = std::getenv("GALBOX_DISASM_BLOCK");
+		static std::set<std::string> disDone;
+		if(disBlock && GalBoxCurBlockName) {
+			char bb[256]; int k2 = 0;
+			for(const tjs_char *q = GalBoxCurBlockName; *q && k2 < 250; ++q)
+				bb[k2++] = (*q < 128) ? (char)*q : '?';
+			bb[k2] = 0;
+			char nb2[256]; int k3 = 0;
+			if(Name) for(const tjs_char *q = Name; *q && k3 < 250; ++q)
+				nb2[k3++] = (*q < 128) ? (char)*q : '?';
+			nb2[k3] = 0;
+			std::string key = std::string(bb) + "|" + nb2;
+			if(std::strstr(bb, disBlock) && disDone.insert(key).second) {
+				std::fprintf(stderr, "[disasm] === %s @ %s ===\n", nb2, bb);
+				try {
+					Disassemble([](const tjs_char *m, void *){
+						std::fprintf(stderr, "[dis] %ls\n", (const wchar_t*)m);
+					}, NULL, 0, 0x7fffffff);
+				} catch(...) {}
+			}
+		}
+		if(disWant && Name) {
+			char nb[256]; int k = 0;
+			for(const tjs_char *q = Name; *q && k < 250; ++q) nb[k++] = (*q < 128) ? (char)*q : '?';
+			nb[k] = 0;
+			if(std::strstr(nb, disWant) && disDone.insert(nb).second) {
+				std::fprintf(stderr, "[disasm] === %s @ %ls ===\n", nb,
+					GalBoxCurBlockName ? (const wchar_t*)GalBoxCurBlockName : L"-");
+				for(int d = 0; d < GalBoxDepthGuard::Depth() && d < 24; ++d)
+					if(GalBoxCtxRing[d])
+						std::fprintf(stderr, "[disasm-stack] %d %ls\n", d,
+							(const wchar_t*)GalBoxCtxRing[d]);
+				try {
+					Disassemble([](const tjs_char *m, void *){
+						std::fprintf(stderr, "[dis] %ls\n", (const wchar_t*)m);
+					}, NULL, 0, 0x7fffffff);
+				} catch(...) {}
+			}
+		}
+	}
 	GalBoxEngine = Block->GetTJS();
 	{
 		const int d = GalBoxDepthGuard::Depth() - 1;
@@ -1556,6 +1608,7 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 				break;
 
 			case VM_GETP:
+				GalBoxGetPCode = code; GalBoxGetPThis = this;
 				GetProperty(ra, code);
 				code += 3;
 				break;
@@ -1981,7 +2034,38 @@ void tTJSInterCodeContext::GetProperty(tTJSVariant *ra, const tjs_int32 *code)
 	hr = clo.PropGet(0, NULL, NULL, TJS_GET_VM_REG_ADDR(ra, code[1]),
 		clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef());
 	if(TJS_FAILED(hr))
+	{
+		if(std::getenv("GALBOX_CALL_DBG")) {
+			tTJSVariant *src = TJS_GET_VM_REG_ADDR(ra, code[2]);
+			const tTJSInterCodeContext *icc =
+				dynamic_cast<const tTJSInterCodeContext *>(clo.Object);
+			std::fprintf(stderr, "[getp-fail] hr=%08X srctype=%d ctx=%ls prop=%ls"
+				" target=%ls ttype=%d block=%ls\n",
+				(unsigned)hr, (int)src->Type(),
+				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)",
+				GalBoxLastPropName ? (const wchar_t*)GalBoxLastPropName : L"(none)",
+				(icc && icc->Name) ? (const wchar_t*)icc->Name : L"(not-icc)",
+				icc ? (int)icc->ContextType : -1,
+				GalBoxCurBlockName ? (const wchar_t*)GalBoxCurBlockName : L"-");
+			if(GalBoxGetPThis && GalBoxGetPCode) {
+				tjs_int cp = (tjs_int)(GalBoxGetPCode - GalBoxGetPThis->CodeArea);
+				std::fprintf(stderr, "[getp-pos] %d\n", (int)cp);
+				try {
+					GalBoxGetPThis->Disassemble(
+						[](const tjs_char *m, void *){
+							std::fprintf(stderr, "[dis] %ls\n", (const wchar_t*)m);
+						}, NULL, 0, cp + 3);
+				} catch(...) {}
+			}
+		}
+		if(std::getenv("GALBOX_GETP_LENIENT")) {
+			// 诊断用：不抛，把被解引用的对象本身当结果，让 boot 继续往下走，
+			// 一次跑完就能收集齐所有 `*Window.xxx` 这类类级属性引用。
+			*TJS_GET_VM_REG_ADDR(ra, code[1]) = *TJS_GET_VM_REG_ADDR(ra, code[2]);
+			return;
+		}
 		TJSThrowFrom_tjs_error(hr, NULL);
+	}
 }
 //---------------------------------------------------------------------------
 void tTJSInterCodeContext::SetProperty(tTJSVariant *ra, const tjs_int32 *code)
@@ -2775,12 +2859,37 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 		{
 			static int __dbgcv = -1;
 			if(__dbgcv < 0) __dbgcv = getenv("GALBOX_CALL_DBG") ? 1 : 0;
-			if(__dbgcv && TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
-				fprintf(stderr, "[callvoid] fn=%ls mode=%d reg=%d numargs=%d\n",
-					Name ? Name : L"(null)", (int)code[0], (int)code[2], (int)pass_args_count),
+			if(__dbgcv && TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid) {
+				fprintf(stderr, "[callvoid] fn=%ls mode=%d(%s) reg=%d numargs=%d\n",
+					Name ? Name : L"(null)", (int)code[0],
+					code[0]==VM_NEW?"NEW":(code[0]==VM_CALL?"CALL":(code[0]==VM_CALLD?"CALLD":"OTHER")),
+					(int)code[2], (int)pass_args_count),
 				fprintf(stderr, "[callvoid] lastmiss=%ls in ctx=%ls\n",
 					GalBoxLastMissName ? GalBoxLastMissName : L"(none)",
 					GalBoxLastMissCtx ? GalBoxLastMissCtx : L"(none)");
+				// 往回扫几条指令，把常量区里的名字打出来 —— VM_CALL 本身
+				// 不带名字，调用的是谁只能从紧邻的取成员指令里还原。
+				for (int back = 1; back <= 12; ++back) {
+					tjs_int32 w = code[-back];
+					if (w < 0 || w >= DataAreaSize) continue;
+					tTJSVariant *dv = TJS_GET_VM_REG_ADDR(DataArea, w);
+					if (dv->Type() == tvtString && dv->GetString())
+						fprintf(stderr, "[callvoid] near[-%d] = %ls\n",
+							back, dv->GetString());
+				}
+				if (std::getenv("GALBOX_CALL_DBG_ALL")) {
+					fprintf(stderr, "[callvoid] DataAreaSize=%d\n", (int)DataAreaSize);
+					for (int di = 0; di < DataAreaSize && di < 200; ++di) {
+						tTJSVariant *dv = TJS_GET_VM_REG_ADDR(DataArea, di * (tjs_int)sizeof(tTJSVariant));
+						if (dv->Type() == tvtString && dv->GetString())
+							fprintf(stderr, "[callvoid] data[%d] = %ls\n", di, dv->GetString());
+						else
+							fprintf(stderr, "[callvoid] data[%d] type=%d\n", di, (int)dv->Type());
+					}
+					for (int back = 24; back >= -4; --back)
+						fprintf(stderr, "[callvoid] code[%+d]=%d\n", -back, (int)code[-back]);
+				}
+			}
 		}
 		if(false && code[0] == VM_CALL && GalBoxLenientClassPropGet &&
 			TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
@@ -2834,7 +2943,23 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 
 	TJS_END_FUNC_CALL_ARGS
 
-	if(TJS_FAILED(hr)) TJSThrowFrom_tjs_error(hr, TJS_W(""));
+	if(TJS_FAILED(hr)) {
+		if(std::getenv("GALBOX_CALL_DBG")) {
+			std::fprintf(stderr, "[callfail] ctx=%ls op=%d hr=%08X\n",
+				Name ? Name : L"(null)", (int)code[0], (unsigned)hr);
+			if (DataArea && DataAreaSize > 0 && DataAreaSize < 8192) {
+				for (int back = 1; back <= 16; ++back) {
+					tjs_int32 w = code[-back];
+					if (w < 0 || w % (tjs_int)sizeof(tTJSVariant) != 0) continue;
+					if (w >= DataAreaSize * (tjs_int)sizeof(tTJSVariant)) continue;
+					tTJSVariant *dv = TJS_GET_VM_REG_ADDR(DataArea, w);
+					if (dv->Type() == tvtString && dv->GetString())
+						std::fprintf(stderr, "[callfail] near[-%d] = %ls\n", back, dv->GetString());
+				}
+			}
+		}
+		TJSThrowFrom_tjs_error(hr, TJS_W(""));
+	}
 
 	return code_size + 3;
 }
@@ -3756,6 +3881,20 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::PropGet(tjs_uint32 flag,
 	if(hr == TJS_E_MEMBERNOTFOUND && ContextType == ctClass &&
 		GalBoxLenientClassPropGet)
 	{
+		// M195：先问**实例**。类上下文里读实例字段（primaryLayer / left /
+		// zoomNumer …）时，成员表在类上、值在 objthis 上；直接退 void 会让
+		// 下一步 `primaryLayer.xxx` 变成「(void) to Object」，真包的
+		// react.tjs / AfterInit 整条链就是这么断的。
+		if(membername && objthis && objthis != this)
+		{
+			tTJSVariant tmp;
+			tjs_error ihr = objthis->PropGet(0, membername, hint, &tmp, objthis);
+			if(TJS_SUCCEEDED(ihr) && tmp.Type() != tvtVoid)
+			{
+				if(result) *result = tmp;
+				return TJS_S_OK;
+			}
+		}
 		// 先试全局同名（类体里 `var x = SomeGlobalClass;` 这种读法很常见），
 		// 真的没有再退回 void。
 		if(membername && GalBoxClassResolveHook)

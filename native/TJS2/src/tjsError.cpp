@@ -294,6 +294,13 @@ void TJSThrowFrom_tjs_error(tjs_error hr, const tjs_char *name)
 	case TJS_E_BADPARAMCOUNT:
 		TJS_eTJSError(TJSBadParamCount);
 	case TJS_E_INVALIDTYPE:
+		if(std::getenv("GALBOX_ERR_BT")) {
+			std::fprintf(stderr, "[invtype] name=%ls ctx=%ls\n",
+				(const wchar_t*)(name ? name : TJS_W("(null)")),
+				GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : TJS_W("(null)"));
+			void *bt[16]; int nbt = backtrace(bt, 16);
+			backtrace_symbols_fd(bt, nbt, 2);
+		}
 		TJS_eTJSError(TJSInvalidType);
 	case TJS_E_ACCESSDENYED:
 		if(std::getenv("GALBOX_OP_RING"))

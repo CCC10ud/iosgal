@@ -90,6 +90,9 @@ void GalBoxTJS2SetGameSystemFirst(int v);
 /* M194c：带坐标的一次点击（舞台坐标）。返回 1 = 已把点击喂进引擎。 */
 int  GalBoxTJS2TapAt(double x, double y);
 
+/* M195：在保活引擎上执行一段脚本（自验/诊断）。返回 JSON（malloc）。 */
+char *GalBoxTJS2EvalRetained(const char *script);
+
 /* M53：per-game 隔离的目录 key（存档/已读/设置各自独立）。 */
 void GalBoxTJS2SetGameKey(const char *key);
 const char *GalBoxTJS2GameKey(void);
@@ -99,6 +102,8 @@ const char *GalBoxTJS2GameKey(void);
 void GalBoxTJS2SetRetainEngine(int on);
 char *GalBoxTJS2AdvanceTap(void);
 int  GalBoxTJS2AutoTick(void);
+/* M195：离线自验用的时间泵，推进导体/定时器若干拍。 */
+int  GalBoxTJS2Pump(int beats);
 
 /* M51：把裸错误正文翻成人话（8 类）。返回 UTF-8 JSON（malloc）。 */
 char *GalBoxTJS2Diagnose(const char *error, const char *where);
