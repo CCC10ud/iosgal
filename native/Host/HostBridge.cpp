@@ -3022,6 +3022,45 @@ static std::string PsbStr(const PsbNode &n, const std::string &key) {
     return (v && v->kind == 3) ? v->s : std::string();
 }
 
+// 任意 PSB 的 root 节点（names/strings/entry 三段头）。pimg 与
+// scenelist.scn 共用这一段，只是 entry 树里的字段名不同。
+static bool PsbParseRoot(const std::vector<unsigned char> &b, PsbNode *root) {
+    if (b.size() < 44 || b[0] != 'P' || b[1] != 'S' || b[2] != 'B') return false;
+    auto u32 = [&](size_t o) -> unsigned {
+        if (o + 4 > b.size()) return 0;
+        return (unsigned)b[o] | ((unsigned)b[o + 1] << 8) |
+               ((unsigned)b[o + 2] << 16) | ((unsigned)b[o + 3] << 24);
+    };
+    PsbCtx c;
+    c.d = &b;
+    unsigned offNames = u32(12), offStrings = u32(16), offStrData = u32(20),
+             offEntries = u32(36);
+    PsbArr charset, data, indexes;
+    if (!PsbArrayEx(c, offNames, &charset)) return false;
+    if (!PsbArrayEx(c, charset.body, &data)) return false;
+    if (!PsbArrayEx(c, data.body, &indexes)) return false;
+    for (size_t k = 0; k < indexes.v.size(); ++k) {
+        unsigned idx = indexes.v[k];
+        std::string rev;
+        if (idx >= data.v.size()) { c.names.push_back(""); continue; }
+        unsigned ch = data.v[idx];
+        int guard = 0;
+        while (ch != 0 && guard++ < 4096) {
+            if (ch >= data.v.size()) break;
+            unsigned code = data.v[ch];
+            if (code >= charset.v.size()) break;
+            rev.push_back((char)(unsigned char)(ch - charset.v[code]));
+            ch = code;
+        }
+        c.names.push_back(std::string(rev.rbegin(), rev.rend()));
+    }
+    PsbArr strOffs;
+    if (!PsbArrayEx(c, offStrings, &strOffs)) return false;
+    c.strOff = strOffs.v;
+    c.strData = offStrData;
+    return PsbParseNode(c, offEntries, root, 0);
+}
+
 // 解出 pimg 里的 UI 图层表。失败返回 false。
 static bool ParsePimgUi(const std::vector<unsigned char> &b,
                         std::vector<PsbUiLayer> *out) {
@@ -4419,6 +4458,58 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(pimgUi)
+
+        // M262：**场景链**。真 KAGEX 的剧情不是一本剧本跑到底：`.scn` 里
+        // 每个 chunk 以 `[jump target=*dummyN]` 收尾，然后由
+        // `scn/scenelist.scn` 的 `list` 决定下一段（storage + target）。
+        // 我们原来只 `_scnSegEnd=1` 收尾，实测正文跑到第 108 句（001 的
+        // `*dummy5`）就永久停住 —— 画面还在、点也没反应。
+        // 这里把 scenelist 解析成数组返回给 TJS 侧做「下一本」。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnFlow)
+        {
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes("scn/scenelist.scn", bytes, err)) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            PsbNode root;
+            if (!PsbParseRoot(bytes, &root)) {
+                if (result) *result = tTJSVariant((tjs_int)-2);
+                return TJS_S_OK;
+            }
+            const PsbNode *list = PsbFind(root, "list");
+            if (!list || list->kind != 4) {
+                if (result) *result = tTJSVariant((tjs_int)-3);
+                return TJS_S_OK;
+            }
+            iTJSDispatch2 *arr = TJSCreateArrayObject();
+            tjs_int n = 0;
+            for (size_t k = 0; k < list->arr.size(); ++k) {
+                const PsbNode &e = list->arr[k];
+                std::string st = PsbStr(e, "storage");
+                std::string tg = PsbStr(e, "target");
+                if (st.empty()) continue;
+                iTJSDispatch2 *d = TJSCreateDictionaryObject();
+                // ⚠️ 必须经 Utf8ToWide：`ttstr(const char*)` 走的是本地
+                // 代码页（shift-jis），遇到「001・アーサー王」这种 CJK 会抛
+                // 「Cannot convert given narrow string to wide string」。
+                tTJSVariant sv(ttstr(Utf8ToWide(st.c_str()).c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("storage"), NULL, &sv, d);
+                tTJSVariant tv(ttstr(Utf8ToWide(tg.c_str()).c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("target"), NULL, &tv, d);
+                std::string ti = PsbStr(e, "title");
+                tTJSVariant iv(ttstr(Utf8ToWide(ti.c_str()).c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("title"), NULL, &iv, d);
+                tTJSVariant item(d, d);
+                arr->PropSetByNum(TJS_MEMBERENSURE, n++, &item, arr);
+                d->Release();
+            }
+            if (result) *result = tTJSVariant(arr, arr);
+            arr->Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnFlow)
 
         // M4k：把 pimg 里第 index 个 WebP 块挂到图层上（不解码，只透传字节）。
 
@@ -6789,8 +6880,15 @@ static void GbRenderDialogue(const std::string &who, const std::string &text) {
         L.ops.push_back(n);
         y = 40;
     }
+    // M261：`.scn` 的台词本身带「…」，说话人再从 `将臣「…」` 里剥一次，
+    // 屏幕上就成了「「…」」。显示前去掉**最外一层**引号（只一层，台词的
+    // 内部引用不动），说话人仍然是加粗小字。
+    std::string disp = text;
+    if (disp.size() >= 6 && disp.compare(0, 3, "\xe3\x80\x8c") == 0 &&
+        disp.compare(disp.size() - 3, 3, "\xe3\x80\x8d") == 0)
+        disp = disp.substr(3, disp.size() - 6);
     std::vector<std::string> lines;
-    GbWrapJp(text, size, gVisual.width - margin * 2, lines);
+    GbWrapJp(disp, size, gVisual.width - margin * 2, lines);
     for (std::size_t i = 0; i < lines.size() && i < 4; ++i) {
         if (lines[i].empty()) { y += lineH; continue; }
         VisualOp t;
@@ -6810,7 +6908,7 @@ static void GbRenderDialogue(const std::string &who, const std::string &text) {
     gLastTextGid = gid;
     ++gTextOps;
     ++gTextFrames;
-    gLastTextCache = who.empty() ? text : (who + "「" + text + "」");
+    gLastTextCache = who.empty() ? disp : (who + "「" + disp + "」");
     // M129f：单独留一份「最后一句真对白」。title 之类的 UI 文字也会写
     // gLastTextCache，混在一起就分不清「剧本到底出没出字」。
     gLastDialogLine = gLastTextCache;
