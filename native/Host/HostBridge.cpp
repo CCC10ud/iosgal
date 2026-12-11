@@ -6865,13 +6865,14 @@ static void GbUiPanelSync() {
     bg.kind = 0; bg.x = 0; bg.y = 0; bg.w = w; bg.h = h;
     bg.color = 0x141826; bg.opacity = 232;
     P.ops.push_back(bg);
+    // 标题固定贴顶（y=8），正文从 `首行 y` 开始 —— 两个值分开给，行数与
+    // 命中矩形才对得上：存档槽面板 44/88/132 三行刚好占满 176 高。
     double y = std::atof(gUiPanelTop.c_str());
     if (!gUiPanelTitle.empty()) {
         VisualOp t;
-        t.kind = 1; t.x = 28; t.y = y; t.size = 30;
+        t.kind = 1; t.x = 28; t.y = 8; t.size = 30;
         t.color = 0xFFD8A8; t.opacity = 255; t.text = gUiPanelTitle;
         P.ops.push_back(t);
-        y += rowH;
     }
     for (std::size_t i = 0; i < gUiPanelLines.size(); ++i) {
         if (P.ops.size() >= 60) break;

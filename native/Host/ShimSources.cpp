@@ -4478,7 +4478,7 @@ class KAGParser
 			// M274：历史面板同样交给宿主直画。
 			try
 			{
-				GalBoxVisual.note("@@ui:panel=" + _histW + "x" + _histH + ";" + _histRowH + ";16;历史 "
+				GalBoxVisual.note("@@ui:panel=" + _histW + "x" + _histH + ";" + _histRowH + ";40;历史 "
 					+ (start + 1) + "-" + (start + shown) + " / " + total + hdesc);
 			}
 			catch(eHd) {}
