@@ -315,8 +315,11 @@ bool SpriteSheet::select(const std::string& dress, const std::string& face,
     for (const SpriteIndexRow& r : index) {
         if (r.kind != "dress") continue;
         if (r.key != dress) continue;
+        // M263：**两个 diff 都要**。`diff 1` 是身体本体、`diff 2` 是「腕差分」
+        // （手臂/袖子单独一层）。只取 diff 1 时角色没有手臂：实测芦花的
+        // 黄色和服右侧是一条直边，像被刀切开。两张叠起来才是完整立绘；
+        // 重名层（髪かぶせ 在两组里各出现一次）靠下面的去重处理。
         if (dressDiff.empty()) dressDiff = r.value;
-        else if (r.value != dressDiff) continue;   // skip the other variant
         if (std::find(dressLayers.begin(), dressLayers.end(), r.layerName) !=
             dressLayers.end())
             continue;                                // already added (e.g. hair)
@@ -383,6 +386,39 @@ bool SpriteSheet::select(const std::string& dress, const std::string& face,
     for (const std::string& value : faceValues) {
         std::string group, layer;
         splitGroupLayer(value, group, layer);
+        // M263：`表情/表情` 这种「组名/组名」指的是**这一组里当前可见的那一层**，
+        // 不是组容器本身。组容器那一条的 left/top/宽高是 0 或整张立绘，
+        // 直接当图挂上去会和真正的身体层叠成一团（实测芳乃同时出现两具身体，
+        // 右侧被硬切掉一半）。
+        if (group == layer || layer.empty()) {
+            std::string groupId;
+            auto it = groupNameToId.find(group);
+            if (it != groupNameToId.end()) groupId = it->second;
+            const SpriteLayer* pick = nullptr;
+            for (const auto& kv : layers) {
+                const SpriteLayer& L = kv.second;
+                if (L.group != groupId) continue;
+                if (L.name == group) continue;          // 组容器，跳过
+                if (!pick) pick = &L;
+                if (L.visible) { pick = &L; break; }    // 表里标 visible=1 的就是默认表情
+            }
+            if (!pick) {
+                if (err) *err = "表情组里没有可用的层: " + value;
+                return false;
+            }
+            SpritePiece p;
+            p.layerId = pick->layerId;
+            p.fileStem = fileStem;
+            p.groupName = pick->group;
+            p.layerName = pick->name;
+            p.left = pick->left;
+            p.top = pick->top;
+            p.width = pick->width;
+            p.height = pick->height;
+            p.archivePath = dirPath + "\\" + spriteLayerFileName(fileStem, pick->layerId);
+            out.push_back(p);
+            continue;
+        }
         if (!addLayer(group, layer)) {
             if (err) *err = "图层表里找不到表情层: " + value;
             return false;

@@ -5197,6 +5197,41 @@ class KAGParser
 		return "";
     }
 
+	// M263：`表情/表情` 这种「组名/组名」不能直接当层名用 —— 层表里那条
+	// 是**组容器**（宽高 0 或整张立绘），挂上去会和身体层叠成一团。
+	// 这里按组名找到容器拿组 id，再取该组里 visible=1 的那一层（默认表情）。
+	function __fgGroupPickLayer(body, groupName)
+	{
+		var gid = "";
+		var rows = __fgSplitSep(body, "\n");
+		for(var i = 0; i < rows.length; i++)
+		{
+			var ln = rows[i];
+			if(ln == "") continue;
+			var cr = ln.indexOf("\r");
+			if(cr >= 0) ln = ln.substring(0, cr);
+			var f = __fgSplitSep(ln, "\t");
+			if(f.length < 11) continue;
+			if(f[1] == groupName && f[10] == "") { gid = f[9]; break; }
+		}
+		if(gid == "") return "";
+		var first = "";
+		for(var j = 0; j < rows.length; j++)
+		{
+			var l2 = rows[j];
+			if(l2 == "") continue;
+			var cr2 = l2.indexOf("\r");
+			if(cr2 >= 0) l2 = l2.substring(0, cr2);
+			var f2 = __fgSplitSep(l2, "\t");
+			if(f2.length < 11) continue;
+			if(f2[10] != gid) continue;
+			if(f2[1] == groupName) continue;
+			if(first == "") first = f2[1];
+			if(f2[8] == "1") return f2[1];
+		}
+		return first;
+	}
+
 	// 某套服装（info 里 dress <名> diff 1 ...）的全部层名，只取 diff 1。
 	function __fgDressLayerNames(ilines, key)
 	{
@@ -5294,9 +5329,10 @@ class KAGParser
 			if(g[0] == "dress")
 			{
 				if(dress == "" || g[1] != dress) continue;
+				// M263：两个 diff 都要（diff 1 身体本体 + diff 2 腕差分/袖子）。
+				// 只取 diff 1 时角色没有手臂，实测芦花的和服右侧是一条直边。
 				var dv = g[3] * 1;
 				if(dressDiff < 0) dressDiff = dv;
-				if(dv != dressDiff) continue;
 				if(g.length < 5) continue;
 				picks.push(g[4]);
 			}
@@ -5305,8 +5341,15 @@ class KAGParser
 				if(face == "" || g[1] != face) continue;
 				if(g.length < 4) continue;
 				var fl = g[3];
+				var grp = "";
 				var si = fl.indexOf("/");
-				if(si >= 0) fl = fl.substring(si + 1);
+				if(si >= 0) { grp = fl.substring(0, si); fl = fl.substring(si + 1); }
+				// 组名/组名 → 换成该组里默认可见的那一层。
+				if(grp != "" && (fl == grp || __fgLayerId(body, fl) == ""))
+				{
+					var gp = __fgGroupPickLayer(body, grp);
+					if(gp != "") fl = gp;
+				}
 				picks.push(fl);
 			}
 		}

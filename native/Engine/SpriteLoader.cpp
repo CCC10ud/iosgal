@@ -186,7 +186,15 @@ bool spriteLayersFor(XP3Archive& archive, const std::string& standName,
                      std::vector<SpritePiece>& out, std::string* err) {
     SpriteSheet sheet;
     if (!loadSpriteSheet(archive, standName, sheet, err)) return false;
-    return sheet.select(dress, face, out, err);
+    const bool ok = sheet.select(dress, face, out, err);
+    if (std::getenv("GALBOX_SPRITE_DBG")) {
+        std::fprintf(stderr, "[spr] %s dress=<%s> face=<%s> ok=%d n=%zu err=%s ids=",
+                     standName.c_str(), dress.c_str(), face.c_str(), ok ? 1 : 0,
+                     out.size(), err ? err->c_str() : "");
+        for (const auto &p : out) std::fprintf(stderr, "%d ", p.layerId);
+        std::fprintf(stderr, "\n");
+    }
+    return ok;
 }
 
 }  // namespace galbox
