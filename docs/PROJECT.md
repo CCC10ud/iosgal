@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：`02ec7e5` + M289（出包基线 `645b5be`）｜最后更新：2026-12-12
+> 版本基线：`dbb2766`（M289）｜上一出包基线 `645b5be`｜最后更新：2026-12-12
 
 ---
 
@@ -327,3 +327,57 @@ git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.
 3. 第 6.3 七项指标实测值
 4. 第 6.4 八条回归逐条通过/失败
 5. 第 5 节自测矩阵结果（含 M2h 7 个未过场景当前状态）
+
+> 开工前先跑附录 A 的三行自检。历史上真出现过「拿旧快照按新手册复验」导致全项失败，那不是代码问题。
+
+---
+
+## 附录 A · 先确认你在对的那棵树上（30 秒自检）
+
+这套工程有过一次真实的误判：复验方拿到的是另一份更早的开发快照（`D:/galbox/repo`，HEAD `aef08e5` / M2e-43），里面没有 `realplay_dump.cpp`、没有 `reverify.sh`、也没有这份手册，于是「按手册复验」必然全项失败——那不是代码回归，是**树不对**。
+
+开工前先跑这三行，三条都对再往下做：
+
+```bash
+git log --oneline -1                 # 应为 dbb2766 或其后继；出现 aef08e5 之类就是旧快照
+git ls-remote origin HEAD            # 远端 HEAD 必须与本机 HEAD 一致
+ls tools/build_dumper.sh tools/reverify.sh tools/render_visual.py tools/xp3_extract.py \
+   native/Host/realplay_dump.cpp docs/previews/01-title.png docs/PROJECT.md
+```
+
+判定口径：
+
+| 现象 | 含义 | 处理 |
+| --- | --- | --- |
+| 上面 `ls` 有任一缺失 | 你不在手册对应的版本上 | `git fetch --all && git reset --hard origin/main`，或直接用附录 B 的源码包 |
+| `git log -1` 是 `aef08e5`（M2e-43） | 早期开发快照，真跑工具尚未入库 | 同上 |
+| `native.test.py` 报 1196 PASS / 2 FAIL | 旧树 + 工作区有未提交改动（`startup.tjs` / `HostBridge.cpp` 探针串） | 正常树上是 1594 PASS / 0 FAIL |
+
+**正常树上的基准数字**（复验方应能复现，误差只允许出现在 M2h）：
+
+| 命令 | 期望 |
+| --- | --- |
+| `python3 tests/native.test.py` | 1594 PASS / 0 FAIL，exit 0 |
+| `python3 tests/ci.test.py` | 48 PASS / 0 FAIL，exit 0 |
+| `bash tools/reverify.sh quick` | 17 PASS / 0 FAIL |
+
+## 附录 B · 拿不到 GitHub 时的离线源码包
+
+`galbox-repo-dbb2766.zip`（15 MB，`git archive` 出的 dbb2766 全量源码，不含 `.git`）：
+
+- sha256 `63e0583554322c650887201cf1e6a076aaef35be50a07904a32adfa03a06d05f`
+- 解压后即为仓库根，`tools/`、`docs/`、`native/Host/realplay_dump.cpp` 齐全
+- 校验：`sha256sum galbox-repo-dbb2766.zip`，再 `unzip -l | grep build_dumper` 应命中
+
+## 附录 C · Linux 复验环境（Windows 上请走 WSL）
+
+本工程的真跑器是 POSIX 目标（`-DTJS2_POSIX`、`pthread`、`zlib`），**MSVC 编不了**；`clang++` 与 Pillow 是硬前置：
+
+```bash
+sudo apt-get install -y clang zlib1g-dev python3-pil unzip
+clang++ --version && python3 -c "import PIL; print(PIL.__version__)"
+```
+
+在 Windows 上不要试图用 MSVC 跑 `build_tjs2_test.sh` / `build_dumper.sh`——那会得到「clang++ not found」的一串红，和代码无关。走 WSL Ubuntu，或在有 clang++ 的 Linux 机器上跑。
+
+`GALBOX_PROBE`、`GALBOX_TAPS` 里的路径用 POSIX 写法；包目录可以是 Windows 路径挂载后的 `/mnt/d/galbox/...`，但**切片目录必须在 WSL 本地盘**（`/mnt` 的 9p 文件系统读 800+ 小文件会把 70 帧跑成几分钟）。
