@@ -675,6 +675,11 @@ class KAGParser
 	var __clearErrMsg = "";
 	var __sysinitCalls = 0;
 	var __syscurrentCalls = 0;
+	// M244：addSysScript 表 + 统计
+	var __sysScripts = %[];
+	var __sysScriptAdds = 0;
+	var __sysScriptJumps = 0;
+	var __sysScriptLast = "";
 	var __initCalls = 0;
 	var __selectCalls = 0;
 	// M26：选项菜单。TJS 侧拿不到 [select] 的无名属性（elm.count 恒 0、
@@ -3435,6 +3440,8 @@ class KAGParser
 			// 「选择项文字样式 / 历史窗样式 / 消息窗样式」记进配置，先按
 			// 状态标签接住，让流程能走到 *title_start 去看 UI 到底出不出。
 			"selopt", "historyopt", "meswinopt",
+			// M244：addSysScript（KAGEX 系统跳转表注册）
+			"addSysScript",
 			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
 			// 缺一个就整段播死（`__scn_seg.ks` 行 2 的 delayrun 就是第一刀）。
 			"delayrun", "delaywait", "nowait2", "waittrigger", "cancelwaittrigger",
@@ -3781,6 +3788,27 @@ class KAGParser
 				// 官方语义里 from 只是「你从哪来」的标记，真正起作用的是 to：
 				// 切到 `scenario/<to>.ks` 并从头执行。KAG 里 sysjump 不返回，
 				// 所以这里顺手把调用栈清空（否则 title 里的 [ret] 会回到首屏）。
+				// M244：`[addSysScript name=… storage=… target=…]` —— KAGEX 的
+				// 系统级跳转表。真包 main/custom.ks 顶部注册 16 条：
+				//   game→start、logo→custom.ks *syslogo、
+				//   title.from.game→custom.ks *title、
+				//   title.from.logo→title.ks *start ……（详见 main/custom.ks）
+				// 不认这张表，[sysjump from="title" to="game"] 就会按字面去
+				// 找 game.ks，落到别的同名脚本上；标题菜单的入口
+				// title.from.game→custom.ks *title 也就永远不会发生。
+				else if(nm == "addSysScript")
+					h[nm] = function(elm) {
+						__sysScriptAdds++;
+						var sname = (elm.name === void) ? "" : ("" + elm.name);
+						var sstor = (elm.storage === void) ? "" : ("" + elm.storage);
+						var starg = (elm.target === void) ? "" : ("" + elm.target);
+						if(sname != "")
+						{
+							__sysScripts[sname] = %[ storage: sstor, target: starg ];
+							__sysScriptLast = sname;
+						}
+						return 0;
+					} incontextof ctx;
 				else if(nm == "sysjump")
 					h[nm] = function(elm) {
 						__sysjumpCalls++;
@@ -3801,6 +3829,63 @@ class KAGParser
 						var to = (elm.to === void) ? "" : "" + elm.to;
 						__sysjumpTo = to;
 						if(to == "") { __sysjumpErrs++; __sysjumpErrMsg = "no-to"; return 0; }
+						// M244：先查 addSysScript 表（KAGEX 语义）。
+						// 命名规则：`<to>.from.<from>`，没有再退回 `<to>`。
+						var jfrom = (elm.from === void) ? "" : ("" + elm.from);
+						var jsk = void;
+						if(jfrom != "")
+						{
+							try { jsk = __sysScripts[to + ".from." + jfrom]; }
+							catch(eK1) { jsk = void; }
+						}
+						if(jsk === void)
+						{
+							try { jsk = __sysScripts[to]; } catch(eK2) { jsk = void; }
+						}
+						if(jsk !== void)
+						{
+							var sst = "" + jsk.storage;
+							var sgt = "" + jsk.target;
+							var sc = [sst, "main/" + sst, "sysscn/" + sst,
+								"scenario/" + sst,
+								"main/" + sst + ".ks", "sysscn/" + sst + ".ks",
+								"scenario/" + sst + ".ks"];
+							var si = 0;
+							var shp = "";
+							while(si < sc.count)
+							{
+								var sp = sc[si];
+								var sx = 0;
+								try { if(Storages.isExistentStorage(sp) == 1) sx = 1; }
+								catch(eK3) { sx = 0; }
+								if(sx == 1) { shp = sp; break; }
+								si++;
+							}
+							if(shp != "")
+							{
+								try
+								{
+									__callDepth = 0;
+									__callStackDic = %[];
+									this.open(shp);
+									__sysScriptJumps++;
+									__sysjumpResolved = shp;
+									if(sgt != "")
+									{
+										if(sgt.substring(0, 1) == "*")
+											sgt = sgt.substring(1, sgt.length - 1);
+										try { this.goToLabel(sgt); } catch(eK4) {}
+									}
+									return 0;
+								}
+								catch(eK5)
+								{
+									__sysjumpErrs++;
+									__sysjumpErrMsg = "script:" + eK5.message;
+									return 0;
+								}
+							}
+						}
 						// M4e：候选链按真实分布排 **sysscn → main → scenario**。
 						// 只拼 scenario/ 是此前的真缺陷：真实 16 个页面里
 						// 21 个文件在 sysscn、8 个在 main，scenario 下只有 5 个。
