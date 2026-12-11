@@ -1197,12 +1197,36 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
                 break;
             }
             out += "[fg storage=" + KgQuote(n.storage);
+            // M278：`spriteParams` 是 `file|dress|face|pose` 四段
+            // （SpriteRequest::encode）。原来只按**第一个**竖线切一刀，
+            // 于是 dress 里塞着 `私服|04|2`、face 是空的，选出来的永远是
+            // 兜底姿势。四段全部拆开，`pose` 决定用哪一套原画。
             std::string sp = n.spriteParams;
-            size_t bar = sp.find('|');
-            std::string dress = (bar == std::string::npos) ? sp : sp.substr(0, bar);
-            std::string face = (bar == std::string::npos) ? "" : sp.substr(bar + 1);
+            std::vector<std::string> parts;
+            {
+                std::string cur;
+                for (char ch : sp) {
+                    if (ch == '|') { parts.push_back(cur); cur.clear(); }
+                    else cur.push_back(ch);
+                }
+                parts.push_back(cur);
+            }
+            if (std::getenv("GALBOX_SPDBG"))
+                std::fprintf(stderr, "[sp] params=[%s] parts=%zu storage=%s\n",
+                             sp.c_str(), parts.size(), n.storage.c_str());
+            // 真包实测是 `dress|face` 两段（`私服|04`）；另一条产生路径
+            // （SpriteRequest::encode）前面还有一段 file。两种都吃：
+            // 第一段像文件名（含 `.stand` 或 `/`）就整体右移一格。
+            std::size_t base = 0;
+            if (!parts.empty() && (parts[0].find(".stand") != std::string::npos ||
+                                   parts[0].find('/') != std::string::npos))
+                base = 1;
+            const std::string dress = parts.size() > base ? parts[base] : std::string();
+            const std::string face  = parts.size() > base + 1 ? parts[base + 1] : std::string();
+            const std::string pose  = parts.size() > base + 2 ? parts[base + 2] : std::string();
             if (!dress.empty()) out += " dress=" + dress;
             if (!face.empty()) out += " face=" + face;
+            if (!pose.empty()) out += " pose=" + pose;
             out += " time=0]\n";
             break;
         }

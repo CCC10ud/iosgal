@@ -67,6 +67,7 @@ int GalBoxExecDepth();
 #include <chrono>
 #include <ctime>
 #include <algorithm>
+#include <set>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -5561,6 +5562,45 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(imageWidth)
+
+        // M277：把某个角色的「旧立绘层」收干净。
+        //
+        // 真包里换装/换表情时，`[fg]` 会从主/副两个 Conductor 发起，各自的
+        // 槽池互不可见 —— 结果上一套衣服（寝間着）那几张还会留在屏幕上，
+        // 叠在当前的私服上：自验 f299 实拍就是「黄色和服右边多出一块白、
+        // 边界一条硬切线」。槽池没法跨 Conductor 共享（`window` 对象上写
+        // 成员会抛），所以改成「按角色前缀 + 本轮保留清单」在宿主侧收层：
+        // 凡是 imagePath 以 `fgimage/<stem>_0_` 开头、又不在本轮清单里的层，
+        // 一律置为不可见。别的角色前缀不受影响，同屏双人不会互相吃掉。
+        TJS_BEGIN_NATIVE_METHOD_DECL(hideFgExcept)
+        {
+            if (numparams < 2) return TJS_E_BADPARAMCOUNT;
+            const std::string prefix = WideToUtf8(ttstr(*param[0]).c_str());
+            const std::string keep = WideToUtf8(ttstr(*param[1]).c_str());
+            std::set<int> keepIds;
+            {
+                long v = 0;
+                bool has = false;
+                for (std::size_t i = 0; i <= keep.size(); ++i) {
+                    const char ch = (i < keep.size()) ? keep[i] : ',';
+                    if (ch >= '0' && ch <= '9') { v = v * 10 + (ch - '0'); has = true; }
+                    else { if (has) keepIds.insert((int)v); v = 0; has = false; }
+                }
+            }
+            int hidden = 0;
+            for (auto &kv : gVisual.layers) {
+                VisualLayer &L = kv.second;
+                if (L.imagePath.size() < prefix.size()) continue;
+                if (L.imagePath.compare(0, prefix.size(), prefix) != 0) continue;
+                if (keepIds.count(L.id)) continue;
+                if (!L.visible) continue;
+                L.visible = false;
+                ++hidden;
+            }
+            if (result) *result = tTJSVariant((tjs_int)hidden);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(hideFgExcept)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(imageHeight)
         {

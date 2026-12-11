@@ -3591,7 +3591,7 @@ class KAGParser
 		return out;
 	}
 
-	function __fgPickLayers(stem, dress, face, dir, body)
+	function __fgPickLayers(stem, dress, face, dir, body, pose)
 	{
 		var picks = [];
 		var infoPath = "fgimage/" + stem + "_info.txt";
@@ -3650,6 +3650,24 @@ class KAGParser
 		}
 		__fgPickDress = dress;
 		__fgPickFace = face;
+		var poseSel = (pose == "") ? 1 : (pose * 1);
+		if(poseSel < 1) poseSel = 1;
+		// 该 pose 在这套衣服里没有原画时（真包有不少衣服只有 diff 1），
+		// 退回 diff 1 —— 有身子总比什么都没有强。
+		{
+			var hasPose = 0;
+			for(var kp = 0; kp < ilines.length; kp++)
+			{
+				var lp = ilines[kp];
+				if(lp == "") continue;
+				var cp = lp.indexOf("\r");
+				if(cp >= 0) lp = lp.substring(0, cp);
+				var gp = __fgSplitSep(lp, "\t");
+				if(gp.length < 5 || gp[0] != "dress" || gp[1] != dress) continue;
+				if(gp[3] * 1 == poseSel) { hasPose = 1; break; }
+			}
+			if(hasPose == 0) poseSel = 1;
+		}
 		var dressDiff = -1;
 		for(var k = 0; k < ilines.length; k++)
 		{
@@ -3664,11 +3682,15 @@ class KAGParser
 			if(g[0] == "dress")
 			{
 				if(dress == "" || g[1] != dress) continue;
-				// M263：两个 diff 都要（diff 1 身体本体 + diff 2 腕差分/袖子）。
-				// 只取 diff 1 时角色没有手臂，实测芦花的和服右侧是一条直边。
-				var dv = g[3] * 1;
-				if(dressDiff < 0) dressDiff = dv;
+				// M278：`diff` 不是「身体 / 手臂差分」，是**姿势序号**。
+				// 把两个 diff 都挂上，等于把两个姿势的原画叠在一起 —— 上面那张
+				// 不透明原画会把下面那张拦腰切断（自验 f035/f299 实拍：黄色和服
+				// 右侧一条笔直的硬边，头发也被切）。官方是「按当前 pose 选一套」，
+				// pose 来自剧本 `options.pose`，一路传到这儿。
+				var dv2 = g[3] * 1;
+				if(dressDiff < 0) dressDiff = dv2;
 				if(g.length < 5) continue;
+				if(poseSel > 0 && dv2 != poseSel) continue;
 				picks.push(g[4]);
 			}
 			else if(g[0] == "face")
@@ -3691,10 +3713,11 @@ class KAGParser
 		return picks;
 	}
 
+	var __fgHideByPrefix = 0;
 	var __fgPickDress = "";
 	var __fgPickFace = "";
 
-	function __fgMountSprite(st, parentLayer, dress, face)
+	function __fgMountSprite(st, parentLayer, dress, face, pose)
 	{
 		__fgSpriteTried++;
 		__fgErrCode = 1;
@@ -3709,7 +3732,7 @@ class KAGParser
 		if(body == "") { __fgErrs++; __fgErrCode = 4; __fgErrMsg = "empty-table:" + tbl; return 0; }
 		__fgErrCode = 5;
 		var picks = [];
-		try { picks = __fgPickLayers(stem, dress, face, dir, body); }
+		try { picks = __fgPickLayers(stem, dress, face, dir, body, pose); }
 		catch(e)
 		{
 			GalBoxVisual.note("pickErr " + stem + ": " + e.message);
@@ -3737,6 +3760,7 @@ class KAGParser
 		var slots = this._fgSlots;
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
+		var keepIds = "";
 		// M4w：1800×2550 的大画布得先塞进 1280×720 的窗口，否则立绘整个跑到屏幕外。
 		// 真实游戏的缩放来自 Config/Macro（还没对齐），这里先用「画布高度恰好占满
 		// 窗口高 + 水平居中」—— 能看见、尺寸可判，后续再拿真值校准。
@@ -3782,11 +3806,25 @@ class KAGParser
 			__fgErrCode = 7;
 			if(usePicks == 1 || f[8] == "1") sub.forceVisible(1);
 			__fgSubLayers.push(sub);
+			// M277：这一轮真正挂上去的层，最后要作为「保留清单」交给宿主，
+			// 把同角色上一套衣服/上一张脸收掉。
+			keepIds = keepIds + sub._gid + ",";
 			mounted++;
 		}
 		// 这次只挂到 mounted 层，后面的旧槽必须收起来，否则上一套衣服的
 		// 手臂会留在屏幕上。
 		for(var z = mounted; z < slots.length; z++) slots[z].forceVisible(0);
+		// M277：槽池是「每个 Conductor 一份」，主/副两条路互不可见 ——
+		// 只收本池的余槽收不干净。交给宿主按「角色前缀 + 本轮保留清单」兜底。
+		try
+		{
+			if(GalBoxVisual !== void)
+			{
+				var hb = GalBoxVisual.hideFgExcept(dir + stem + "_0_", keepIds);
+				if(hb > 0) __fgHideByPrefix = __fgHideByPrefix + hb;
+			}
+		}
+		catch(eHf) { __fgErrMsg = "hide:" + eHf.message; }
 		__fgPoolSlots = slots.length;
 		__fgCanvasW = canvasW;
 		__fgCanvasH = canvasH;
@@ -4091,7 +4129,8 @@ class KAGParser
 								// M4v：真实立绘走分层拼合，不再当单张图铺。
 								__fgMountSprite(st, layer,
 									(elm.dress === void) ? "" : "" + elm.dress,
-									(elm.face === void) ? "" : "" + elm.face);
+									(elm.face === void) ? "" : "" + elm.face,
+									(elm.pose === void) ? "" : "" + elm.pose);
 							}
 							else
 							{

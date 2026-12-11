@@ -119,6 +119,13 @@ def render(scene, cache, scale):
         if img:
             pil = layer_image(img, cache, l["id"])
             if pil is not None:
+                # M279：**按层框缩放**，不是原样贴。
+                # 立绘层的像素是整张原画（如 446×1706），而层框是剧本要求的
+                # 显示尺寸（189×723）。原样贴等于只把左上角一块裁进框里 ——
+                # 画面上就是「人物被一条直线切断、头还特别大」。
+                # 平台侧按层框缩放，预览必须一致，否则自验看到的是假缺陷。
+                if pil.size != (lw, lh):
+                    pil = pil.resize((lw, lh), Image.LANCZOS)
                 tile.alpha_composite(pil, (0, 0))
                 drawn["img"] += 1
         d = ImageDraw.Draw(tile)
