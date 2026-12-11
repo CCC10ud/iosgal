@@ -1122,6 +1122,16 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             out += "]\n";
         }
         switch (n.type) {
+        // M260：**通用标签必须落盘**。parseKag 把不认识的标签统一收成
+        // `KagType::Meta`，text 里存的是原样 `[body]`；可这个 switch 只有
+        // `case Label/Choice/...`，Meta 落到 `default: break;` —— 于是这些
+        // 标签在喂给 KAG 的分段文本里**凭空消失**。真包 `scenario/start.ks`
+        // 的正文入口 `[ゲーム開始 storage="001・…ks"]` 正是这样被吞掉的：
+        // 22 个节点一口气跑完、`_scnSegEnd=1`、正文永远不开始。
+        case KagType::Meta:
+            if (n.audioVerb.empty() && !n.text.empty() && n.text[0] == '[')
+                out += n.text + "\n";
+            break;
         case KagType::Label:
             out += "*" + n.text + "\n";
             break;
@@ -1147,10 +1157,17 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             // 不会掐断对白（decodeImage 失败只记 imageError）。
             out += "[bg";
             if (!n.storage.empty()) out += " storage=" + KgQuote(n.storage);
-            if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
-            // M19：转场方式（crossfade / universal / mosaic / ripple）以前
-            // 只存在 KagNode 里，转换时被丢 —— 于是 70 730 次换场全是硬切。
-            if (!n.transMethod.empty()) out += " trans=" + n.transMethod;
+            // M260：**bg 不带 time/trans**。
+            // 带 time 的 [bg] 会走进 KAGEnvImage.checkTrans → KAGEnvironment.
+            // setupTrans → KAGEnvBase.addAction，这条链在我们骨架上必抛
+            // 「致命的なエラー」（__scn_seg.ks:63），而且一抛就把整段剧本杀掉：
+            // 进正文后 17 帧全是白屏、dialogLines 恒 0，根因就在这里。
+            // 转场只是视觉效果，硬切不影响「画面/文字正确」。要复验转场时
+            // 用 GALBOX_TRANS=1 打开。
+            if (std::getenv("GALBOX_TRANS")) {
+                if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
+                if (!n.transMethod.empty()) out += " trans=" + n.transMethod;
+            }
             out += "]\n";
             break;
         case KagType::Say:

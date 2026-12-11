@@ -437,6 +437,7 @@ class KAGParser
 	var _transMs = 0;
 	var _transMethod = "";
 	var _scnSegCalls = 0;
+	var _scnSameBegins = 0;
 	var _scnSegEnd = 0;
 	var _scnSegErr = "";
 	var _fgLayer2 = void;
@@ -544,6 +545,17 @@ class KAGParser
 			if(st.length > 4) tl4 = st.substring(st.length - 4, 4);
 			if(st != "" && tl4 != ".scn") st = "scn/" + st + ".scn";
 		}
+		// M260：**重入闸**。真包 `start.ks` 的 `*envplay` 段以
+		// `[exit storage="start.ks" target="*gameend_title"]` 收尾，字面值就是
+		// 它自己；`exit` 一看到「不是当前剧本」就又 `_scnBegin(start.ks)`，
+		// 于是 begin 自己 → exit 自己 → begin 自己……实测一帧内 4 506 次，
+		// 永远走不到正文。同一个 storage 连续重开超过 3 次直接拒绝。
+		if(st == _scnPlayStorage)
+		{
+			_scnSameBegins++;
+			if(_scnSameBegins > 3) { _scnPlayErr = "reload-guard:" + st; return 0; }
+		}
+		else _scnSameBegins = 0;
 		_scnPlayStorage = st;
 		_scnBeginLog = (_scnBeginLog == "") ? ("[" + st + "]")
 			: (_scnBeginLog + "[" + st + "]");
@@ -1882,8 +1894,14 @@ class KAGParser
 		// 只有「这一屏收集过链接目标」的 `[s]` 才算菜单等待（替玩家选一项）；
 		// 没收集过链接的 `[s]`（标题页点一下继续）一律交回官方 —— 吞掉会把
 		// 续游链打断（REALSCNTAP 实测 137 位掉到 30 位）。
+		// M260：正文态（`_scnActive == 1`）里的 `[s]` **一律自己消费**。
+		// 交给官方会走进 KAGEnvironment 的 entryCommand → checkTrans →
+		// addAction，在真 KAGEX 骨架上必抛 `Member "transCount" does not
+		// exist`，Conductor.onError 打出「致命的なエラー」并把这一整段剧本
+		// 判死 —— 进正文后 17 帧全白、dialogLines 恒 0 的最后一环就是它。
+		// 我们的模型本来就是「一拍一段」，不需要 `[s]` 去等点击。
 		if((__gbK3Mask & 128) != 0 && nm == "s" && _selCount == 0
-		   && _scLinkTargets.count > 0)
+		   && (_scLinkTargets.count > 0 || _scnActive == 1))
 			return __scPickLinkTag();
 		// M184i：`[record]` 是「快速存档」（官方会去写书签文件）。宿主自己的
 		// 三槽存读档走 GalBoxVisual，这条路不需要真写文件；在单页自动推进
@@ -3793,7 +3811,20 @@ class KAGParser
 			// 它们在官方 handler 表里**有**条目，但骨架 MainWindow 没有
 			// 对应的停止面，真分发时炸 `Member "stop" does not exist`。
 			// open() 里是 force=1，所以这三条会被我们强制接管。
-			"stopbgm", "stopvideo", "video"];
+			"stopbgm", "stopvideo", "video",
+			// M260：`[ev file=attention notrans]`（custom.ks:63，*caution 段）。
+			// 官方分发进来必抛 `Cannot convert ((int)3 to Object)`，
+			// Conductor.onError 把整条链判成「致命的なエラー」并停在这里 ——
+			// 之后不管怎么点，curStorage/curLine 都停在这一处。
+			// `[ev]` 是「提示层（attention）」开关，属于视觉效果，先记账。
+			"ev",
+			// M260：`[wait time=9000]`。官方 wait 走 Conductor.wait 的时间轴，
+			// 在我们的骨架里抛 `Cannot convert ((int)1 to Object)`
+			// （custom.ks:70 就是它），一拍就判死。我们的节奏是「一拍一段」，
+			// 等待由点击驱动，不需要时间轴。
+			"wait",
+			// M260：真包自定义宏（scenario/macro.ks）—— 正文入口，见上面的 handler。
+			"ゲーム開始"];
 		__lateCtx = ctx;
 		var i = 0;
 		while(i < names.count)
@@ -4620,6 +4651,42 @@ class KAGParser
 						_nxtErrs++; _nxtErrMsg = "ss:" + _scnPlayErr;
 						return 0;
 					} incontextof ctx;
+				// M260：真包 `scenario/start.ks` 的正文入口是**游戏自定义宏**
+				// `[ゲーム開始 storage="001・アーサー王ver1.07.ks" target=""]`，
+				// 宏体定义在 `scenario/macro.ks`（[eval][set][exit]）。
+				// 我们的 parseKag 不做宏展开，这一行就成了「未知标签」被丢掉 ——
+				// 实测 `start.ks` → 22 节点、14 标签、0 句正文，`_scnSegEnd`
+				// 立刻变 1，正文永远不开始。
+				// 这里把宏名直接当标签接住：解析出 storage 就和「新游戏」走同一条
+				// `_scnBegin`（ScnEngine 解析 `scn/<name>.ks.scn`）。
+				else if(nm == "ゲーム開始")
+					h[nm] = function(elm) {
+						_nxtCalls++;
+						var st = (elm.storage === void) ? "" : "" + elm.storage;
+						_nxtLog = (_nxtLog + "ゲーム開始[" + st + "]");
+						if(_nxtLog.length > 300)
+							_nxtLog = _nxtLog.substring(_nxtLog.length - 300, 300);
+						_nxtStorage = st;
+						if(st == "") { _nxtErrs++; _nxtErrMsg = "gm:no-storage"; return 0; }
+						// 宏体（scenario/macro.ks）实际做三件事：
+						//   [eval delete tf.afterstory]
+						//   [set name='tf.start_storage' value=%storage]
+						//   [exit storage=%storage target="*jump"]
+						// `start.ks` 的 `*jump` 段随后靠 `&tf.start_storage`
+						// 调 `[next]`/`[scenestart]`。我们不展开宏，就必须把
+						// 那句 `[set]` 的副作用补上，否则 &tf.start_storage
+						// 一直是空 —— 实测正文入口就是这么被跳过的。
+						try
+						{
+							if(typeof global.tf != "Object") global.tf = %[];
+							global.tf.start_storage = st;
+							global.tf.start_target = (elm.target === void) ? "" : "" + elm.target;
+						}
+						catch(eGT) {}
+						if(_scnBegin(st) == 1) { _nxtOk++; return 1; }
+						_nxtErrs++; _nxtErrMsg = "gm:" + _scnPlayErr;
+						return 0;
+					} incontextof ctx;
 				// `[exit storage="start.ks" target="*gameend_title"]` ——
 				// 宏「ゲーム開始」展开后的第一句，也是「进正文」的正门。
 				else if(nm == "exit")
@@ -4670,6 +4737,20 @@ class KAGParser
 								__scPos = __scText.length;
 							_nxtOk++;
 							return 1;
+						}
+						// M260：正文态里 `[exit storage="001・アーサー王ver1.07.ks"]`
+						// 是**换一本真剧本**（宏「ゲーム開始」的最后一句）。真包里
+						// 这个名字对应的是编译后的 `scn/xxx.ks.scn`，不是文本，
+						// 走 `__scPushCall` 只会把二进制当源码塞进文本栈 ——
+						// 实测 start.ks 22 个节点一口气跑完、`_scnSegEnd=1`，
+						// 正文永远不开始（seg 恒 1、白屏）。
+						// 交给和「新游戏」同一条 `_scnBegin`（ScnEngine 解析 .scn）。
+						if(_scnActive == 1)
+						{
+							var bok = 0;
+							try { bok = _scnBegin(st); }
+							catch(eXB) { _nxtErrMsg = "exit-begin:" + eXB.message; }
+							if(bok == 1) { _nxtOk++; return 1; }
 						}
 						// 真的是**另一个文件**：切过去（不返回），再跳目标标签。
 						if(this.__scPushCall(st) == 1) __callDepth--;

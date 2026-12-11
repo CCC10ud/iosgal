@@ -4745,6 +4745,16 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)0);
                 return TJS_S_OK;
             }
+            if (std::getenv("GALBOX_SEG_DUMP")) {
+                int ln = 0; std::size_t st = 0;
+                while (st <= text.size()) {
+                    std::size_t nl = text.find('\n', st);
+                    if (nl == std::string::npos) break;
+                    std::fprintf(stderr, "[seg%lld:%d] %s\n", (long long)gScnSegCount,
+                                 ++ln, text.substr(st, nl - st).c_str());
+                    st = nl + 1;
+                }
+            }
             if (!galbox::host::WriteTextStorage("__scn_seg.ks", text)) {
                 gScnPlayError = "seg-write-failed";
                 if (result) *result = tTJSVariant((tjs_int)-1);
@@ -6703,11 +6713,46 @@ static void GbRenderDialogue(const std::string &who, const std::string &text) {
         gVisual.layers[bd.id] = bd;
         ++gWindowFills;
     }
+    // M261：已有底板也要**校正几何**。真 KAGEX 建的底版层几何是 (0,0,0,0)
+    /// 或屏幕外的坐标，只复用 id 会让「文字看得见、底板不见」—— 画面上
+    // 就是白底黑字贴在天上。这里统一拉回 (0, height-200, width, 200)。
+    {
+        VisualLayer &bd2 = gVisual.layers[gBackdropGid];
+        bd2.left = 0;
+        bd2.top = gVisual.height - 200;
+        bd2.width = gVisual.width;
+        bd2.height = 200;
+        bd2.visible = true;
+        if (bd2.opacity < 120) bd2.opacity = 178;
+        bool hasFill = false;
+        for (const auto &o : bd2.ops)
+            if (o.kind == 0) { hasFill = true; break; }
+        if (!hasFill) {
+            bd2.ops.clear();
+            VisualOp fill2;
+            fill2.kind = 0;
+            fill2.x = 0; fill2.y = 0;
+            fill2.w = bd2.width; fill2.h = bd2.height;
+            fill2.color = 0x0A0A12;
+            fill2.opacity = 178;
+            bd2.ops.push_back(fill2);
+            ++bd2.imageRev;
+        }
+    }
     // 文字层：没有就现建一个，挂在底板之上。
+    // M261：**只在几何合理时才复用游戏侧的层**。真 KAGEX 的消息层坐标来自
+    // `[meswinopt]`/Config（我们目前是 no-op），实测落到 (1832,1024)，
+    // 文字整段画在屏幕外 —— 帧 JSON 里 `text=2` 但画面上一个字都没有。
+    // 几何越界就另建一个我们自己的消息层（0, height-200）。
     int gid = -1;
     if (gLastTextGid >= 0 && gVisual.layers.find(gLastTextGid) != gVisual.layers.end() &&
-        gLastTextGid != gBackdropGid)
-        gid = gLastTextGid;
+        gLastTextGid != gBackdropGid) {
+        const VisualLayer &cand = gVisual.layers[gLastTextGid];
+        const bool geomOk =
+            cand.left >= -8.0 && cand.left <= gVisual.width - 200.0 &&
+            cand.top >= -8.0 && cand.top <= gVisual.height - 60.0;
+        if (geomOk) gid = gLastTextGid;
+    }
     if (gid < 0) {
         VisualLayer L;
         L.id = gVisual.nextId++;
@@ -6723,6 +6768,8 @@ static void GbRenderDialogue(const std::string &who, const std::string &text) {
         gid = L.id;
     }
     VisualLayer &L = gVisual.layers[gid];
+    L.left = 0;
+    L.top = gVisual.height - 200;
     L.ops.clear();
     ++L.imageRev;
     L.visible = true;
@@ -7053,6 +7100,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
+            " ; try { global.__galbox_tap += \"|sg=\" + kag.mainConductor._scnSegCalls"
+            "  + \"/\" + kag.mainConductor._scnSegEnd + \":\" + kag.mainConductor._scnSegErr; }"
+            " catch(esg9) { global.__galbox_tap += \"|sgE=\" + esg9.message; }\n"
             // M35：快进。菜单把 _fastOn 打开后，这一拍不再是「8 拍走一句」，
             // 而是「一直喂段、一直跑拍，直到段尾 / 选项 / 剧本结束」。这正是
             // 玩家按住 Ctrl 时的语义，也是 45 188 句对白唯一能忍的读法。
@@ -7068,13 +7118,19 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   catch(e2) { global.__galbox_tap = \"beat:\" + e2.message; break; }\n"
             "   b++;\n"
             "  }\n"
-            "  if(fast == 1 && kag.mainConductor._scnActive == 1\n"
-            "     && kag.mainConductor._scnSegEnd == 0\n"
-            "     && kag.conductor.status != kag.conductor.mRun) {\n"
+            // M260：**非快进也要喂段**。原来这一段被 `fast == 1` 挡着，
+            // 玩家正常点一下的路径里根本没有 `_scnSegPlay()` —— 上一段
+            // `kag.process()` 跑完、Conductor 落到 mStop（=0），队列空了，
+            // 于是每拍都 `processGo()` 空转：进正文后 40 帧 seg 恒 1、
+            // 永远是白屏。快进只是多喂几轮，喂段本身是每拍必须做的事。
+            "  var segFed2 = 0;\n"
+            "  if(kag.mainConductor._scnActive == 1\n"
+            "     && kag.mainConductor._scnSegEnd == 0) {\n"
             "   var _sn2 = 0;\n"
             "   try { _sn2 = kag.mainConductor._scnSegPlay(); } catch(esg2) {}\n"
-            "   if(_sn2 !== void && _sn2 > 0) { rounds++; continue; }\n"
+            "   if(_sn2 !== void && _sn2 > 0) segFed2 = 1;\n"
             "  }\n"
+            "  if(fast == 1 && segFed2 == 1) { rounds++; continue; }\n"
             "  rounds++;\n"
             "  if(fast == 0) break;\n"
             " }\n"
@@ -7113,6 +7169,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // _titleBtnReady / transCount ...）。真运行用的是游戏自己的
             // KAGEX，这些成员根本不存在 —— 不裹 try 的话，整拍点击会在
             // 「拼诊断字符串」这一步抛出去，玩家看到的就是「点了没反应」。
+            " var tcK = -8, tcF = -8;\n"
+            " try { tcK = kag.transCount; } catch(eTK) {}\n"
+            " try { if(kag.fore !== void && kag.fore.transCount !== void) tcF = kag.fore.transCount; } catch(eTF) {}\n"
             " try {\n"
             " global.__galbox_tap = (global.__galbox_tap == \"\" ? \"ok\" : global.__galbox_tap)\n"
             "  + \"|\" + before + \"->\" + kag.conductor.status\n"
@@ -7122,8 +7181,12 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // 看不出停在哪；lastTagName 是 Conductor.onTag 每次前置的，直接可读。
             "  + \"|lt=\" + (kag.mainConductor.lastTagName === void"
             "           ? \"?\" : kag.mainConductor.lastTagName)"
-            "  + \"|tc=\" + kag.transCount"
-            "  + \",\" + (kag.fore.transCount === void ? -9 : kag.fore.transCount)"
+            // M260：`kag.transCount` 属于骨架成员，真 KAGEX 的 MainWindow 里
+            // 没有这个 var，读它就是 `Member "transCount" does not exist`。
+            // 这一句原来裸露在拼串里，一抛就把整次点击（以及随后的标签处理）
+            // 带崩 —— 进正文后每帧重试同一个 tag、永久白屏的正是这里。
+            "  + \"|tc=\" + tcK"
+            "  + \",\" + tcF"
             "  + \"|cs=\" + kag.conductor.status\n"
             // M129 诊断：标题按钮按下去之后到底发生了什么。真包在标题页停住
             // 时，第一件要分清的是「没按下」「按下但 start.ks 没跑起来」。

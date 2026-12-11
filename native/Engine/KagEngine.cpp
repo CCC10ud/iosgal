@@ -498,6 +498,21 @@ KagScript parseKag(const std::string& text) {
             // `[emb exp=...]`、`[syshook]` 这些引擎命令原样混进对白，
             // 真机上的“乱码”就是这些命令行本身）。KAG 里未知标签是错误，
             // 但显示原文比不显示更糟：只记警告，正文跳过。
+            // M260：**游戏自定义宏**不能当未知标签丢掉。
+            // 真包 `scenario/start.ks` 的正文入口是宏
+            // `[ゲーム開始 storage="001・アーサー王ver1.07.ks" target=""]`
+            // （宏体在 scenario/macro.ks：eval/set/exit）。丢掉它，start.ks
+            // 就只剩 14 个标签 + 8 个空节点，正文永远进不去。
+            // 保留成 Meta（text 原样），由 TJS 侧同名 handler 接住并走
+            // `_scnBegin(storage)` —— 和「新游戏」完全同一条路。
+            if (tag == "ゲーム開始" || tag == "ゲーム終了") {
+                flush();
+                KagNode mn;
+                mn.type = KagType::Meta;
+                mn.text = "[" + body + "]";
+                push(mn);
+                continue;
+            }
             if (linkMode) linkText.append("[").append(body).append("]");
             out.warnings.push_back("第 " + std::to_string(lineNo) + " 行未支持标签: " + tag);
             continue;
