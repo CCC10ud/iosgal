@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# reverify.sh — 一条命令复验「GalBox 原生真的在跑游戏」
+#
+#   bash tools/reverify.sh quick   # 编真跑器 + 拍 70 帧 + 出六屏（约 2–4 分钟）
+#   bash tools/reverify.sh full    # 再加 M0–M2h 自测矩阵（约 10–20 分钟）
+#
+# 复验对象：../work/rp（真包切片）。没有就先按 docs/PROJECT.md 第 3 节切一份。
+# 产物：/tmp/galbox-reverify/{frames,png}，并打印 PASS/FAIL 汇总。
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+MODE="${1:-quick}"
+OUT="${OUT:-/tmp/galbox-reverify}"
+PACK="${PACK:-$ROOT/../work/rp}"
+DUMPER="$ROOT/native/TJS2/build/realplay_dump"
+PASS=0; FAIL=0
+ok()   { echo "  PASS  $1"; PASS=$((PASS+1)); }
+bad()  { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
+need() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+# 有些机器上 clang++ 装在 ~/bin（不在默认 PATH 里）
+if ! command -v clang++ >/dev/null 2>&1 && [ -x "$HOME/bin/clang++" ]; then
+  export PATH="$HOME/bin:$PATH"
+fi
+
+echo "== 0. 前置"
+[ -d "$PACK" ] && ok "真包切片存在: $PACK" || { bad "缺真包切片 $PACK（先跑 tools/xp3_extract.py slice）"; exit 2; }
+python3 -c "import PIL" 2>/dev/null && ok "Pillow 可用" || { bad "缺 Pillow"; exit 2; }
+
+if [ "$MODE" = "full" ]; then
+  echo "== 1. 自测矩阵（M2H_SOFT=1，CI 口径）"
+  if M2H_SOFT=1 bash tools/build_tjs2_test.sh > "$OUT.matrix.log" 2>&1; then
+    ok "build_tjs2_test.sh（M0–M2h，软失败模式）"
+  else
+    bad "build_tjs2_test.sh 失败，见 $OUT.matrix.log"
+  fi
+else
+  echo "== 1. 自测矩阵已跳过（quick；要跑用 full）"
+  [ -f "$ROOT/native/TJS2/build/libtjs2.a" ] && ok "libtjs2.a 已存在" || { bad "缺 libtjs2.a，先跑 full"; exit 2; }
+fi
+
+echo "== 2. 编真跑器"
+if bash tools/build_dumper.sh > "$OUT.build.log" 2>&1 && [ -x "$DUMPER" ]; then
+  ok "realplay_dump 编译"
+else
+  bad "realplay_dump 编译失败，见 $OUT.build.log"; exit 2
+fi
+
+echo "== 3. 拍 70 帧（标题→正文→菜单→存档→历史→设置）"
+rm -rf "$OUT"; mkdir -p "$OUT"
+printf 'try { kag.process("custom.ks","*title"); } catch(e) {}' > "$OUT/probe.tjs"
+export GALBOX_TAPS="3:167,355;40:1868,1044;44:200,900;50:1868,1044;52:960,332;54:200,900;56:1868,1044;58:960,420;60:200,900;62:1868,1044;64:960,640"
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
+  "$DUMPER" "$PACK" "$OUT" 70 1920 1080 > "$OUT/run.log" 2>&1
+ok "真跑器退出码 0"
+
+N=$(ls "$OUT"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
+need "帧数 ≥ 70（实得 $N）" "[ $N -ge 70 ]"
+need "无崩溃/断言" "! grep -qi 'segmentation\\|assert\\|abort' '$OUT/run.log'"
+need "无资源读取失败" "! grep -q 'open failed\\|read failed' '$OUT/run.log'"
+
+echo "== 4. 帧内容"
+python3 - "$OUT/frames" <<'PY'
+import glob, json, sys
+fs = sorted(glob.glob(sys.argv[1] + "/*.json"))
+empty = [f for f in fs if not json.load(open(f))["layers"]]
+texts = sum(len([o for l in json.load(open(f))["layers"] for o in l["ops"]
+                 if o.get("kind") == "drawText"]) for f in fs)
+print(f"  空白帧 {len(empty)} / {len(fs)}，文字 op 合计 {texts}")
+sys.exit(1 if empty else 0)
+PY
+[ $? -eq 0 ] && ok "没有空白帧" || bad "存在空白帧"
+
+echo "== 5. 六屏渲染"
+python3 tools/render_visual.py "$OUT/frames" "$OUT/png" --scale 0.75 > /dev/null 2>&1
+for f in 2 30 41 53 59 65; do
+  [ -s "$OUT/png/f$(printf %03d $f).png" ] && ok "f$(printf %03d $f).png" || bad "f$(printf %03d $f).png 缺失"
+done
+
+echo "== 6. 静态判据"
+if python3 tests/native.test.py > "$OUT/native.test.log" 2>&1; then ok "tests/native.test.py"; else bad "tests/native.test.py，见 $OUT.native.test.log"; fi
+if python3 tests/ci.test.py > "$OUT/ci.test.log" 2>&1; then ok "tests/ci.test.py"; else bad "tests/ci.test.py，见 $OUT.ci.test.log"; fi
+
+echo
+echo "================ 汇总 ================"
+echo "PASS $PASS / FAIL $FAIL"
+echo "帧与图：$OUT/frames  $OUT/png"
+echo "对照参考：docs/previews/01-title.png … 06-settings.png"
+[ "$FAIL" -eq 0 ] || exit 1

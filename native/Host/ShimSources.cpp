@@ -5144,6 +5144,10 @@ class KAGParser
 				_tapChoice = "set2";
 				return 1;
 			}
+			// M289：点设置面板外面也关掉。此前只有面板内部能关，而面板外的
+			// 点击会穿透到下一层（菜单/正文），玩家看到「设置开着、点哪儿都不对」。
+			_tapChoice = "set2";
+			return 1;
 		}
 		// M31：槽面板比历史面板更高一层（它是从菜单里点出来的二级面板）。
 		if(_slotOpen == 1)
@@ -5173,6 +5177,11 @@ class KAGParser
 				_tapChoice = "histclose";
 				return 1;
 			}
+			// M289：点面板外同样关。历史面板 560×520 盖住屏幕正中，
+			// 之前面板外点击落空、面板留在最上层继续吃后续点击，
+			// 表现为「菜单开得了、设置点不开」。
+			_tapChoice = "histclose";
+			return 1;
 		}
 		// M27：打开的面板优先吃点击（模态），其次菜单按钮。
 		if(_menuOpen == 1)

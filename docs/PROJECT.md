@@ -1,0 +1,329 @@
+# GalBox 原生 · 项目复验手册
+
+> 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
+> 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
+>
+> 版本基线：`02ec7e5` + M289（出包基线 `645b5be`）｜最后更新：2026-12-12
+
+---
+
+## 1. 这是什么 / 不是什么
+
+**是**：自研 iOS 端的 Kirikiri / KAGEX 运行时。把游戏自己的 `data.xp3`（或解包目录）交给它，它自己解析 TJS2 字节码、执行游戏自己的 `system/*.tjs`、自己解析 `.ks/.scn` 剧本、自己画图层（背景/立绘/对白框/按钮），并接受触屏点击。
+
+判定「真跑」的三条硬标准（复验时逐条核）：
+
+1. **剧本是游戏的**：对白文本、说话人、章节顺序全部来自包内 `.scn/.ks`，代码里没有硬编码剧情。
+2. **UI 是游戏的**：标题页的 8 个按钮来自 `pimg`（真图像 + 真坐标命中），菜单/存档/历史是宿主按 KAG 语义绘制的层，不是预先摆好的固定按钮条。
+3. **触屏有效**：点哪走哪——点标题「新游戏」进正文、点右下「菜单」开面板、点行执行存档/读档/设置。
+
+**不是**（这四条被用户明确否决过，别往回退）：
+
+- ❌ WKWebView 套壳、HTML 复刻 UI
+- ❌ 「读剧本 → 自己排版 → 自设七按钮」的外壳
+- ❌ 只载入剧本静态展示、不执行 KAG tag
+- ❌ 复刻 Kirikiri 的全部行为（目标是跑通真实流通包，不是兼容层大全）
+
+---
+
+## 2. 架构与目录
+
+```
+data.xp3 / 解包目录
+      │  XP3Archive / 目录直读
+      ▼
+ HostBridge (C++)  ── 注册原生类：Storages / Scripts / System / Layer / Window / KAGParser …
+      │
+      ├─ TJS2 官方核心（native/TJS2/src，vendored，改动用 PATCHES.md 记录）
+      │        └─ 执行游戏自己的 system/*.tjs + main/*.tjs
+      │
+      ├─ KAG 语义层（native/KAG/src/system/GalBox*.tjs，11 个内嵌骨架）
+      │        解析 tag、维护 message/layer 状态机、面板模态、存档槽
+      │
+      ├─ Engine：ScnEngine（.scn 二进制剧本）、KagEngine（.ks）、
+      │          SpriteLoader / CharacterSprite（立绘合成）、TlgDecoder、Audio
+      │
+      └─ 画布快照：GalBoxTJS2VisualSnapshot() → 图层数组（left/top/ops/位图）
+               ├─ iOS：VisualSceneView.swift 按 seq 叠 UIView
+               └─ Linux：realplay_dump 落 JSON → tools/render_visual.py 合成 PNG
+```
+
+关键路径：
+
+| 路径 | 作用 |
+| --- | --- |
+| `native/TJS2/src/` | 官方 TJS2 核心（1.5 MB），改动见 `native/TJS2/PATCHES.md` |
+| `native/Host/HostBridge.cpp` | 最大的一块：原生类注册、Storages、面板层（`GbUiPanelSync`）、`GALBOX_TAPS` 脚本化点按 |
+| `native/Host/realplay_dump.cpp` | 无头真跑器：喂段、拍帧、写 JSON |
+| `native/Host/ShimSources.cpp` | **生成物**，由 `tools/gen_shim_sources.py` 从 11 个 `.tjs` 生成 |
+| `native/KAG/src/system/GalBox*.tjs` | 骨架真源（改这里，不要改 ShimSources.cpp） |
+| `ios-native/GalBoxNative/` | UIKit 壳：`LibraryViewController` 导入包、`GameViewController` + `VisualSceneView` 呈现与触屏 |
+| `tools/build_dumper.sh` | 一键编 `realplay_dump` |
+| `tools/reverify.sh` | 一键复验：编真跑器 → 拍 70 帧 → 出六屏 → 跑静态判据，打印 PASS/FAIL |
+| `tools/render_visual.py` | 帧 JSON → PNG（与 `VisualSceneView.swift` 语义一致） |
+| `tools/build_tjs2_test.sh` | M0–M2h 自测矩阵（CI 与本地同一套） |
+| `.github/workflows/build-native-ipa.yml` | 出包：ubuntu 自测 job + macOS 打包 job |
+
+---
+
+## 3. 环境
+
+**Linux（自验，推荐）**
+
+```bash
+python3 -c "import PIL; print(PIL.__version__)"   # 渲染 PNG 需要 Pillow
+clang++ --version || g++ --version                # 任一即可，脚本会自动回退
+# 依赖：zlib、pthread；无网络依赖（TJS2 已 vendored）
+```
+
+**macOS（出包）**：Xcode + `xcodebuild`，部署目标 iOS 15.0，Bundle ID `com.galbox.native`。
+
+**真包切片**（复验必须有游戏数据，仓库里不带）：
+
+```bash
+python3 tools/xp3_extract.py summary /path/data.xp3          # 只读索引，几秒
+python3 tools/xp3_extract.py slice  /path/data.xp3 ../work/rp 60   # 60 MB 预算
+```
+
+切片产出 845 个文件 / 184 MB（221 个 `.tjs`、149+60 个 `.png`、105 个 `.pimg`、26 个 `.tlg`、34 个 `.ks`、6 个 `.scn`），够跑标题 → 正文 → 面板全流程。**不需要**手动往 `system/` 拷骨架：包里没有骨架时，11 个骨架自动用内嵌源码装上。
+
+---
+
+## 4. 复现路径（三个命令）
+
+### 4.1 编真跑器
+
+```bash
+# 首次：编 TJS2 静态库（顺带跑 M0–M2h 自测）
+M2H_SOFT=1 bash tools/build_tjs2_test.sh
+
+# 编/重编 realplay_dump（改过 .tjs 必须重跑，它会把骨架重新生成进二进制）
+bash tools/build_dumper.sh            # 增量
+bash tools/build_dumper.sh --clean    # 全量
+```
+
+产物：`native/TJS2/build/realplay_dump`。
+
+### 4.2 拍帧
+
+```bash
+cd repo
+printf 'try { kag.process("custom.ks","*title"); } catch(e) {}' > /tmp/probe.tjs
+
+GALBOX_TAPS="3:167,355" \
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE=/tmp/probe.tjs \
+./native/TJS2/build/realplay_dump ../work/rp /tmp/run 70 1920 1080
+```
+
+参数：`<包目录> <输出目录> [帧数] [宽] [高]`；默认 40 帧 / 1920×1080。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `GALBOX_TAPS="帧:x,y;帧:x,y"` | 玩家操作脚本：在第 N 帧把点击投到 (x,y)。坐标是 1920×1080 舞台坐标 |
+| `GALBOX_AUTOLOAD=1` | 自动 `kag.process("custom.ks")` 进游戏入口 |
+| `GALBOX_PROBE=/tmp/probe.tjs` | 启动后执行的探针脚本（上面那行就是进标题） |
+| `GALBOX_GLOBAL_FN_FALLBACK=1` | 全局函数名解析兜底（真包需要） |
+| `GALBOX_DEBUG_ECHO=1` | 回显游戏内部状态 |
+| `GALBOX_EXC_LOG=1` / `GALBOX_ERR_BT` | 异常与调用栈诊断 |
+| `GALBOX_NO_SHIM=1` | 整组骨架不装（排查用，正常别开） |
+
+输出：
+
+- `/tmp/run/frames/f000.json …`：每帧图层快照（`layers[].ops[]` 里是 `drawText` / `fillRect` / 位图）
+- 每帧一行诊断（stdout），字段含义：
+
+```
+|mo=_menuOpen,,动作序号       菜单状态机
+|slot=_slotOpen,_slotMode,..  存档槽面板
+|set=_setOpen,_setGapIdx,..   设置面板
+|chap=_chapOpen,...           章节回览
+|sb=                         剧本喂段日志（400 字上限）
+|sp=播放次数,错误数,错误串     剧本执行
+|bgs= / fgs= / fgl=           背景 / 立绘 / 立绘层数
+```
+
+### 4.3 出图
+
+```bash
+python3 tools/render_visual.py /tmp/run/frames /tmp/run/png --scale 0.75 --only 3
+# --only 只认纯数字帧号（30），不认 f030
+```
+
+渲染语义与 `VisualSceneView.swift` 一一对应：按 `seq` 叠层、绝对坐标=父链 left/top 累加、层内裁剪、`opacity/255`、`visible=false` 不画。
+
+**已知渲染差异（不是引擎缺陷）**：PIL 的 Noto CJK 字形宽度大于 iOS 原生字体，同一 `size=30` 的句子在预览图里比真机大 ~1.5 倍，长句可能顶到右边界。**判排版以真机为准，判内容以帧 JSON 为准**。
+
+---
+
+## 5. 自测矩阵与当前结果
+
+```bash
+M2H_SOFT=1 bash tools/build_tjs2_test.sh   # CI 口径：M2h 降级告警，其余硬判
+python3 tests/native.test.py               # 静态判据 + 闭环保真
+python3 tests/ci.test.py                   # 出包链路预检（含 verify_ipa 正反例）
+python3 tools/verify_native.py             # C++ 内核 + XP3 夹具
+```
+
+| 套件 | 覆盖 | 当前 |
+| --- | --- | --- |
+| M0 | TJS2 eval / 字节码 | ✅ |
+| M1 / M1c / M1v | XP3 读取、HostBridge 边界、快照为空 | ✅ |
+| M2a–M2g | 官方 system/*.tjs、Storages 自动路径、正则、Layer/Window 继承、KAGParser | ✅ |
+| M2h | 80 个里程碑场景 | ⚠️ 73 过 / 7 未过 |
+| `native.test.py` | 静态结构判据 | ✅ |
+| `ci.test.py` | ipa 结构与 plist | ✅ |
+
+M2h 未过的 7 个（**均为「官方 KAG 源码链」里程碑套件与本项目自写骨架的口径差**，不影响真包游玩）：
+
+```
+NOLVOID  REALSPRITE  REALSCN  SYSHOOK  BC  BCCHAIN  BCENTRY
+```
+
+- `REALSPRITE`：夹具缺 `fgimage/funa/funa_0_1907.tlg`（数据缺口，不是代码）
+- 其余 6 个：官方链期待的行为我们没有逐字实现（如 BC 系列的字节码边界用例）
+
+CI 里这 7 个只降级为告警（`M2H_SOFT=1`），**本地不设该变量时仍是硬红**——这是有意保留的信号，别为了绿灯删用例。
+
+---
+
+## 6. 玩家视角复验清单
+
+### 6.1 一键复现六屏
+
+```bash
+GALBOX_TAPS="3:167,355;\
+40:1868,1044;44:200,900;\
+50:1868,1044;52:960,332;54:200,900;\
+56:1868,1044;58:960,420;60:200,900;\
+62:1868,1044;64:960,640" \
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE=/tmp/probe.tjs \
+./native/TJS2/build/realplay_dump ../work/rp /tmp/prev 70 1920 1080
+```
+
+（同一条链路已封装：`bash tools/reverify.sh quick`，产物落 `/tmp/galbox-reverify`，末尾打印 PASS/FAIL 汇总。）
+
+对应产物（帧号 → 界面）：
+
+| 帧 | 操作 | 应看到 | 参考图 |
+| --- | --- | --- | --- |
+| 2 | — | 标题页：千恋＊万花 主视觉 + 8 个按钮 | `docs/previews/01-title.png` |
+| 30 | 点 167,355 进新游戏 | 街景 + 芦花立绘 + 说话人 + 对白 + 右下「菜单」 | `docs/previews/02-play.png` |
+| 41 | 点 1868,1044 开菜单 | 十行面板：存档/读档/历史/快进/自动/快速存档/快速读档/设置/章节回览/返回 | `docs/previews/03-menu.png` |
+| 53 | 开菜单 → 点「存档」（y=332） | 「存档到哪个槽」+ 槽 1/2/3（空） | `docs/previews/04-slot.png` |
+| 59 | 开菜单 → 点「历史」（y=420） | 12 行真读过的对白，可翻可关，点面板外也关 | `docs/previews/05-history.png` |
+| 65 | 开菜单 → 点「设置」（y=640） | 自动间隔 / 字号 / 返回 三行可点 | `docs/previews/06-settings.png` |
+
+### 6.2 触屏命中表（1920×1080，改 UI 后必须同步改这张表）
+
+| 目标 | 命中区 / 坐标 |
+| --- | --- |
+| 标题「新游戏」 | (167, 355)（来自 `pimg` 的 `@newgame 64,328`） |
+| 正文「菜单」按钮 | 1832–1904 × 1024–1064 → 点 (1868, 1044) |
+| 菜单第 i 行（i=0…9） | y = 310 + 44i：332 存档、376 读档、420 历史、464 快进、508 自动、552 快速存档、596 快速读档、640 设置、684 章节回览、728 返回；面板 360×472，左上 (780, 304) |
+| 存档槽 / 设置 第 i 行 | y = 496 + 44i：518 / 562 / 606 |
+| 历史面板 | 560×520 居中，行高 36，首行 y=40，最多 12 行 |
+| 章节回览 | 520×408，行高 32，正文首行 y=py+12+32，第 10 行「× 关闭」≈ y 675 |
+| 关闭面板 | 点面板外的任意处都能关（菜单/槽/章节回览） |
+
+### 6.3 通过判据（700 帧长跑，实测值可对照）
+
+```bash
+GALBOX_TAPS="3:167,355;<连续点屏 4..59 各一帧 960,540>" \
+... ./realplay_dump ../work/rp /tmp/acc 701 1920 1080
+```
+
+| 指标 | 阈值 | 参考实测（`/tmp/accD`） |
+| --- | --- | --- |
+| 崩溃 / 断言 | 0 | 0 |
+| 资源读取失败 | 0 | 0 |
+| 有图像的帧 | 100% | 701 / 701 |
+| 落字对白 | > 1000 句 | 1358 句 |
+| 喂段 | > 500 | 595 段 |
+| 音频 cue | 有时序不丢 | 1786 条 |
+| 面板打开期间剧情推进 | 0 句（模态） | 符合 |
+| 「画面不动」区间 | 只允许面板打开期间 | 符合 |
+
+已知良性噪声：`custom.ks:97` 每次启动抛 2 次 `Cannot convert ((int)13 to Object)`（发生在 `[begintrans]`/`[endtrans]`），流程与画面不受影响。
+
+### 6.4 八项历史缺陷回归（这八条曾经真的坏过）
+
+| # | 症状 | 现在怎么判它真的好了 |
+| --- | --- | --- |
+| 1 | 设置面板「点得开、看不见」 | 帧 JSON 里出现 `@@ui:panel` 文字 op，且 `set=` 非 0 |
+| 2 | 开面板时剧情自己在播 | 面板打开的那些帧，`sb=`/对白行号不前进 |
+| 3 | 读档只拨游标、不换剧本 | 存档在 A 章 → 播到 B 章 → 读档 → 回到 A 章那句 |
+| 4 | 章节播完跳回本章开头重播 | 长跑 300+ 帧，同一段 `.scn` 不被从头重开 |
+| 5 | 面板文字画两遍（鬼影） | 面板帧里同一句只出现一次 |
+| 6 | 章节回览关不掉 | 点「× 关闭」或面板外都能关，关后剧情继续 |
+| 7 | 面板被立绘压在下面 | 面板帧的 `seq` 大于所有立绘层 |
+| 8 | 历史/设置面板「点外面关不掉」，且残留面板继续吃点击（表现为「菜单开得了、设置点不开」） | 开历史 → 点面板外 → 再开菜单 → 点设置，65 帧内必须出现「设置」面板（M289 修的正是这条） |
+
+---
+
+## 7. 交付物与出包
+
+| 产物 | 位置 / 链接 | 校验 |
+| --- | --- | --- |
+| ad-hoc ipa | `galbox_out_new/GalBoxNative-adhoc.ipa` | 1,821,554 B，md5 `7d49de5d0927c7fe8ad6c8d2fe123577` |
+| unsigned ipa | `galbox_out_new/GalBoxNative-unsigned.ipa` | 1,799,853 B，md5 `8929c1d54de5b305a80a2820f0f6c56f` |
+| CI 运行 | run `48801224349`（Linux 自测 + macOS 打包全绿） | `GalBoxBuild = 645b5be` |
+| 验收报告 | `docs/acceptance/GalBox-验收报告-M287.md` | 701 帧数据 + 7 项修复说明 |
+| 界面预览 | `docs/previews/01-title.png … 06-settings.png` | 1920×1080 渲染帧 |
+
+plist 事实：`com.galbox.native`、显示名「GalBox 原生」、`CFBundleShortVersionString 1.0`、`CFBundleVersion 1`、`MinimumOSVersion 15.0`。
+
+出包链路：
+
+```bash
+bash tools/prepare_ci_repo.py      # 把工程整理成可 push 的干净仓库
+git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.yml
+# artifact: GalBoxNative-ios27-sideload（内含两版 ipa）+ GalBoxNative-build-log
+```
+
+**坑**：macOS runner 只能用 `macos-15-intel`。`macos-latest` / `macos-15` / `macos-26` / `macos-13` 全部 queued → cancelled，ipa 永远出不来。
+
+---
+
+## 8. 已知边界（复验时不要当 bug 报）
+
+| 级别 | 现象 | 说明 |
+| --- | --- | --- |
+| P2 | 读档落点比存档点差 1–3 句 | 游标按节点计数，同段 `.scn` 里 `[jump]`/非对白节点会让节点序与「那一句」错开；不错章、不丢进度 |
+| P2 | 章节回览显示 `com_part_2:2` 而非章节名 | 真章名在章名表里，还没接 |
+| P2 | 音频只有 cue，没有解码播放 | 1786 条 cue 时序已记全，播放器未接 |
+| P3 | 切片集缺后段章节（如 `523・サブ－芦花（after）`） | 播到章尾停在最后一句，不报错不崩；真机完整包不受影响 |
+| P3 | E-mote 立绘动效未实现 | 该作 `Plugins.link("motionplayer.dll")`，静态立绘正常 |
+| — | 预览图字号偏大 | 渲染器失真，见 4.3 |
+
+---
+
+## 9. 排障（TJS2 移植的坑，几乎都在这几条）
+
+改 `.tjs` 后的正确顺序：**改 `native/KAG/src/system/*.tjs` → `bash tools/build_dumper.sh`（内部会跑 `gen_shim_sources.py`）**。只改 `.tjs` 不重编，跑的还是旧骨架——最常见的「假红」。
+
+| 坑 | 现象 | 处理 |
+| --- | --- | --- |
+| 数组字符串下标赋值 | 静默丢弃，不报错 | 改用具名成员或 `push` |
+| 函数实参里的数组字面量 `f([])` | 抛异常 | 先赋给局部变量再传 |
+| `obj["算出来的成员名"]` 读 | 抛 | 用 `if/else` 分支固定成员名 |
+| 空串取 `.length` | SIGSEGV | 先判空 |
+| `ttstr(const char*)` 带 CJK | 乱码（走本地代码页） | `ttstr(Utf8ToWide(s).c_str())` |
+| 往 `parentLayer.window` 写成员 | 抛 | 改走宿主方法 |
+| 删语句时调用跨两行 | 删首行留下孤立实参 → 语法错，整类不建立 | 删整段，或删后跑一次自测 |
+| `global.X = class X{}` 整段 | 编译失败 | 分开声明 |
+| `new` 一个 function 对象 | INVALIDTYPE | 用 `new` 真正的 class |
+| `kag.process("custom.ks")` 直接进 | `selopt` 前 SIGSEGV | 走 `sysjump title` 链路 |
+| `/tmp` 被清空 | 探针 / 帧目录消失 | 探针每次重写；产物落 `work/` 或 `docs/` |
+| `grep -q` 配 `set -o pipefail` | 假红（SIGPIPE） | 先落清单文件再 grep |
+
+---
+
+## 10. 复验结论怎么写
+
+按「跑通 / 未跑通」两栏写，每条附**命令 + 帧号 + 证据路径**，不要只写「正常」。最低要求：
+
+1. 第 4 节三条命令的退出码
+2. 第 6.1 六屏是否与 `docs/previews/` 一致
+3. 第 6.3 七项指标实测值
+4. 第 6.4 八条回归逐条通过/失败
+5. 第 5 节自测矩阵结果（含 M2h 7 个未过场景当前状态）
