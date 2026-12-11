@@ -668,6 +668,7 @@ bool gRetainEngineAfterExec = false;
 
 static void ReleaseRetainedEngine() {
     if (!gRetainedEngine) return;
+    if (gActiveEngine == gRetainedEngine) gActiveEngine = nullptr;
     try { gRetainedEngine->Release(); } catch (...) {}
     gRetainedEngine = nullptr;
 }
@@ -1333,6 +1334,13 @@ public:
             try {
                 gActiveEngine->EvalExpression(expr.c_str(), out, NULL,
                                              TJS_W("Scripts.eval"), 0);
+            } catch (const eTJSError &e) {
+                ttstr gm = e.GetMessage();
+                gLastScriptError = "Scripts.eval threw";
+                if (std::getenv("GALBOX_EVAL_DBG"))
+                    std::fprintf(stderr, "[scripts-eval] expr=%ls err=%ls\n",
+                        (const wchar_t*)expr.c_str(), (const wchar_t*)gm.c_str());
+                return TJS_E_FAIL;
             } catch (...) {
                 gLastScriptError = "Scripts.eval threw";
                 return TJS_E_FAIL;
@@ -6244,7 +6252,15 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
             catch (...) { if (reason.empty()) reason = "tTJS::Release threw"; }
         }
     }
-    gActiveEngine = nullptr;
+    // M246：保活引擎时**不能**把 gActiveEngine 清空。
+    // 生命周期原本是「ExecScript 返回 → gActiveEngine=nullptr」，可引擎是
+    // 保活的（后续 AdvanceTap / 探针 / 播放都跑在 gRetainedEngine 上），
+    // 于是那之后所有原生方法（Scripts.eval / execStorage / Storages.*）
+    // 都走进 `if(!gActiveEngine) return TJS_E_FAIL`，TJS2 把它翻成
+    // `Unknown failure : FFFFFFFF`。真包标题画面的 [title_bg] 就是死在这里：
+    // world.tjs 的 _getImageName 走 Scripts.eval 求值图片名，拿到 E_FAIL
+    // 直接「致命的なエラー」，整张标题图进不了层。
+    gActiveEngine = gRetainedEngine;
 
     const unsigned readDelta = galbox::host::ReadCallCount() - readsBefore;
     bool ok = reason.empty();
