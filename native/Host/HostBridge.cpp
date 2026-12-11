@@ -337,6 +337,7 @@ int gScnPlayTexts = 0;
 int gScnPlayScenes = 0;
 std::string gScnPlayStorage;
 std::string gScnPlayError;
+std::string gScnLoadedStorage;   // M281：最近一次 loadScnProgress 读的是哪本
 int gScnSprites = 0;
 int gScnSpriteMissing = 0;   // M6：剧情立绘成功对上层表基名的数量
 // M14：剧情分段进料。`kag.process` 是同步跑到底的，所以「点一下走一句」只能
@@ -4769,15 +4770,25 @@ public:
             }
             size_t i = gScnCursor;
             int said = 0;
-            // Label / Jump 一出现就把剩下的并进这一段 —— 跨段跳转和跨段 label
-            // 在 KAG 里都不成立（每次 process 都是新的调用栈）。
+            int jumps = 0;
+            // M282：`[jump target=*label]` 必须**跟到标签**，不能当成「本段结束」。
+            // 真包每章内部大量用 jump 做分支收束（诊断里 `jp=..,label:*dummy5`），
+            // 以前一跳就把整章收掉 → 表现为「剧情突然回到本章开头重播、进度倒退」。
+            // 现在同文件内解析到标签，续着往下收对白；跨文件跳转仍按结束处理（
+            // 交给 _scnFlowNext 换本）。单次调用最多跟 64 跳，防死循环。
             while (i < gScnNodes.size()) {
                 const auto t = gScnNodes[i].type;
-                // 只有 Jump 需要「剩下的并进来」（跳转目标必须在同一段里）。
-                // Label 只是段首标签，跨段各自定义互不冲突，可以照常切。
                 if (t == galbox::KagType::Jump) {
-                    i = gScnNodes.size();
-                    break;
+                    if (!gScnNodes[i].callStorage.empty()) { i = gScnNodes.size(); break; }
+                    const std::string tgt0 = gScnNodes[i].target;
+                    std::string tgt = tgt0;
+                    if (!tgt.empty() && tgt[0] == '*') tgt = tgt.substr(1);
+                    auto it = gScnLabels.find(tgt);
+                    if (it == gScnLabels.end()) it = gScnLabels.find(tgt0);
+                    if (it == gScnLabels.end() || ++jumps > 64) { i = gScnNodes.size(); break; }
+                    if (said > 0) break;              // 本段已有对白：跳转留给下一段
+                    i = it->second + 1;               // 跨过 label 节点自身
+                    continue;
                 }
                 // M26：选项单独成段。菜单要停下来等点击，跟对白混在一段里
                 // 会被同一次 process 一路推过去（选项还没画就被下一句覆盖）。
@@ -5410,6 +5421,7 @@ public:
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
             }
+            gScnLoadedStorage = storage;   // M281：读档要换播哪一本，TJS 侧需要知道
             gScnCursor = (want < 0) ? 0 : (size_t)want;
             if (gScnCursor > gScnNodes.size()) gScnCursor = gScnNodes.size();
             ++gScnLoads;
@@ -5418,6 +5430,13 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(loadScnProgress)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnLoadedStorage)
+        {
+            if (result) *result = tTJSVariant(ttstr(Utf8ToWide(gScnLoadedStorage.c_str()).c_str()));
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnLoadedStorage)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(scnSegCount)
         {
@@ -7339,7 +7358,12 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // 结果玩家一翻历史，游标就被偷偷往前推一句（历史总行数跟着涨）。
             "  var _frozen = 0;"
             "  try { if(kag.mainConductor._histOpen == 1) _frozen = 1;"
-            "    if(kag.mainConductor._slotOpen == 1) _frozen = 1; } catch(efz) {}"
+            "    if(kag.mainConductor._slotOpen == 1) _frozen = 1;"
+            // M282：菜单和设置漏在这条闸门外 —— 实测开着菜单/设置时每点一下
+            // 背景剧情都往下走一句（玩家在调字号，剧情自己在播）。
+            "    if(kag.mainConductor._menuOpen == 1) _frozen = 1;"
+            "    if(kag.mainConductor._setOpen == 1) _frozen = 1;"
+            "    if(kag.mainConductor._chapOpen == 1) _frozen = 1; } catch(efz) {}"
             "  if(_frozen == 0 && apulse == 0 && kag.mainConductor._scnActive == 1"
             "     && kag.mainConductor._scnSegEnd == 0"
             "     && kag.conductor.status != kag.conductor.mRun) {"
@@ -7380,7 +7404,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " var mnpModal = 0;\n"
             " try { if(kag.mainConductor._menuOpen == 1) mnpModal = 1;\n"
             "  if(kag.mainConductor._slotOpen == 1) mnpModal = 1;\n"
-            "  if(kag.mainConductor._histOpen == 1) mnpModal = 1; } catch(eMm0) {}\n"
+            "  if(kag.mainConductor._histOpen == 1) mnpModal = 1;\n"
+            "  if(kag.mainConductor._setOpen == 1) mnpModal = 1;\n"
+            "  if(kag.mainConductor._chapOpen == 1) mnpModal = 1; } catch(eMm0) {}\n"
             " var before = kag.conductor.status;\n"
             " try {\n"
             "  if(menupicked == 1) { /* 菜单动作（存/读档/开关）不该再推进剧情 */ }\n"
@@ -7431,7 +7457,16 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // 于是每拍都 `processGo()` 空转：进正文后 40 帧 seg 恒 1、
             // 永远是白屏。快进只是多喂几轮，喂段本身是每拍必须做的事。
             "  var segFed2 = 0;\n"
-            "  if(kag.mainConductor._scnActive == 1\n"
+            // M283：这一条才是「面板开着剧情还在走」的真凶 —— 它每拍无条件
+            // 喂段，上面那套 _frozen 只挡了另一条路径。面板（菜单/槽/历史/
+            // 设置）任一打开就整拍不动，玩家的点击只归面板。
+            "  var _frozen2 = 0;\n"
+            "  try { if(kag.mainConductor._histOpen == 1) _frozen2 = 1;"
+            "   if(kag.mainConductor._slotOpen == 1) _frozen2 = 1;"
+            "   if(kag.mainConductor._menuOpen == 1) _frozen2 = 1;"
+            "   if(kag.mainConductor._setOpen == 1) _frozen2 = 1;"
+            "   if(kag.mainConductor._chapOpen == 1) _frozen2 = 1; } catch(efz2) {}\n"
+            "  if(_frozen2 == 0 && kag.mainConductor._scnActive == 1\n"
             "     && kag.mainConductor._scnSegEnd == 0) {\n"
             "   var _sn2 = 0;\n"
             "   try { _sn2 = kag.mainConductor._scnSegPlay(); } catch(esg2) {}\n"
@@ -7452,6 +7487,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   if(kag.mainConductor._histOpen == 1) ablocked = 1;"
             "   if(kag.mainConductor._slotOpen == 1) ablocked = 1;"
             "   if(kag.mainConductor._menuOpen == 1) ablocked = 1;"
+            "   if(kag.mainConductor._setOpen == 1) ablocked = 1;"
             "   if(kag.mainConductor._selActive == 1) ablocked = 1;"
             "   kag.mainConductor._autoDbg = \"\" + ablocked + \"/\" + (an - alast);"
             "   if(ablocked == 0 && an > 0 && (alast == 0 || (an - alast) >= agap)"

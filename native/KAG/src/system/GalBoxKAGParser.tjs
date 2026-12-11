@@ -563,6 +563,17 @@ class KAGParser
 		if(st == _scnPlayStorage)
 		{
 			_scnSameBegins++;
+			// M283：**本章已经播进去一段了就不许从头重开**。真包每章内部用
+			// `[jump]` 收束，宿主把「跳不动」当成章尾时，flow 会挑回同一本
+			// → 玩家看到剧情突然回到章节开头重播（进度倒退几十句）。
+			// 现在改成：已经在正文里 → 这一本算播完，直接换下一本。
+			if(_scnSegCalls > 5 && _scnInChapter == 1)
+			{
+				_scnLoopGuards++;
+				_scnPlayErr = "loop-guard:" + st;
+				_scnInChapter = 0;
+				return _scnFlowNext();
+			}
 			if(_scnSameBegins > 3) { _scnPlayErr = "reload-guard:" + st; return 0; }
 		}
 		else _scnSameBegins = 0;
@@ -579,6 +590,7 @@ class KAGParser
 			_scnPlayOk++;
 			_scnPlayLen = len;
 			_scnActive = 1;
+			_scnInChapter = 1;
 			_scnSegCalls = 0;
 			_scnSegEnd = 0;
 			try { __menuButton(); } catch(eMB) {}
@@ -595,6 +607,8 @@ class KAGParser
 	// ⚠️ 单下划线，不用 `__`：TJS2 的 `__` 私有成员**按类隔离**，探针从外面
 	// 读 `kag.mainConductor.__scnPlayCalls` 会直接撞 Member does not exist。
 	var _scnPlayCalls = 0;
+	var _scnInChapter = 0;   // M283：本章是否已在播（防「章尾跳回章首重播」）
+	var _scnLoopGuards = 0;  // M283：被挡下的「本章重开」次数（诊断用）
 	var _scnPlayOk = 0;
 	var _scnPlayLen = 0;
 	var _scnPlayStorage = "";
@@ -2466,6 +2480,7 @@ class KAGParser
 	// 面板：三行「存档 / 读档 / 返回」。
 	function _menuOpenPanel()
 	{
+		if(_chapOpen == 1) return 1;
 		if(_menuOpen == 1) return 1;
 		try
 		{
@@ -2481,17 +2496,37 @@ class KAGParser
 			pl.setPos(px, py, _menuPanelW, _menuPanelH);
 			pl.visible = true;
 			pl.opacity = 235;
-			pl.drawText(16, 12, "存档", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12, "存档", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH, "读档", 0xFFFFFF, 255, 0);
 			// M40：快速存/读档（专用槽 9，不进三槽面板）—— 原版 F5/F9 的位置。
-			pl.drawText(16, 12 + _menuItemH * 5, "快速存档", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 6, "快速读档", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 7, "设置", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 8, "章节回览", 0xFFFFFF, 255, 0);
-			pl.drawText(16, 12 + _menuItemH * 9, "返回", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 5, "快速存档", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 6, "快速读档", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 2, "历史", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 3, _fastOn == 1 ? "快进：开" : "快进：关", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 4, _autoOn == 1 ? "自动：开" : "自动：关", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 7, "设置", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 8, "章节回览", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12 + _menuItemH * 9, "返回", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
@@ -2621,11 +2656,31 @@ class KAGParser
 			var l = _setLayer;
 			if(l === void || l === null) return 0;
 			try { l.clearOps(); } catch(eSC) {}
-			l.drawText(16, 8, "设置", 0xFFFFFF, 255, 0);
-			l.drawText(16, 48, "自动间隔：" + _gapText(), 0xE8E8F0, 255, 0);
-			l.drawText(16, 48 + _setRowH, "字号：" + _fontSize, 0xE8E8F0, 255, 0);
-			l.drawText(16, 48 + _setRowH * 2, "返回", 0xE8E8F0, 255, 0);
+			var r0 = "自动间隔：" + _gapText();
+			var r1 = "字号：" + _fontSize;
+			var r2 = "返回";
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 8, "设置", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 48, r0, 0xE8E8F0, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 48 + _setRowH, r1, 0xE8E8F0, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 48 + _setRowH * 2, r2, 0xE8E8F0, 255, 0);
 			l._syncVisual();
+			// M281：设置面板此前只走骨架层 drawText —— 帧快照里恒空，
+			// 玩家点「设置」等于点了块玻璃，剧情还在背后往前跑。改宿主直画
+			// （和菜单/存档槽/历史同一条 @@ui:panel 通道）。
+			try
+			{
+				GalBoxVisual.note("@@ui:panel=" + _setW + "x" + _setH + ";" + _setRowH + ";44;设置;"
+					+ r0 + ";" + r1 + ";" + r2);
+			}
+			catch(eSd2) {}
 			_setOpen = 1;
 			return 1;
 		}
@@ -2658,6 +2713,7 @@ class KAGParser
 	function _setClose()
 	{
 		_setOpen = 0;
+		try { GalBoxVisual.note("@@ui:panel=0"); } catch(eSc1) {}
 		try { if(_setLayer !== null && _setLayer !== void) _setLayer.visible = false; }
 		catch(eSCl) {}
 		return 1;
@@ -2735,7 +2791,9 @@ class KAGParser
 			if(start < 0) start = 0;
 			if(start > total) start = 0;
 			var hdesc = "";
-			l.drawText(16, 8, "历史 " + (start + 1) + "-" + (start + rows) + " / " + total,
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 8, "历史 " + (start + 1) + "-" + (start + rows) + " / " + total,
 				0xFFFFFF, 255, 0);
 			_histDump = "";
 			var shown = 0;
@@ -2747,7 +2805,9 @@ class KAGParser
 				var txt = "" + GalBoxVisual.textLine(idx);
 				// 一行放不下就截断：面板宽度是固定的，溢出会压在边框外。
 				if(txt.length > 34) txt = txt.substring(0, 34);
-				l.drawText(16, 40 + r * _histRowH, txt, 0xE8E8F0, 255, 0);
+				// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+				// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+				l./*M286*/drawText__disabled(16, 40 + r * _histRowH, txt, 0xE8E8F0, 255, 0);
 				if(txt != "") hdesc = hdesc + ";" + txt;
 				if(shown < 8) _histDump = _histDump + txt + "|";
 				shown = shown + 1;
@@ -2841,7 +2901,9 @@ class KAGParser
 			l.setPos(_slotX, _slotY, _slotW, _slotH);
 			l.visible = true;
 			l.opacity = 240;
-			l.drawText(16, 8, (mode == 0) ? "存档到哪个槽" : "从哪个槽读取", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			l./*M286*/drawText__disabled(16, 8, (mode == 0) ? "存档到哪个槽" : "从哪个槽读取", 0xFFFFFF, 255, 0);
 			var i = 0;
 			var desc = "";
 			while(i < 3)
@@ -2875,7 +2937,9 @@ class KAGParser
 				_slotLineMask = _slotLineMask + ((lne != "") ? "1" : "0");
 				if(has != 1) label = label + "（空）";
 				// 空槽也画出来，玩家点一片空白会以为是卡住了。
-				l.drawText(16, 48 + i * _slotRowH, label, 0xE8E8F0, 255, 0);
+				// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+				// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+				l./*M286*/drawText__disabled(16, 48 + i * _slotRowH, label, 0xE8E8F0, 255, 0);
 				desc = desc + ";" + label;
 				i = i + 1;
 			}
@@ -2971,7 +3035,9 @@ class KAGParser
 			pl.setPos(px, py, _chapW, _chapH);
 			pl.visible = true;
 			pl.opacity = 235;
-			pl.drawText(16, 12, "章节回览（点一行跳过去）", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(16, 12, "章节回览（点一行跳过去）", 0xFFFFFF, 255, 0);
 			var rows = 9;
 			var i = 0;
 			while(i < n && i < rows)
@@ -2981,11 +3047,15 @@ class KAGParser
 				try { nm = "" + GalBoxVisual.scnLabelName(i); } catch(eCP1) { nm = "?"; }
 				try { seen = GalBoxVisual.scnLabelSeen(i); } catch(eCP2) { seen = 0; }
 				if(nm.length > 26) nm = nm.substring(0, 26);
-				pl.drawText(24, 12 + _chapRowH * (i + 1),
+				// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+				// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+				pl./*M286*/drawText__disabled(24, 12 + _chapRowH * (i + 1),
 					(seen == 1 ? "● " : "○ ") + nm, 0xFFFFFF, 255, 0);
 				i = i + 1;
 			}
-			pl.drawText(24, 12 + _chapRowH * (rows + 1), "× 关闭", 0xFFFFFF, 255, 0);
+			// M286：面板改宿主直画后这里不再自己画（否则同一行文字画两遍，
+			// 关面板时骨架层的字还留在屏上，叠在剧情上像鬼影）。
+			pl./*M286*/drawText__disabled(24, 12 + _chapRowH * (rows + 1), "× 关闭", 0xFFFFFF, 255, 0);
 			pl._syncVisual();
 			_chapX = px; _chapY = py;
 			_chapOpen = 1;
@@ -3130,6 +3200,24 @@ class KAGParser
 			try { _restoreVisual(i); } catch(eRs1) {}
 			_scnSegEnd = 0;
 			_scnSegErr = "";
+			// M281：**读档必须换剧本**。loadScnProgress 只是把「那本 .scn」读进
+			// 宿主缓存并把光标拨到存档位置，当前播放流还挂在旧剧本上 ——
+			// 于是实测「读档成功」但文字接着原剧本往下走（存档形同虚设）。
+			// 先把 flow 移到存档所属那本、再 _scnBegin 换流，最后把光标拨回。
+			var sst = "";
+			try { sst = "" + GalBoxVisual.scnLoadedStorage(); } catch(eLs) { sst = ""; }
+			if(sst != "")
+			{
+				try { _scnFlowSeek(sst); } catch(eFs) {}
+				var keepsame = _scnPlayStorage;
+				_scnPlayStorage = "";
+				_scnSameBegins = 0;
+				var okb2 = 0;
+				try { okb2 = _scnBegin(sst); } catch(eSb) { _scnSegErr = "slotbegin:" + eSb.message; }
+				if(okb2 != 1) _scnPlayStorage = keepsame;
+				// _scnBegin 里的 loadScnScript 会从 0 开始，这里再把光标拨回存档位。
+				try { rc2 = GalBoxVisual.loadScnProgress(i); } catch(eLs2) {}
+			}
 			try { _scnSegPlay(); } catch(eSp2) { _scnSegErr = "slot:" + eSp2.message; }
 		}
 		_slotClose();
@@ -3139,6 +3227,7 @@ class KAGParser
 	// _tapAt 只写「点了哪个」，真动作在点击 snippet 里做（和标题按钮同一条路）。
 	function _menuTap(tag)
 	{
+		if(tag == "slotcancel") { _slotClose(); return 1; }
 		if(tag.length > 4 && tag.substring(0, 4) == "slot") return _slotAct(+tag.substring(4, tag.length - 4));
 		if(tag == "histopen") return _histOpenPanel();
 		if(tag == "histclose") return _histClose();
@@ -3364,6 +3453,45 @@ class KAGParser
 				return 1;
 			}
 		}
+		// M284：章节回览面板此前**只认测试用的 chap<i> 标签**，屏幕上怎么点
+		// 都关不掉 —— 玩家一进回览就卡死（实测 800 帧里 300 帧冻在同一句）。
+		// 行几何：正文行 y = 面板 y + 12 + 32*(i+1)，第 10 行是「× 关闭」。
+		if(_chapOpen == 1)
+		{
+			if(x >= _chapX && x <= _chapX + _chapW && y >= _chapY && y <= _chapY + _chapH)
+			{
+				var ri = (y - (_chapY + 12)) / _chapRowH;
+				if(ri >= 1 && ri <= 9) { _tapChoice = "chap" + (ri - 1); return 1; }
+				if(ri >= 10) { _tapChoice = "chap-1"; return 1; }
+			}
+			// 面板外点一下也算「关掉」：模态面板不该有「点哪儿都没反应」的死角。
+			_tapChoice = "chap-1";
+			return 1;
+		}
+		// M281：设置面板也要吃点击。此前它零命中判定 —— 点哪儿都穿透到
+		// 正文（onPrimaryClick 照常推进），玩家看到的是「设置打不开、剧情
+		// 自己往下跳」。行几何与槽面板一致：首行 y = 面板 y + 44。
+		if(_setOpen == 1)
+		{
+			var si3 = 0;
+			while(si3 < 3)
+			{
+				var ys = _setY + 44 + si3 * _setRowH;
+				if(x >= _setX && x <= _setX + _setW
+					&& y >= ys && y <= ys + _setRowH)
+				{
+					_tapChoice = "set" + si3;
+					return 1;
+				}
+				si3 = si3 + 1;
+			}
+			if(x >= _setX && x <= _setX + _setW
+				&& y >= _setY && y <= _setY + _setH)
+			{
+				_tapChoice = "set2";
+				return 1;
+			}
+		}
 		// M31：槽面板比历史面板更高一层（它是从菜单里点出来的二级面板）。
 		if(_slotOpen == 1)
 		{
@@ -3379,6 +3507,9 @@ class KAGParser
 				}
 				si2 = si2 + 1;
 			}
+			// M285：槽面板外面点一下 = 取消（别再让玩家只能硬选一个槽）。
+			_tapChoice = "slotcancel";
+			return 1;
 		}
 		// M30：历史面板是最高优先级的模态（盖在菜单之上）。
 		if(_histOpen == 1)
@@ -3407,6 +3538,10 @@ class KAGParser
 				}
 				mi = mi + 1;
 			}
+			// M285：点菜单外面 = 关掉。以前点哪儿都没反应，玩家以为卡死
+			// （尤其存档后想直接回剧情，只能再点一次右下角「菜单」）。
+			_tapChoice = "mnubtn";
+			return 1;
 		}
 		if(_menuBtnReady == 1 && _menuOpen == 0)
 		{
@@ -5299,6 +5434,22 @@ class KAGParser
 				// 这一本打不开就继续找下一本，别把剧情卡死。
 			}
 			i++;
+		}
+		return 0;
+	}
+
+	// M281：读档后把「当前播到哪一本」对齐到存档那本，之后播完才接得上下一本。
+	function _scnFlowSeek(st)
+	{
+		_flowCurStorage = st;
+		if(_scnFlowLoad() != 1) return 0;
+		var i2 = 0;
+		while(i2 < _flowList.count)
+		{
+			var e2 = _flowList[i2];
+			var s2 = (e2.storage === void) ? "" : "" + e2.storage;
+			if(s2 == st) { _flowIdx = i2; return 1; }
+			i2 = i2 + 1;
 		}
 		return 0;
 	}

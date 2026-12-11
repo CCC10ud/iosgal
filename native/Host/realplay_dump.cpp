@@ -147,6 +147,23 @@ int main(int argc, char **argv) {
                 GalBoxTJS2TapAt(tx, ty);
                 std::printf("[rp] tapat %.0f,%.0f\n", tx, ty);
             }
+            // M280：整段「玩家操作脚本」：`GALBOX_TAPS="3:167,355;40:1868,1044;..."`。
+            // 一个分号一组 `帧:横,纵`，按帧号触发 —— 验收一条完整游玩流程
+            // （新游戏→推进→菜单→存档→读档→历史）不可能只靠三个点。
+            if (const char *tapsAll = std::getenv("GALBOX_TAPS")) {
+                std::string all(tapsAll);
+                std::size_t pos = 0;
+                while (pos < all.size()) {
+                    const std::size_t semi = all.find(';', pos);
+                    const std::string item = all.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+                    pos = (semi == std::string::npos) ? all.size() : semi + 1;
+                    int fr = 0; double tx2 = 0, ty2 = 0;
+                    if (std::sscanf(item.c_str(), "%d:%lf,%lf", &fr, &tx2, &ty2) == 3 && i == fr) {
+                        GalBoxTJS2TapAt(tx2, ty2);
+                        std::printf("[rp] tapscript %d:%.0f,%.0f\n", fr, tx2, ty2);
+                    }
+                }
+            }
             // M271：多点点按。`GALBOX_TAPAT2="frame:x,y"`（可再用
             // `GALBOX_TAPAT3`、`GALBOX_TAPAT4`），一次跑里就能先点「新游戏」、
             // 再点右下角「菜单」、再点「存档」—— 单点 harness 没法验二级面板。
