@@ -6778,6 +6778,8 @@ static void GbWrapJp(const std::string &text, double size, double maxw,
     if (!line.empty() || out.empty()) out.push_back(line);
 }
 
+static int gMenuBtnGid = -1;   // M266：宿主直画的「菜单」按钮层
+
 static void GbRenderDialogue(const std::string &who, const std::string &text) {
     if (text.empty() && who.empty()) return;
     // 底板：和 drawText 路径共用同一个 gBackdropGid（剧情里建过就复用）。
@@ -6829,6 +6831,45 @@ static void GbRenderDialogue(const std::string &who, const std::string &text) {
             bd2.ops.push_back(fill2);
             ++bd2.imageRev;
         }
+    }
+    // M266：「菜单」按钮由宿主直接画。
+    //
+    // TJS 侧 `__menuButton()` 把层建好了、几何也对（1832,1024 72×40），
+    // 但 `GalBoxVisual.setLayer/drawText` 那一路对这个层始终没生效 ——
+    // 快照里它是「不可见、不透明度 0、ops 空」，玩家在正文里没有任何
+    // 菜单入口（存/读档、历史、设置全进不去）。点击判定本身是好的：
+    // `_tapAt()` 里有 `_menuBtnReady==1` 的矩形分支，坐标也来自同两个
+    // 常量。所以只补「画」这一半：宿主在正文帧里直接落一个深色小块 +
+    // 「菜单」二字，位置与点击矩形完全重合。
+    {
+        if (gMenuBtnGid < 0 || gVisual.layers.find(gMenuBtnGid) == gVisual.layers.end()) {
+            VisualLayer mb;
+            mb.id = gVisual.nextId++;
+            mb.parent = -1;
+            mb.seq = gVisual.seq++;
+            gVisual.layers[mb.id] = mb;
+            gMenuBtnGid = mb.id;
+        }
+        VisualLayer &mb = gVisual.layers[gMenuBtnGid];
+        mb.left = gVisual.width - 72 - 16;
+        mb.top = gVisual.height - 40 - 16;
+        mb.width = 72;
+        mb.height = 40;
+        mb.visible = true;
+        mb.opacity = 235;
+        mb.ops.clear();
+        VisualOp bgm;
+        bgm.kind = 0;
+        bgm.x = 0; bgm.y = 0; bgm.w = 72; bgm.h = 40;
+        bgm.color = 0x1A1E2E; bgm.opacity = 210;
+        mb.ops.push_back(bgm);
+        VisualOp tx;
+        tx.kind = 1;
+        tx.x = 10; tx.y = 7; tx.size = 24;
+        tx.color = 0xFFFFFF; tx.opacity = 255;
+        tx.text = "\u83dc\u5355";
+        mb.ops.push_back(tx);
+        ++mb.imageRev;
     }
     // 文字层：没有就现建一个，挂在底板之上。
     // M261：**只在几何合理时才复用游戏侧的层**。真 KAGEX 的消息层坐标来自
@@ -7198,6 +7239,18 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
+            // M264：正文态每拍确保「菜单」按钮在位。`_scnBegin` 里那次调用
+            // 实测没成功（`_menuBtnReady` 恒 0，玩家在正文里没有任何菜单入口），
+            // 这里补齐并把失败原因带到 diag 里。
+            " ; try {\n"
+            " if(kag.mainConductor._scnActive == 1 && kag.mainConductor._menuBtnReady != 1) {\n"
+            "  var _mb = kag.mainConductor.__menuButton();\n"
+            "  if(_mb != 1) global.__galbox_tap += \"|mbFail=\" + kag.mainConductor._menuErr;\n"
+            " }\n"
+            " } catch(eMb9) { global.__galbox_tap += \"|mbE=\" + eMb9.message; }\n"
+            " ; try { global.__galbox_tap += \"|mbV=\" + kag.mainConductor._scnActive + \",\""
+            "  + kag.mainConductor._menuBtnReady + \",\" + kag.mainConductor._menuErr + \",\""
+            "  + kag.mainConductor._menuBtnX + \",\" + kag.mainConductor._menuBtnY; } catch(eMbV) { global.__galbox_tap += \"|mbVE=\" + eMbV.message; }\n"
             " ; try { global.__galbox_tap += \"|sg=\" + kag.mainConductor._scnSegCalls"
             "  + \"/\" + kag.mainConductor._scnSegEnd + \":\" + kag.mainConductor._scnSegErr; }"
             " catch(esg9) { global.__galbox_tap += \"|sgE=\" + esg9.message; }\n"

@@ -4155,9 +4155,17 @@ class KAGParser
 			var bl = new Layer(this.owner, bg);
 			_menuBtnLayer = bl;
 			bl.setPos(bx, by, _menuBtnW, _menuBtnH);
+			// M264：`_syncVisual` 读的是后备成员 `_gbVisible/_gbOpacity`（不是
+			// `visible/opacity` 属性）——只写属性的话这一层在快照里恒为
+			// 「不可见、不透明度 0、无 ops」，玩家在正文里根本看不到按钮。
+			// 三样一起写：后备成员给值、`_forceVis` 兜底、再同步一次。
+			bl._gbVisible = 1;
+			bl._gbOpacity = 255;
+			bl._forceVis = 1;
 			bl.visible = true;
 			bl.opacity = 255;
 			bl.drawText(8, 8, "菜单", 0xFFFFFF, 255, 0);
+			bl.fillRect(0, 0, _menuBtnW, _menuBtnH, 0x1A1E2E, 200);
 			bl._syncVisual();
 			_menuBtnX = bx; _menuBtnY = by;
 			_menuBtnReady = 1;
@@ -5560,6 +5568,12 @@ class KAGParser
 			// 标题图被盖死（自验帧 fill=1 / imgs=0）。
 			// 转场是纯视觉效果，这里直接跳过：图层照旧加载，画面就是终态。
 			"begintrans", "endtrans", "systrans",
+			// M265：custom.ks:70 的 `[syscover time=500 visible=false]`（KAGEX 的
+			// 「系统封面」开关）。不在表里时 Conductor 会把它当未知标签派发，
+			// 抛 `Cannot convert ((int)1 to Object)` 并打出「致命的なエラー」，
+			// 把 *caution 整段判死 —— 玩家点第一下要等两次报错才进正文。
+			// 它只是「盖一层系统幕」，无剧情副作用，收成空操作。
+			"syscover",
 			// M244：addSysScript（KAGEX 系统跳转表注册）
 			"addSysScript",
 			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
