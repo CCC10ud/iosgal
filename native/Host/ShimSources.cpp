@@ -3807,6 +3807,10 @@ class KAGParser
 	var _titleUiErr = "";
 	var _titleUiCount = 0;
 	var _titleUiReload = -9;
+	var __titleUiActed = "";
+	var __titleUiActedTo = "";
+	var __titleUiActErr = "";
+	var __titleUiOn = 1;
 	var _titleUiRects = %[];
 	var _titleUiNames = %[];
 
@@ -3849,6 +3853,7 @@ class KAGParser
 	// 重新点亮一次（不新建层，避免越堆越多）。
 	function __titleUiReshow()
 	{
+		if(__titleUiOn != 1) return 0;
 		var i = 0;
 		var n = _titleUiRects.count;
 		var ok = 0;
@@ -3925,6 +3930,102 @@ class KAGParser
 			return 1;
 		}
 		catch(e1) { _titleUiErr = "" + e1.message; return 0; }
+	}
+
+	// M259：标题菜单的**触屏命中**。矩形就是 __titleUiAdd 摆的那一份，
+	// 坐标空间与窗口一致（PSB 画布 1961x1198 按 1920x1080 直贴）。
+	// 命中后把事件交回游戏自己的系统跳转表（addSysScript 注册的 to=xxx），
+	// 不是我们自造的「下一步」。
+	function __titleUiHit(x, y)
+	{
+		var i = 0;
+		var n = _titleUiRects.count;
+		while(i < n)
+		{
+			var r = _titleUiRects[i];
+			if(r !== void && r.n != "@bg" && r.n != "@logo")
+			{
+				if(x >= r.l && x <= r.l + r.w && y >= r.t && y <= r.t + r.h)
+					return r.n;
+			}
+			i = i + 1;
+		}
+		return "";
+	}
+
+	function __titleUiAction(nm)
+	{
+		if(nm == "@newgame:defo") return "game";
+		if(nm == "@continue:defo") return "game";
+		if(nm == "@dataload:defo") return "load";
+		if(nm == "@flowchart:defo") return "cgmode";
+		if(nm == "@extra:defo") return "exchview";
+		if(nm == "@after:defo") return "after";
+		if(nm == "@system:defo") return "option";
+		if(nm == "@exit:defo") return "exit";
+		return "";
+	}
+
+	function __titleUiHide()
+	{
+		__titleUiOn = 0;
+		var i = 0;
+		var n = _titleUiRects.count;
+		while(i < n)
+		{
+			var r = _titleUiRects[i];
+			if(r !== void)
+			{
+				var ly = _titleUiNames[r.n];
+				if(ly !== void)
+				{
+					try { ly.visible = false; ly.opacity = 0; ly._syncVisual(); } catch(eH) {}
+				}
+			}
+			i = i + 1;
+		}
+		return 1;
+	}
+
+	function __titleUiActivate(nm)
+	{
+		var to = __titleUiAction(nm);
+		if(to == "") return 0;
+		__titleUiActed = nm;
+		__titleUiActedTo = to;
+		if(to == "exit")
+		{
+			try { System.exit(); } catch(eX) { __titleUiActErr = "" + eX.message; }
+			return 1;
+		}
+		// 「新游戏/继续」= 进正文：走我们 ScnEngine 的正门 `_scnBegin`，
+		// 和 start.ks 里 `[sceneplay]/[exit storage=…]` 用的是同一条路
+		//（不是自造的「下一句」）。进去之后把标题那 12 层收起来。
+		if(to == "game")
+		{
+			var okg = 0;
+			try { okg = _scnBegin("start.ks"); } catch(eG1) { __titleUiActErr = "scn:" + eG1.message; }
+			if(okg != 1)
+			{
+				try { okg = _scnBegin(""); } catch(eG2) { __titleUiActErr = "scn2:" + eG2.message; }
+			}
+			if(okg == 1) { __titleUiHide(); return 1; }
+			__titleUiActErr = "scn-fail:" + _scnPlayErr;
+			return 0;
+		}
+		// 其它入口先走标签管线（后续接各自的系统脚本）
+		// 走**标签管线**，不直接调 handler：直接把 `[sysjump to=…]` 注回
+		// 剧本流，由真正的派发路径执行（上下文、open()、调用栈都与游戏
+		// 自己写这一行时完全一致）。之前 `handlers["sysjump"].call(...)`
+		// 虽然返回 ok=1，但 Conductor 已停，什么也没发生。
+		try
+		{
+			__scPushText("[sysjump to=\"" + to + "\" from=\"title\"]");
+			__titleUiOn = 0;
+			return 1;
+		}
+		catch(e3) { __titleUiActErr = "push:" + e3.message; }
+		return 0;
 	}
 
 	// M20：标题的「开始游戏」按钮。位置固定在窗口底部居中，尺寸固定，
@@ -4889,6 +4990,19 @@ class KAGParser
 			else if(pick == 0) _tapChoice = "begin";
 			return 1;
 		}
+		// M259：真标题菜单先吃点击 —— 这一屏上除了 8 个按钮没有别的东西。
+		if(_titleUiBuilt == 1 && _slotOpen == 0 && _histOpen == 0)
+		{
+			var hit = __titleUiHit(x, y);
+			try { Debug.message("[tui-hit] x=" + x + " y=" + y + " hit=" + hit + " n=" + _titleUiRects.count); } catch(eH0) {}
+			if(hit != "")
+			{
+				_tapChoice = "title:" + hit;
+				var okA = __titleUiActivate(hit);
+				try { Debug.message("[tui-act] " + hit + " ok=" + okA + " to=" + __titleUiActedTo + " err=" + __titleUiActErr); } catch(eA0) {}
+				return 1;
+			}
+		}
 		// M31：槽面板比历史面板更高一层（它是从菜单里点出来的二级面板）。
 		if(_slotOpen == 1)
 		{
@@ -5778,6 +5892,7 @@ class KAGParser
 						{
 							try { jsk = __sysScripts[to]; } catch(eK2) { jsk = void; }
 						}
+						try { Debug.message("[sj] to=" + to + " from=" + jfrom + " found=" + (jsk === void ? 0 : 1) + " st=" + ((jsk === void) ? "" : ("" + jsk.storage)) + " tg=" + ((jsk === void) ? "" : ("" + jsk.target))); } catch(eS0) {}
 						if(jsk !== void)
 						{
 							var sst = "" + jsk.storage;
@@ -5810,7 +5925,8 @@ class KAGParser
 									{
 										if(sgt.substring(0, 1) == "*")
 											sgt = sgt.substring(1, sgt.length - 1);
-										try { this.goToLabel(sgt); } catch(eK4) {}
+										try { this.goToLabel(sgt); } catch(eK4) { try { Debug.message("[sj] goto err " + eK4.message); } catch(eS2) {} }
+								try { Debug.message("[sj] open ok " + shp + " -> " + sgt); } catch(eS1) {}
 									}
 									return 0;
 								}

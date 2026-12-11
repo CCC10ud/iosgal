@@ -136,6 +136,17 @@ int main(int argc, char **argv) {
         // 每帧先泵时间（转场/定时器），再落快照；点击后同样补一泵。
         GalBoxTJS2Pump(400);
         if (i > 0) {
+            // M259：按坐标点一次（自验标题菜单的触屏命中用）：
+            //   GALBOX_TAPAT="167,355" GALBOX_TAPAT_FRAME=1
+            const char *tat = std::getenv("GALBOX_TAPAT");
+            int tatFrame = 1;
+            if (const char *f = std::getenv("GALBOX_TAPAT_FRAME")) tatFrame = std::atoi(f);
+            if (tat && i == tatFrame) {
+                double tx = 0, ty = 0;
+                std::sscanf(tat, "%lf,%lf", &tx, &ty);
+                GalBoxTJS2TapAt(tx, ty);
+                std::printf("[rp] tapat %.0f,%.0f\n", tx, ty);
+            }
             char *t = GalBoxTJS2AdvanceTap();
             if (t) {
                 FILE *tf = std::fopen((out + "/taps.log").c_str(), "a");
