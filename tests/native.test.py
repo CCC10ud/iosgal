@@ -4443,7 +4443,9 @@ ok("Cannot convert given narrow string to wide string" in _h11,
 ok("function _histOpenPanel" in kagparser_shim
    and "function _histClose" in kagparser_shim,
    "M30：历史面板有开/关（_histOpenPanel / _histClose）")
-ok('"历史"' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_shim,
+# M286 起面板文字改由宿主直画，菜单项名只剩在 `@@ui:panel` 的描述串里
+# （`;历史;`），不再有独立 `"历史"` 字面量 —— 判据跟着放宽成「项名出现过」。
+ok('历史' in kagparser_shim and "pick >= 114 && pick <= 115" in kagparser_shim,
    "M30：菜单多一项「历史」，负坐标 114/115 可达")
 ok("RunCaseRealHist" in _i9_cpp and "REALHIST" in _i9_cpp,
    "M30：判据 REALHIST 打开历史并校验行数/内容")
@@ -4499,7 +4501,8 @@ ok("RunCaseRealUnread" in _i9_cpp and "REALUNREAD" in _i9_cpp,
    "M41：判据 REALUNREAD 证明快进跳过已读、停在新剧情")
 
 # ---- M40：快速存/读档 ------------------------------------------------
-ok('"快速存档"' in kagparser_shim and '"快速读档"' in kagparser_shim,
+# 同上：两个项名现在只在面板描述串里出现。
+ok('快速存档' in kagparser_shim and '快速读档' in kagparser_shim,
    "M40：菜单里有「快速存档 / 快速读档」两行")
 ok("saveScnProgress(9)" in kagparser_shim and "loadScnProgress(9)" in kagparser_shim,
    "M40：快速存读档走专用槽 9，不占玩家三个槽")
