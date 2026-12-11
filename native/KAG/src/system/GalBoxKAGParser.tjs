@@ -825,8 +825,8 @@ class KAGParser
 	var _histX = 0;
 	var _histY = 0;
 	var _histW = 560;
-	var _histH = 400;
-	var _histRowH = 28;
+	var _histH = 520;
+	var _histRowH = 36;
 	var _histFirst = "";
 	// M31：槽位选择面板（剧情菜单里的存档/读档不再只能写槽 0）。
 	var _slotOpen = 0;

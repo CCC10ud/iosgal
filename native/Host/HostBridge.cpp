@@ -6915,14 +6915,18 @@ static void GbUiPanelSync() {
     P.left = (gVisual.width - w) / 2;
     P.top = (gVisual.height - h) / 2;
     P.width = w; P.height = h;
-    P.opacity = 236;
+    P.opacity = 250;
     P.visible = open;
+    // M287：面板层是复用同一个 id，而层序 seq 是创建时定下的 —— 立绘/背景
+    // 后建就把面板压在下面（截图里人物直接透在面板上）。每次打开都重新排到
+    // 最前，玩家看到的就是「面板盖住画面」。
+    if (open) P.seq = gVisual.seq++;
     P.ops.clear();
     ++P.imageRev;
     if (!open) return;
     VisualOp bg;
     bg.kind = 0; bg.x = 0; bg.y = 0; bg.w = w; bg.h = h;
-    bg.color = 0x141826; bg.opacity = 232;
+    bg.color = 0x141826; bg.opacity = 246;
     P.ops.push_back(bg);
     // 标题固定贴顶（y=8），正文从 `首行 y` 开始 —— 两个值分开给，行数与
     // 命中矩形才对得上：存档槽面板 44/88/132 三行刚好占满 176 高。
