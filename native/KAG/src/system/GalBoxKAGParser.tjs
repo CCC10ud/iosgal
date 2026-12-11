@@ -628,6 +628,8 @@ class KAGParser
 	var __sysjumpErrs = 0;
 	var __sysjumpErrMsg = "";
 	var __sysjumpTo = "";
+	var __sysjumpCondSkips = 0;
+	var __sysjumpCondErr = "";
 	var __jumpErrs = 0;
 	var __jumpErrMsg = "";
 	var __embCalls = 0;
@@ -1050,6 +1052,8 @@ class KAGParser
 			_dbgTrace = _dbgTrace.substring(_dbgTrace.length - 260, 260);
 		if(__tagTrace == "") __tagTrace = name;
 		else if(__tagTrace.length < 200) __tagTrace = __tagTrace + "," + name;
+		// M234 诊断：每个 tag 的到达顺序打给宿主（GALBOX_DEBUG_ECHO=1 时可见）
+		try { Debug.message("TAG " + name + " @" + curLine); } catch(eTagLog) {}
 		// M129d：标记「这是我们造的标签元素」—— 原生侧见到它就按原版语义
 		// 把「没有的属性」当 void（见 tjsObject.cpp 的同段注释）。
 		var dic = %["tagname" => name, "line" => curLine, "__gbElm" => 1];
@@ -3425,6 +3429,12 @@ class KAGParser
 			// 我们既没有 set 也没有 eval，于是 tf.start_storage 永远没被赋值，
 			// `[scenestart storage=&tf.start_storage]` 必然是空 → 播不到正文。
 			"set", "eval",
+			// M243：custom.ks 头部三连（[selopt][historyopt][meswinopt]）是真包
+			// 进标题菜单的**必经之路**：kag.process("custom.ks") 实测走到
+			// `[selopt]` 就 SIGSEGV（游戏侧 handler 内部炸）。这三条只是把
+			// 「选择项文字样式 / 历史窗样式 / 消息窗样式」记进配置，先按
+			// 状态标签接住，让流程能走到 *title_start 去看 UI 到底出不出。
+			"selopt", "historyopt", "meswinopt",
 			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
 			// 缺一个就整段播死（`__scn_seg.ks` 行 2 的 delayrun 就是第一刀）。
 			"delayrun", "delaywait", "nowait2", "waittrigger", "cancelwaittrigger",
@@ -3443,7 +3453,19 @@ class KAGParser
 		while(i < names.count)
 		{
 			var nm = names[i];
-			if(force == 1 || h[nm] === void)
+			// M196h：syscurrent / sysinit / dialog 游戏侧有真实现
+			//（SystemManager.kagCurrent / DialogModeManager，入口在
+			// SystemManager 构造里 addKagHandler 注册）。骨架把这三条
+			// no-op 覆盖后，[syscurrent name="title"] 永远不切 Dialog，
+			// 标题菜单按钮就一个都不显示。force=1 时保留游戏侧 handler；
+			// 仅当游戏侧没注册（h[nm] === void）才装 no-op 兜底。
+			// M235：syshook 也从 gameOwned 里摘出来。游戏侧虽然注册了
+			// tagSyshook，但实测它什么也不做（标题页 title.init 钩子不触发，
+			// custom.ks *title / *title_start 永不执行 → [syspage uiload] 不跑
+			// → 标题菜单按钮一个都不显示）。交回我们的实现：查
+			// global.__sysHooks / kag.sysHooks / SystemHook._map 三张表并调用。
+			var gameOwned = (nm == "syscurrent" || nm == "sysinit" || nm == "dialog") ? 1 : 0;
+			if((force == 1 && gameOwned == 0) || h[nm] === void)
 			{
 				// M3d：从「只记状态」升级为「真调官方后端」——
 				//   bg  → owner.getLayerFromElm(elm).loadImages(elm)（图层侧收图）
@@ -3764,6 +3786,18 @@ class KAGParser
 						__sysjumpCalls++;
 						__compatNoops++;
 						__compatLast = "sysjump";
+						// M196：`[sysjump ... cond=表达式]` —— cond 为假时不跳。
+						// title.ks *restore 的
+						//   [sysjump from="game" to="scenemode" cond=tf.recollect]
+						// 就是被这里漏掉 cond：tf.recollect=0 时仍无条件跳 scenemode，
+						// 标题页永远回不去。和 [jump cond=] 同一套求值。
+						var cnd = (elm.cond === void) ? "" : ("" + elm.cond);
+						if(cnd != "")
+						{
+							var cv = 0;
+							try { cv = this.__scEvalExp(cnd); } catch(eJC) { cv = 0; __sysjumpCondErr = "" + eJC.message; }
+							if(cv != 1) { __sysjumpCondSkips++; return 0; }
+						}
 						var to = (elm.to === void) ? "" : "" + elm.to;
 						__sysjumpTo = to;
 						if(to == "") { __sysjumpErrs++; __sysjumpErrMsg = "no-to"; return 0; }
@@ -3843,19 +3877,92 @@ class KAGParser
 							}
 							catch(e4b) { hit = 0; }
 						}
+						if(hit == 0)
+						{
+							try
+							{
+								// M196：游戏侧 system.tjs 的真注册表是
+								// SystemHook._map（我们的 global.SystemHook 被游戏
+								// 脚本覆盖成 SystemManager/SystemRegistory 实例，add
+								// 把 hook 塞进 _map）。标题页 title.logo/title.loop
+								// 全在这张表里 —— 不查它 → 永远 miss → 标题菜单空白。
+								var sh = global.SystemHook;
+								if(typeof sh == "Object" && sh._map !== void
+								   && sh._map[hn] !== void) hit = 3;
+							}
+							catch(e4c) { hit = 0; }
+						}
+						try {
+							var xt = void;
+							if(hit == 3) xt = global.SystemHook._map[hn];
+							else if(hit == 1) xt = global.__sysHooks[hn];
+							else if(hit == 2) xt = kag.sysHooks[hn];
+							var xn = "?";
+							try { xn = "" + (typeof xt); } catch(eXT) {}
+							var xc = -1;
+							try { xc = xt.count; } catch(eXC) {}
+							Debug.message("SYSHOOK " + hn + " hit=" + hit + " t=" + xn + " count=" + xc);
+						} catch(eSHL) {}
 						if(hit != 0)
 						{
 							__syshookHits++;
 							try
 							{
-								if(hit == 1) global.__sysHooks[hn]();
-								else kag.sysHooks[hn]();
+								// M237：SystemHook 的 _map[名] 不是单个函数，而是
+								// **按优先级排好的多个 hook 的容器**（实测
+								// title.start count=2 / title.logo count=4）。
+								// 以前把容器本身当函数调，等于一个 hook 都没执行，
+								// 标题画面（全在 hook 里画）自然一片空白。
+								var hv = void;
+								if(hit == 1) hv = global.__sysHooks[hn];
+								else if(hit == 2) hv = kag.sysHooks[hn];
+								else if(hit == 3) hv = global.SystemHook._map[hn];
+								var hc = 0;
+								try { if(hv !== void && hv.count !== void) hc = +hv.count; } catch(eHC0) { hc = 0; }
+								if(hc > 0)
+								{
+									try {
+										var e0 = hv[0];
+										var et = "?";
+										try { et = "" + (typeof e0); } catch(eET) {}
+										var ek = "?";
+										try { ek = "" + e0; } catch(eEK) { ek = "<no-tostring>"; }
+										if(ek.length > 60) ek = ek.substring(0, 60);
+										Debug.message("SYSHOOK-EL " + hn + "[0] t=" + et + " v=" + ek);
+									} catch(eEL) {}
+									var hi = 0;
+									while(hi < hc)
+									{
+										// M242：hook 体是**闭包**，调用时的 this 决定它看得见
+										// 谁。以前 `hv[hi]()` 把 this 绑在 hook 容器（一个
+										// Dictionary）上，hook 里所有 `this.xxx` / `kag.yyy`
+										// 之外的成员访问全落空 —— 实测 4 个 title.logo、
+										// 2 个 title.start hook 全部「调用成功但没有任何
+										// 动作落地」，标题菜单一个按钮都不出。
+										// 改成 incontextof kag：和游戏自己 SystemHook.call
+										// 的上下文一致（hook 都是挂在 kag 的 window 上的）。
+										try { hv[hi] incontextof kag; }
+										catch(eH1)
+										{
+											__syshookErrs++;
+											try { __syshookErrMsg = hn + "[" + hi + "]:" + eH1.message; }
+											catch(eH1b) { __syshookErrMsg = "?"; }
+											try { Debug.message("SYSHOOK-ERR " + __syshookErrMsg); } catch(eH1c) {}
+										}
+										hi++;
+									}
+								}
+								else
+								{
+									hv incontextof kag;
+								}
 							}
 							catch(e5)
 							{
 								__syshookErrs++;
 								try { __syshookErrMsg = "" + e5.message; }
 								catch(e5b) { __syshookErrMsg = "?"; }
+								try { Debug.message("SYSHOOK-ERR " + hn + " : " + __syshookErrMsg); } catch(e5c) {}
 							}
 						}
 						else if(hn != "")

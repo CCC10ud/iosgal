@@ -24,6 +24,11 @@
 
 namespace TJS
 {
+extern bool GalBoxLenientObjClosure;
+// M225：空闭包（Object==NULL）上的成员访问/调用，lenient 下当 no-op。
+// 真包 KAGEnvironment/clearStack 的 objthis 就是这种空闭包。
+extern void GalBoxNullObjHit(const tjs_char *where);
+
 TJS_EXP_FUNC_DEF(void, TJSThrowNullAccess, ());
 TJS_EXP_FUNC_DEF(void, TJSThrowDivideByZero, ());
 //---------------------------------------------------------------------------
@@ -225,7 +230,7 @@ public:
 		tTJSVariant *result,
 		tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->FuncCall(flag, membername, hint, result, numparams, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -234,7 +239,7 @@ public:
 	FuncCallByNum(tjs_uint32 flag, tjs_int num, tTJSVariant *result,
 		tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->FuncCallByNum(flag, num, result, numparams, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -244,7 +249,7 @@ public:
 		tTJSVariant *result,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->PropGet(flag, membername, hint, result,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -253,7 +258,7 @@ public:
 	PropGetByNum(tjs_uint32 flag, tjs_int num, tTJSVariant *result,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->PropGetByNum(flag, num, result,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -263,7 +268,7 @@ public:
 		const tTJSVariant *param,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->PropSet(flag, membername, hint, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -272,7 +277,7 @@ public:
 	PropSetByNum(tjs_uint32 flag, tjs_int num, const tTJSVariant *param,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->PropSetByNum(flag, num, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -281,7 +286,7 @@ public:
 	GetCount(tjs_int *result, const tjs_char *membername, tjs_uint32 *hint,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->GetCount(result, membername, hint,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -289,7 +294,7 @@ public:
 	tjs_error
 	GetCountByNum(tjs_int *result, tjs_int num, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->GetCountByNum(result, num,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -298,7 +303,7 @@ public:
 	PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
 		const tTJSVariant *param, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->PropSetByVS(flag, membername, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -307,7 +312,7 @@ public:
 	EnumMembers(tjs_uint32 flag, tTJSVariantClosure *callback,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->EnumMembers(flag, callback,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -316,7 +321,7 @@ public:
 	DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_uint32 *hint,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->DeleteMember(flag, membername, hint,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -324,7 +329,7 @@ public:
 	tjs_error
 	DeleteMemberByNum(tjs_uint32 flag, tjs_int num, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->DeleteMemberByNum(flag, num,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -333,7 +338,7 @@ public:
 	Invalidate(tjs_uint32 flag, const tjs_char *membername, tjs_uint32 *hint,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->Invalidate(flag, membername, hint,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -341,7 +346,7 @@ public:
 	tjs_error
 	InvalidateByNum(tjs_uint32 flag, tjs_int num, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->InvalidateByNum(flag, num,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -350,7 +355,7 @@ public:
 	IsValid(tjs_uint32 flag, const tjs_char *membername, tjs_uint32 *hint,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->IsValid(flag, membername, hint,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -358,7 +363,7 @@ public:
 	tjs_error
 	IsValidByNum(tjs_uint32 flag, tjs_int num, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->IsValidByNum(flag, num,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -368,7 +373,7 @@ public:
 		iTJSDispatch2 **result,
 		tjs_int numparams, tTJSVariant **param,	iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->CreateNew(flag, membername, hint, result, numparams,
 			param, ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -377,7 +382,7 @@ public:
 	CreateNewByNum(tjs_uint32 flag, tjs_int num, iTJSDispatch2 **result,
 		tjs_int numparams, tTJSVariant **param,	iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->CreateNewByNum(flag, num, result, numparams, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -391,7 +396,7 @@ public:
 	IsInstanceOf(tjs_uint32 flag, const tjs_char *membername, tjs_uint32 *hint,
 		const tjs_char *classname, iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->IsInstanceOf(flag, membername, hint, classname,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -400,7 +405,7 @@ public:
 	IsInstanceOf(tjs_uint32 flag, tjs_int num, tjs_char *classname,
 		iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->IsInstanceOfByNum(flag, num, classname,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -409,7 +414,7 @@ public:
 	Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uint32 *hint,
 		tTJSVariant *result, const tTJSVariant *param,	iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->Operation(flag, membername, hint, result, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -418,7 +423,7 @@ public:
 	OperationByNum(tjs_uint32 flag, tjs_int num, tTJSVariant *result,
 		const tTJSVariant *param,	iTJSDispatch2 *objthis) const
 	{
-		if(!Object) TJSThrowNullAccess();
+		if(!Object) { GalBoxNullObjHit(TJS_W("closure")); if(GalBoxLenientObjClosure) return TJS_S_OK; TJSThrowNullAccess(); }
 		return Object->OperationByNum(flag, num, result, param,
 			ObjThis?ObjThis:(objthis?objthis:Object));
 	}
@@ -725,6 +730,9 @@ public:
 		{
 			return *(tTJSVariantClosure*)&Object;
 		}
+		if(GalBoxLenientObjClosure &&
+		   (vt==tvtVoid || vt==tvtInteger || vt==tvtReal || vt==tvtString))
+			return *(tTJSVariantClosure*)&TJSNullVariantClosure;
 		TJSThrowVariantConvertError(*this, tvtObject);
 		return *(tTJSVariantClosure*)&TJSNullVariantClosure;
 	}

@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 //---------------------------------------------------------------------------
 /*
 	TJS2 Script Engine
@@ -118,6 +120,17 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func.name*/assign)
 	if(numparams >= 2 && param[1]->Type() != tvtVoid)
 		clear = (tjs_int)*param[1];
 
+	// GalBox M207：源参数不是对象时（真包里 `uiload()` 会拿 storage 字符串
+	// 当源，`Dictionary.assign(d, "bgmtitle", 1)`），原版直接抛
+	// `Cannot convert ((string) to Object)`。兼容模式下跳过复制。
+	if(param[0]->Type() != tvtObject)
+	{
+		if(!std::getenv("GALBOX_STRICT_ASSIGN"))
+			std::fprintf(stderr, "[assignskip] srctype=%d\n", (int)param[0]->Type());
+		else
+			param[0]->AsObjectClosureNoAddRef();
+		return TJS_S_OK;
+	}
 	tTJSVariantClosure clo = param[0]->AsObjectClosureNoAddRef();
 	if(clo.ObjThis)
 		ni->Assign(clo.ObjThis, clear);
@@ -159,6 +172,27 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func.name*/clear)
 	return TJS_S_OK;
 }
 TJS_END_NATIVE_STATIC_METHOD_DECL(/*func.name*/clear)
+//----------------------------------------------------------------------
+// GalBox M216：标准成员 `count`（只读，返回键数）。缺了它，KAGEX 里
+// `entries.count` / `hookMap.count` 全是 void，循环一次都不进。
+TJS_BEGIN_NATIVE_PROP_DECL(count)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER
+	{
+		TJS_GET_NATIVE_INSTANCE(/* var. name */ni, /* var. type */tTJSDictionaryNI);
+		if(!ni->IsValid()) return TJS_E_INVALIDOBJECT;
+		if(result) *result = (tTVInteger)ni->GetCount();
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_GETTER
+
+	TJS_BEGIN_NATIVE_PROP_SETTER
+	{
+		return TJS_E_NOTIMPL;
+	}
+	TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL(count)
 //----------------------------------------------------------------------
 
 	ClassID_Dictionary = TJS_NCM_CLASSID;

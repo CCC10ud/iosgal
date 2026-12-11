@@ -11,6 +11,7 @@
 
 #include <cstring>
 #include <cstdio>
+#include <execinfo.h>
 #include <set>
 #include <string>
 #include <cstring>
@@ -39,19 +40,54 @@ extern const tjs_char *GalBoxLastPropName;
 
 // M97：兼容模式开关，见 tTJSInterCodeContext::PropGet 里的说明。
 bool GalBoxLenientClassPropGet = false;
+// M219：把 `AsObjectClosure*` 的严格转换也放开的开关（由宿主按 env 打开）。
+// 真包里大量「拿一个整数/void 当对象用」的调用点分散在几十个 VM 操作里，
+// 逐个 op 打补丁追不完；这里在唯一的收口处统一按「空闭包」处理。
+bool GalBoxLenientObjClosure = false;
 // 诊断：最近进入 ExecuteCode 的上下文名（不做栈式恢复，只需就近那个）。
 const tjs_char *GalBoxCurCtx = NULL;
 // 当前正在跑的 tTJS。tjsObject.cpp 里的 UI 兜底要从属性读点回调 TJS 函数，
 // 而那里拿不到引擎指针（没有全局的 TJSGetEngine），所以在这里存一份。
 tTJS *GalBoxEngine = NULL;
 const tjs_char *GalBoxCurBlockName = NULL;
+
+// M198：成员名监听。GALBOX_WATCH=成员1,成员2 —— 只要脚本侧调用/读取这些
+// 成员就打印一行（带上下文名），用来定位「某个标签到底有没有走到某条链路」，
+// 比反汇编字节码快得多。
+static bool GalBoxWatchOn()
+{
+	static int on = -1;
+	if(on < 0) on = std::getenv("GALBOX_WATCH") ? 1 : 0;
+	return on == 1;
+}
+bool GalBoxWatchHit(const tjs_char *name)
+{
+	if(!name || !GalBoxWatchOn()) return false;
+	const char *list = std::getenv("GALBOX_WATCH");
+	if(!list) return false;
+	// 成员名是宽字符，逐个把 needle 转成宽串再比
+	std::string ls(list);
+	size_t pos = 0;
+	while(pos <= ls.size())
+	{
+		size_t comma = ls.find(',', pos);
+		std::string one = ls.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+		if(!one.empty())
+		{
+			std::wstring w(one.begin(), one.end());
+			if(std::wstring(name).find(w) != std::wstring::npos) return true;
+		}
+		if(comma == std::string::npos) break;
+		pos = comma + 1;
+	}
+	return false;
+}
 static const tjs_int32 *GalBoxGetPCode = NULL;
 static tTJSInterCodeContext *GalBoxGetPThis = NULL;
 // M129：上下文栈（只给诊断用）。取成员失败时打一条 [stack]，能直接看出
 // 「是谁在读这个成员」—— KAGEX 的 getEnvObject 读 `.class` 就靠它定位。
 const tjs_char *GalBoxCtxRing[64] = {0};
 const tjs_char **GalBoxCtxRingExtern() { return GalBoxCtxRing; }
-
 // M129：当前是否在「解析/分发一个标签」的调用链里。KAGEX 在这里把标签属性
 // 当**可选字段**读（`elm.class`、`elm.init` …），而 elm 在真引擎里是可缺键的
 // 字典。只在这条链上把「普通对象缺成员」放宽成 void —— 全量放宽会让启动后
@@ -91,6 +127,7 @@ static void GalBoxDumpOut(const tjs_char *msg, void *data)
 const tjs_char *GalBoxLastMissName = NULL;
 const tjs_char *GalBoxLastMissCtx = NULL;
 void GalBoxSetLenientClassPropGet(bool on) { GalBoxLenientClassPropGet = on; }
+void GalBoxSetLenientObjClosure(bool on) { GalBoxLenientObjClosure = on; }
 
 //---------------------------------------------------------------------------
 // utility functions
@@ -154,6 +191,15 @@ static void GetStringProperty(tTJSVariant *result, const tTJSVariant *str,
 			return;
 		}
 
+		// M215：字符串上读一个**不是字符串方法**的成员——TJS2 的脚本语义是
+		// 「读不到就是 void」（KAGEX 到处写 `if (elm.storage === void)`，
+		// 而 elm 常常就是一个字符串 storage 名）。原版这里抛 MEMBERNOTFOUND，
+		// 真包 UILoader.uiloadParse 一进去就被打断。
+		if(GalBoxLenientClassPropGet)
+		{
+			*result = tTJSVariant();
+			return;
+		}
 		TJSThrowFrom_tjs_error(TJS_E_MEMBERNOTFOUND, name);
 	}
 	else // member.Type() == tvtInteger || member.Type() == tvtReal
@@ -280,6 +326,78 @@ static void SetOctetProperty(tTJSVariant *param, const tTJSVariant *octet,
 static bool gOpRingOn = std::getenv("GALBOX_OP_RING") != nullptr;
 static tjs_int32 gOpRing[32][5];
 static int gOpRingPos = 0;
+// M199：variant 转换失败时没有栈，只能靠操作环。这里记住当前在跑的上下文，
+// 配合操作环把出错那条指令反汇编出来。
+static tTJSInterCodeContext *GalBoxCurCtxObj = NULL;
+static tTJSVariant *GalBoxCurDa = NULL;
+
+// M206：TJS 侧调用栈（只留 ctx 名字），用于把异常现场打全。
+static const tjs_char *GalBoxCtxStack[64];
+static int GalBoxCtxDepth = 0;
+const tjs_char *GalBoxCtxStackDump(int upto)
+{
+	std::fprintf(stderr, "[ctxstack]");
+	for(int ci = GalBoxCtxDepth-1; ci >= 0 && ci >= GalBoxCtxDepth-upto; --ci)
+		std::fprintf(stderr, " <- %ls", GalBoxCtxStack[ci] ? GalBoxCtxStack[ci] : TJS_W("?"));
+	std::fprintf(stderr, "\n");
+	// 顺带把最近几条 op 打出来（不需要 GALBOX_OP_RING 也记）：
+	// 空对象访问的现场只有 ctx 名，没有 ip 就不知道是哪一句。
+	{
+		int n = gOpRingPos < 8 ? gOpRingPos : 8;
+		for(int q = 0; q < n; ++q)
+		{
+			int k = (gOpRingPos - n + q) & 31;
+			std::fprintf(stderr, "[nullaccess-op] ip=%-5d op=%-3d a=%d b=%d c=%d",
+				(int)gOpRing[k][0], (int)gOpRing[k][1],
+				(int)gOpRing[k][2], (int)gOpRing[k][3], (int)gOpRing[k][4]);
+			std::fprintf(stderr, "\n");
+		}
+	}
+	return GalBoxCtxStack[0];
+}
+struct GalBoxCtxGuard
+{
+	GalBoxCtxGuard(const tjs_char *n)
+	{
+		if(GalBoxCtxDepth < 64) GalBoxCtxStack[GalBoxCtxDepth] = n;
+		GalBoxCtxDepth++;
+	}
+	~GalBoxCtxGuard() { GalBoxCtxDepth--; }
+};
+void GalBoxDumpRingAtCvt()
+{
+	static int left = 6;
+	if(left <= 0) return;
+	if(!GalBoxCurCtxObj) return;
+	--left;
+	std::fprintf(stderr, "[cvt-ring] ctx=%ls blk=%ls\n",
+		GalBoxCurCtxObj->GetName() ? (const wchar_t*)GalBoxCurCtxObj->GetName() : L"-",
+		GalBoxCurBlockName ? (const wchar_t*)GalBoxCurBlockName : L"-");
+	for(int q = 0; q < 8; q++)
+	{
+		int k = (gOpRingPos - 8 + q) & 31;
+		(void)k;
+		tjs_int32 ip = gOpRing[k][0];
+		if(ip < 0) continue;
+		std::fprintf(stderr, "[cvt-ring] ip=%-6d op=%-3d a=%d b=%d c=%d d=%d\n",
+			(int)ip, (int)gOpRing[k][1], (int)gOpRing[k][2], (int)gOpRing[k][3],
+			(int)gOpRing[k][4]);
+		if(q >= 5 && GalBoxCurDa)
+		{
+			for(int t = 0; t < 5; t++)
+			{
+				int idx = gOpRing[k][1 + t];
+				if(idx < 0) continue;
+				tTJSVariant *dv = TJS_GET_VM_REG_ADDR(GalBoxCurDa, idx);
+				if(dv && dv->Type() == tvtString && dv->GetString())
+					std::fprintf(stderr, "[cvt-ring]   da[%d]=\"%ls\"\n", idx, dv->GetString());
+			}
+		}
+	}
+}
+
+
+
 
 // tTJSObjectProxy
 //---------------------------------------------------------------------------
@@ -854,10 +972,35 @@ void tTJSInterCodeContext::ExecuteAsFunction(iTJSDispatch2 *objthis,
 	TJSVariantArrayStackAddRef();
 //	AddRef();
 //	if(objthis) objthis->AddRef();
+	GalBoxCtxGuard __gbCtxGuard(Name);
+	// M240：调用深度上限。真实 KAGEX 的某条 UI 链（syspage uiload）在没有
+	// 某成员时是**无限递归**，PC 上靠真正的栈把它撑到崩溃（我们实测
+	// SIGSEGV，无 null access、无异常）。给 VM 一个上限，超了抛可捕获的
+	// TJS 异常，让游戏自己的 try/catch 接住、链路继续往下走。
+	static thread_local int __gbDepth = 0;
+	struct __GbDepthGuard {
+		bool over;
+		__GbDepthGuard() : over(false) { if(++__gbDepth > 600) over = true; }
+		~__GbDepthGuard() { --__gbDepth; }
+	} __gbDg;
 	try
 	{
+		if(__gbDg.over)
+		{
+			if(result) result->Clear();
+			TJS_eTJSError(TJS_W("Too deep recursion"));
+		}
 		tTJSVariant *regs =
 			TJSVariantArrayStack->Allocate(num_alloc);
+		// M230：寄存器区**必须整体清零**。TJS2 的字节码会访问
+		// ra[-3-k]（形参）与 VariableReserveCount 预留下的负方向槽，
+		// 这些槽如果留着上一次帧的残留，脚本会读到「随机值」，
+		// 表现为 uipsdinfo.normalize 里 `_thisClass.length == 95`
+		// 这种莫名成立的比较，然后 throw Exception 把整条 UI 链打断。
+		// 原版靠 Allocate 返回新数组（默认构造清空）保证干净，我们的
+		// 栈式复用会残留，这里显式清一遍。
+		for(tjs_int z = 0; z < num_alloc; z++) regs[z].Clear();
+
 		tTJSVariant *ra = regs + MaxVariableCount + VariableReserveCount +
 			FuncDeclArgCount; // register area
 
@@ -915,13 +1058,18 @@ void tTJSInterCodeContext::ExecuteAsFunction(iTJSDispatch2 *objthis,
 			ra[0].Clear();
 			{
 				static int dbgEnter = 0;
-				if (gOpRingOn && dbgEnter < 400) {
+				bool force = Name && TJS_strstr(Name, TJS_W("normalize")) != NULL;
+				static int normEnter = 0;
+				if (force && normEnter > 6) force = false;
+				if (force) normEnter++;
+				if (gOpRingOn && (dbgEnter < 400 || force)) {
 					dbgEnter++;
 					std::fprintf(stderr,
-					             "[vm] enter ctx=%d maxvar=%d n=%d this_t=%d regs=%p ra=%p\n",
-					             (int)ContextType, (int)MaxVariableCount,
-					             (int)num_alloc, (int)ra[-2].Type(),
-					             (void*)regs, (void*)ra);
+					             "[vm] enter name=%ls argc=%d numargs=%d maxvar=%d n=%d this_t=%d\n",
+					             Name ? (const wchar_t*)Name : L"(null)",
+					             (int)FuncDeclArgCount, (int)numargs,
+					             (int)MaxVariableCount, (int)num_alloc,
+					             (int)ra[-2].Type());
 				}
 			}
 
@@ -1204,6 +1352,8 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 		}
 	}
 	GalBoxEngine = Block->GetTJS();
+	GalBoxCurCtxObj = this;
+	GalBoxCurDa = DataArea;
 	{
 		const int d = GalBoxDepthGuard::Depth() - 1;
 		if(d >= 0 && d < 64) GalBoxCtxRing[d] = Name;
@@ -1315,6 +1465,19 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 			case VM_CDEQ:
 				flag = TJS_GET_VM_REG(ra, code[1]).DiscernCompare(
 					TJS_GET_VM_REG(ra, code[2]));
+				if(std::getenv("GALBOX_CDEQ_DBG") && Name &&
+				   TJS_strstr(Name, TJS_W("normalize")))
+				{
+					const tTJSVariant &va = TJS_GET_VM_REG(ra, code[1]);
+					const tTJSVariant &vb = TJS_GET_VM_REG(ra, code[2]);
+					std::fprintf(stderr, "[cdeq] a(t%d)=", (int)va.Type());
+					if(va.Type()==tvtString&&va.GetString()) std::fprintf(stderr, "\"%ls\"", (const wchar_t*)va.GetString());
+					else if(va.Type()==tvtInteger) std::fprintf(stderr, "%lld", (long long)va.AsInteger());
+					std::fprintf(stderr, " b(t%d)=", (int)vb.Type());
+					if(vb.Type()==tvtString&&vb.GetString()) std::fprintf(stderr, "\"%ls\"", (const wchar_t*)vb.GetString());
+					else if(vb.Type()==tvtInteger) std::fprintf(stderr, "%lld", (long long)vb.AsInteger());
+					std::fprintf(stderr, " -> %d\n", (int)flag);
+				}
 				code += 3;
 				break;
 
@@ -1658,14 +1821,65 @@ tjs_int tTJSInterCodeContext::ExecuteCode(tTJSVariant *ra_org, tjs_int startip,
 					cur_line_no = -1;
 				}
 #endif	// ENABLE_DEBUGGER
+				// M228：`throw X` 值的来源 —— 只报「Member ...」，不带上下文。
+				// GALBOX_THROW_DBG=1 时打 ctx/块/源码行/抛出值。
+				if(std::getenv("GALBOX_THROW_DBG"))
+				{
+					const tTJSVariant &tv = TJS_GET_VM_REG(ra, code[1]);
+					std::fprintf(stderr, "[throwop] ctx=%ls blk=%ls line=%d type=%d",
+						Name ? (const wchar_t*)Name : L"(null)",
+						GalBoxCurBlockName ? (const wchar_t*)GalBoxCurBlockName : L"(null)",
+						(int)CodePosToSrcPos(code-CodeArea), (int)tv.Type());
+					if(tv.Type() == tvtString && tv.GetString())
+						std::fprintf(stderr, " str=\"%ls\"", (const wchar_t*)tv.GetString());
+					std::fprintf(stderr, "\n");
+					for(int q = 2; q <= 9; ++q)
+					{
+						const tTJSVariant &v = TJS_GET_VM_REG(ra, -q);
+						std::fprintf(stderr, "[throwop-reg] %%-%d type=%d ", q, (int)v.Type());
+						if(v.Type() == tvtString && v.GetString())
+							std::fprintf(stderr, "str[%d]=\"%.60ls\"", (int)TJS_strlen(v.GetString()), (const wchar_t*)v.GetString());
+						else if(v.Type() == tvtInteger)
+							std::fprintf(stderr, "int=%lld", (long long)v.AsInteger());
+						std::fprintf(stderr, "\n");
+					}
+				}
 				ThrowScriptException(TJS_GET_VM_REG(ra, code[1]),
 					Block, CodePosToSrcPos(code-CodeArea));
 				code += 2; // actually here not proceed...
 				break;
 
 			case VM_CHGTHIS:
-				TJS_GET_VM_REG(ra, code[1]).ChangeClosureObjThis(
-					TJS_GET_VM_REG(ra, code[2]).AsObjectNoAddRef());
+				// M203：`f incontextof X`。真包里 X 有时是**数字**（例：
+				// ButtonLayer 的 width getter 会 `... incontextof 1920`，
+				// 1920 是 scWidth）。原版这里 AsObjectNoAddRef 严格转换，
+				// 直接把 react.tjs 的 after-init 链打断（标题菜单因此不出）。
+				// 非对象目标当「没有绑定上下文」处理：不绑 objthis，继续跑。
+				if(std::getenv("GALBOX_CHGTHIS_DBG"))
+				{
+					const tTJSVariant &t = TJS_GET_VM_REG(ra, code[2]);
+					std::fprintf(stderr, "[chgthis] reg=%d type=%d val=\"%ls\" ctx=%ls blk=%ls\n",
+						(int)code[2], (int)t.Type(),
+						t.Type()==tvtString && t.GetString() ? t.GetString() : TJS_W("(nonstr)"),
+						Name ? Name : TJS_W("(null)"),
+						GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
+				}
+				// ChangeClosureObjThis 的严格转换检查的是**目标**（code[1]，
+				// 也就是被 `incontextof` 的那个闭包值），不是右操作数。
+				if(TJS_GET_VM_REG(ra, code[1]).Type() == tvtObject &&
+				   TJS_GET_VM_REG(ra, code[2]).Type() == tvtObject)
+				{
+					TJS_GET_VM_REG(ra, code[1]).ChangeClosureObjThis(
+						TJS_GET_VM_REG(ra, code[2]).AsObjectNoAddRef());
+				}
+				else if(gOpRingOn)
+				{
+					std::fprintf(stderr, "[chgthis-skip] desttype=%d srctype=%d ctx=%ls blk=%ls\n",
+						(int)TJS_GET_VM_REG(ra, code[1]).Type(),
+						(int)TJS_GET_VM_REG(ra, code[2]).Type(),
+						Name ? Name : TJS_W("(null)"),
+						GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
+				}
 				code += 3;
 				break;
 
@@ -1871,14 +2085,39 @@ void tTJSInterCodeContext::GetPropertyDirect(tTJSVariant *ra,
 		return;
 	}
 
+	if(type != tvtObject && std::getenv("GALBOX_CALL_DBG"))
+	{
+		tTJSVariant &nmv = TJS_GET_VM_REG(DataArea, code[3]);
+		std::fprintf(stderr, "[gpdnonobj] member=%ls recvtype=%d ctx=%ls blk=%ls\n",
+			(nmv.Type() == tvtString && nmv.GetString()) ? nmv.GetString() : TJS_W("(?)"),
+			(int)type, Name ? Name : TJS_W("(null)"),
+			GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
+	}
+
 	tjs_error hr;
 	tTJSVariantClosure clo = ra_code2->AsObjectClosureNoAddRef();
 	tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
 	tTJSVariant * const result_reg = TJS_GET_VM_REG_ADDR(ra, code[1]);
 	iTJSDispatch2 * const objthis =
 		clo.ObjThis ? clo.ObjThis : ra[-1].AsObjectNoAddRef();
+	// M231：取成员前先清结果寄存器。TJS2 语义是「成员不存在 → void」，
+	// 但空闭包(lenient)/异常路径常常**不写** result，寄存器就留着上一条
+	// 指令的旧值。真包 uipsdinfo.normalize 里 `_thisClass.length` 因此
+	// 读到了上一个 95 字符串的长度，`长度相等` 成立后 throw Exception，
+	// 整个 uipsd 解析链（按钮定义）全灭。
+	result_reg->Clear();
 	hr = clo.PropGet(flags, name->GetString(), name->GetHint(),
 	                 result_reg, objthis);
+	if (std::getenv("GALBOX_THISCLASS_DBG") && name->Type() == tvtString &&
+	    name->GetString() && TJS_strcmp(name->GetString(), TJS_W("_thisClass")) == 0) {
+		std::fprintf(stderr, "[thisclass] hr=%d recvType=%d obj=%p dstType=%d ctx=%ls\n",
+			(int)hr, (int)type, (void*)clo.Object, (int)result_reg->Type(),
+			Name ? (const wchar_t*)Name : L"(null)");
+		if (result_reg->Type() == tvtString && result_reg->GetString())
+			std::fprintf(stderr, "[thisclass]   str=\"%.40ls\" len=%d\n",
+				(const wchar_t*)result_reg->GetString(),
+				(int)TJS_strlen(result_reg->GetString()));
+	}
 	if (gOpRingOn && name->Type() == tvtString) {
 		const tjs_char *dn = name->GetString();
 		if (dn && TJS_strcmp((const tjs_char*)dn, TJS_W("KAGWindow")) == 0)
@@ -1996,6 +2235,19 @@ void tTJSInterCodeContext::SetPropertyDirect(tTJSVariant *ra,
 		return;
 	}
 
+	// M217：`void.成员 = v` 不抛（与读对称）。真包自定义菜单里
+	// `mi.enabled = en`（mi 取自 children 数组的空槽）会把 Initialize
+	// 整条打断。
+	if(type != tvtObject && GalBoxLenientClassPropGet)
+	{
+		// void / int / real 上写成员：当 no-op（见 M217 注释）。
+		if(gOpRingOn) {
+			tTJSVariant *nm0 = TJS_GET_VM_REG_ADDR(DataArea, code[2]);
+			if(nm0->Type() == tvtString && nm0->GetString())
+				std::fprintf(stderr, "[voidset] type=%d %ls\n", (int)type, nm0->GetString());
+		}
+		return;
+	}
 	tjs_error hr;
 	tTJSVariantClosure clo = ra_code1->AsObjectClosureNoAddRef();
 	tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[2]);
@@ -2071,6 +2323,18 @@ void tTJSInterCodeContext::GetProperty(tTJSVariant *ra, const tjs_int32 *code)
 void tTJSInterCodeContext::SetProperty(tTJSVariant *ra, const tjs_int32 *code)
 {
 	// * ra[code[1]] = ra[code[2]]
+	// M212：`setp`（属性引用赋值）的目标必须是个闭包；真包里
+	// ButtonLayer.setProgress 会拿一个**整数**（1920=scWidth）当目标
+	// （`(global.Math.x incontextof ...)` 那条链的产物），原版直接
+	// 抛 `(int)1920 to Object`，又把 react.tjs 打断。非闭包目标当 no-op。
+	if(TJS_GET_VM_REG_ADDR(ra, code[1])->Type() != tvtObject)
+	{
+		if(gOpRingOn)
+			std::fprintf(stderr, "[setpskip] desttype=%d ctx=%ls\n",
+				(int)TJS_GET_VM_REG_ADDR(ra, code[1])->Type(),
+				GalBoxCurCtx ? GalBoxCurCtx : TJS_W("(null)"));
+		return;
+	}
 	tTJSVariantClosure clo =
 		TJS_GET_VM_REG_ADDR(ra, code[1])->AsObjectClosureNoAddRef();
 	tjs_error hr;
@@ -2589,6 +2853,39 @@ void tTJSInterCodeContext::TypeOfMemberDirect(tTJSVariant *ra,
 {
 	// ra[code[1]] = typeof ra[code[2]][DataArea[ra[code[3]]]];
 	tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
+	// M197：`typeof void.成员` —— 兼容模式下读成 undefined，不抛
+	// VARIANTMUSTBEOBJECT。真包 sysscn/Override.tjs 的
+	// setDefaultSystemArgument 会写 `if (typeof SystemArgumentInfo[n].changed
+	// == "Object")`，而移动端没有注册 wsrecreate / padinterval 这两个
+	// Windows 专属参数，查表拿到 void，严格转换直接把 system 层的
+	// DelayedTrigger（default.tjs initialEnvironment）打断 ——
+	// 连锁反应是 SystemHook 的 hook 表建不起来，标题页菜单按钮全部不显示。
+	// M198：接收者是个数字（`typeof 0.成员`）。真机 Kirikiri 里这里应该是
+	// 对象，说明上游某个成员被我们实现成了 int。先打出来定位，兼容模式
+	// 下按 undefined 处理，避免直接打断 game 侧建 UI 的调用链。
+	if(type == tvtInteger || type == tvtReal)
+	{
+		if(std::getenv("GALBOX_CALL_DBG"))
+		{
+			tTJSVariant &nmv = TJS_GET_VM_REG(DataArea, code[3]);
+			std::fprintf(stderr, "[typeofdnum] member=%ls recvtype=%d ctx=%ls blk=%ls\n",
+				(nmv.Type() == tvtString && nmv.GetString()) ? nmv.GetString() : TJS_W("(?)"),
+				(int)type, Name ? Name : TJS_W("(null)"),
+				GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
+		}
+		if(GalBoxLenientClassPropGet)
+		{
+			TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			TypeOf(TJS_GET_VM_REG(ra, code[1]));
+			return;
+		}
+	}
+	if(type == tvtVoid && GalBoxLenientClassPropGet)
+	{
+		TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+		TypeOf(TJS_GET_VM_REG(ra, code[1]));
+		return;
+	}
 	if(type == tvtString)
 	{
 		GetStringProperty(TJS_GET_VM_REG_ADDR(ra, code[1]),
@@ -2859,6 +3156,28 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 		{
 			static int __dbgcv = -1;
 			if(__dbgcv < 0) __dbgcv = getenv("GALBOX_CALL_DBG") ? 1 : 0;
+			// M197：`someInt(...)` / `someVoid(...)` 这类「被调者根本不是对象」的
+			// 调用，会在 AsObjectClosure 里抛 `Cannot convert ((int) to Object)`，
+			// 现场只有一个 ctx 名（例：`(getter) @ MainWindow.tjs`），查不到是谁。
+			// 这里把邻近常量区的名字打出来，直接指到成员名。
+			if(__dbgcv && TJS_GET_VM_REG(ra, code[2]).Type() != tvtObject) {
+				fprintf(stderr, "[callnonobj] fn=%ls mode=%d type=%d ctxblk=%ls",
+					Name ? Name : L"(null)", (int)code[0],
+					(int)TJS_GET_VM_REG(ra, code[2]).Type(),
+					GalBoxCurBlockName ? GalBoxCurBlockName : L"(null)");
+				if(TJS_GET_VM_REG(ra, code[2]).Type() == tvtString)
+					fprintf(stderr, " callee=\"%ls\"", TJS_GET_VM_REG(ra, code[2]).GetString());
+				if(TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
+					fprintf(stderr, " (void) lastmiss=%ls", GalBoxLastMissName?GalBoxLastMissName:L"(none)");
+				fprintf(stderr, " nargs=%d r0type=%d\n", (int)pass_args_count, (int)ra[-1].Type());
+				for (int back = 1; back <= 10; ++back) {
+					tjs_int32 w = code[-back];
+					if (w < 0 || w >= DataAreaSize) continue;
+					tTJSVariant *dv = TJS_GET_VM_REG_ADDR(DataArea, w);
+					if (dv->Type() == tvtString && dv->GetString())
+						fprintf(stderr, "[callnonobj] near[-%d]=%ls\n", back, dv->GetString());
+				}
+			}
 			if(__dbgcv && TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid) {
 				fprintf(stderr, "[callvoid] fn=%ls mode=%d(%s) reg=%d numargs=%d\n",
 					Name ? Name : L"(null)", (int)code[0],
@@ -2891,7 +3210,31 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 				}
 			}
 		}
-		if(false && code[0] == VM_CALL && GalBoxLenientClassPropGet &&
+		// M204：被调者本身是**字符串**（`"bgmtitle"(...)` 这种）在 TJS2 里
+		// 一定是脚本层传错了对象（本包 `uiload()` 第一句
+		// `(Dictionary.assign incontextof d)(elem, 1)`，elem 实际是 storage 名）。
+		// 原版会抛 `Cannot convert ((string) to Object)`，直接把
+		// react.tjs 的 after-init 链打死（标题菜单不出、Dialog._now 空）。
+		// 兼容模式下当 no-op 处理，让 after-init 跑完。
+		if(GalBoxLenientClassPropGet && !std::getenv("GALBOX_STRICT_CALL") &&
+			TJS_GET_VM_REG(ra, code[2]).Type() == tvtString)
+		{
+			if(gOpRingOn || std::getenv("GALBOX_CALL_DBG"))
+				std::fprintf(stderr, "[strcall] callee=\"%ls\" ctx=%ls blk=%ls nargs=%d\n",
+					TJS_GET_VM_REG(ra, code[2]).GetString(),
+					Name ? Name : TJS_W("(null)"),
+					GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"),
+					(int)pass_args_count);
+			if(code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+			hr = TJS_S_OK;
+			goto GalBoxCallDone;
+		}
+
+		// M221：`void(...)`（属性读已经被兜成 void 之后再调用）当 no-op。
+		// 原先这段被 `if(false && ...)` 关着，因为当时它掩盖了问题；
+		// 现在有 GALBOX_LENIENT 体系兜底，打开它才能过 KAGEnvironment.clearStack
+		// 这类「组件还没建好就先调它的方法」的真实场景。
+		if(code[0] == VM_CALL && GalBoxLenientClassPropGet &&
 			TJS_GET_VM_REG(ra, code[2]).Type() == tvtVoid)
 		{
 			// M117（兼容模式）：对 void 做 VM_CALL 当 no-op。真包
@@ -2912,12 +3255,82 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 		{
 			if(code[0] == VM_CALL)
 			{
+				try
+				{
 				hr = clo.FuncCall(0, NULL, NULL,
 					code[1]?TJS_GET_VM_REG_ADDR(ra, code[1]):NULL, pass_args_count, pass_args,
 						clo.ObjThis?clo.ObjThis:ra[-1].AsObjectNoAddRef());
+				}
+				catch(const eTJSError &e)
+				{
+					// M226：把异常消息打出来，否则只知道「这里抛了」，不知道抛什么
+					static int cerr = 0;
+					if(cerr++ < 60)
+					{
+						std::fprintf(stderr, "[callerr] msg=%ls ctx=%ls curctx=%ls blk=%ls nargs=%d args=",
+							(const wchar_t*)e.GetMessage().c_str(),
+							Name ? (const wchar_t*)Name : L"(null)",
+							GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)",
+							GalBoxCurBlockName ? (const wchar_t*)GalBoxCurBlockName : L"(null)",
+							(int)pass_args_count);
+						for(int ai=0; ai<(int)pass_args_count && ai<4; ++ai)
+						{
+							tTJSVariant *av = pass_args[ai];
+							if(av && av->Type()==tvtString && av->GetString())
+								std::fprintf(stderr, "\"%ls\" ", (const wchar_t*)av->GetString());
+							else
+								std::fprintf(stderr, "type%d ", av?(int)av->Type():-1);
+						}
+						std::fprintf(stderr, "\n");
+						if(std::getenv("GALBOX_CALLERR_BT"))
+						{
+							void *bt[24];
+							int nb = backtrace(bt, 24);
+							char **syms = backtrace_symbols(bt, nb);
+							for(int k = 2; k < nb; ++k)
+								std::fprintf(stderr, "[callerr-bt] %s\n", syms ? syms[k] : "?");
+						}
+					}
+					throw;
+				}
+				catch(...)
+				{
+					std::fprintf(stderr, "[ctxstack]");
+					for(int ci = GalBoxCtxDepth-1; ci >= 0 && ci >= GalBoxCtxDepth-6; --ci)
+						std::fprintf(stderr, " <- %ls", GalBoxCtxStack[ci] ? GalBoxCtxStack[ci] : TJS_W("?"));
+					std::fprintf(stderr, "\n");
+					std::fprintf(stderr, "[callthrow] ctx=%ls blk=%ls calleeType=%d objthis=%p nargs=%d\n",
+						Name ? Name : TJS_W("(null)"),
+						GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"),
+						(int)TJS_GET_VM_REG(ra, code[2]).Type(), (void*)clo.ObjThis,
+						(int)pass_args_count);
+					for(int ai=0; ai<(int)pass_args_count && ai<6; ++ai)
+					{
+						tTJSVariant *av = pass_args[ai];
+						if(av && av->Type()==tvtString && av->GetString())
+							std::fprintf(stderr, "[callthrow]   arg%d=String(\"%ls\")\n", ai, av->GetString());
+						else
+							std::fprintf(stderr, "[callthrow]   arg%d=type%d\n", ai, av?(int)av->Type():-1);
+					}
+					throw;
+				}
 			}
 			else
 			{
+				// M224：`new X()` 的 callee 是 **null object**（vt=object 但
+				// Object==NULL）时，原版抛「Accessing to null object」，
+				// 真包 KAGEnvironment 构造里 `new this.Dictionary()` 就是这样
+				// 把 Initialize 打死的。这里当「造了个空」处理：结果 void。
+				if(!clo.Object && !std::getenv("GALBOX_STRICT_NEW"))
+				{
+					std::fprintf(stderr, "[newnull] ctx=%ls blk=%ls nargs=%d\n",
+						Name ? Name : TJS_W("(null)"),
+						GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"),
+						(int)pass_args_count);
+					if(code[1]) TJS_GET_VM_REG_ADDR(ra, code[1])->Clear();
+					hr = TJS_S_OK;
+					goto GalBoxNewDone;
+				}
 				iTJSDispatch2 *dsp;
 				hr = clo.CreateNew(0, NULL, NULL,
 					&dsp, pass_args_count, pass_args,
@@ -2930,6 +3343,7 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 						dsp->Release();
 					}
 				}
+			GalBoxNewDone: ;
 			} 
 		}
 		catch(...)
@@ -2940,6 +3354,7 @@ tjs_int tTJSInterCodeContext::CallFunction(tTJSVariant *ra,
 		clo.Release();
 		// TODO: Null Check
 		}
+	GalBoxCallDone: ;
 
 	TJS_END_FUNC_CALL_ARGS
 
@@ -2972,6 +3387,21 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 
 		tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
 		tTJSVariant * name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
+		// M197：`obj.member(...)` 而 member 的值是整数/实数（不是函数）时，
+		// 下面的 AsObjectClosure 抛 `Cannot convert ((int) to Object)`。
+		// 打印成员名与接收者类型，否则现场只剩一个 ctx。
+		if(GalBoxWatchHit(name->Type() == tvtString ? name->GetString() : NULL))
+			std::fprintf(stderr, "[watch-call] member=%ls ctx=%ls blk=%ls nargs=%d\n",
+				name->GetString(), Name ? Name : TJS_W("(null)"),
+				GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"),
+				(int)pass_args_count);
+		if(std::getenv("GALBOX_CALL_DBG") && type != tvtObject)
+		{
+			std::fprintf(stderr, "[calldnonobj] member=%ls type=%d ctx=%ls blk=%ls\n",
+				(name->Type() == tvtString && name->GetString()) ? name->GetString() : TJS_W("(?)"),
+				(int)type, Name ? Name : TJS_W("(null)"),
+				GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
+		}
 		if(type == tvtString)
 		{
 			// M112：`vt 是 string 但 String 指针为空` 的坏 variant 会让
@@ -2987,6 +3417,17 @@ tjs_int tTJSInterCodeContext::CallFunctionDirect(tTJSVariant *ra,
 				hr = TJS_S_OK;
 			}
 			else {
+			// M205 诊断：字符串成员调用。`[strfn]` 打出成员名和
+			// 接收者字符串内容，用来定位 `xxx.assign(...)` 里 xxx 是谁。
+			if(std::getenv("GALBOX_STRFN_DBG") && name->Type()==tvtString && name->GetString() &&
+				!TJS_strcmp(name->GetString(), TJS_W("assign")))
+				std::fprintf(stderr, "[strfn] name=%ls recv=\"%ls\" rtype=%d ctx=%ls blk=%ls\n",
+					name->GetString() ? name->GetString() : TJS_W("(?)"),
+					TJS_GET_VM_REG(ra, code[1]).Type()==tvtString && TJS_GET_VM_REG(ra, code[1]).GetString()
+						? TJS_GET_VM_REG(ra, code[1]).GetString() : TJS_W("(notstr)"),
+					(int)TJS_GET_VM_REG(ra, code[1]).Type(),
+					Name ? Name : TJS_W("(null)"),
+					GalBoxCurBlockName ? GalBoxCurBlockName : TJS_W("(null)"));
 			ProcessStringFunction(name->GetString(),
 				TJS_GET_VM_REG(ra, code[2]),
 				pass_args, pass_args_count, code[1]?TJS_GET_VM_REG_ADDR(ra, code[1]):NULL);
@@ -4026,6 +4467,9 @@ tjs_error TJS_INTF_METHOD  tTJSInterCodeContext::CreateNew(tjs_uint32 flag,
 			// M81: 登记类名（TJS2 的实例反查类要用它）
 			tTJSVariant clsname(Name);
 			dsp->ClassInstanceInfo(TJS_CII_ADD, 0, &clsname);
+			// M232：实例记住类上下文（`this._thisClass`），类级静态变量存这里
+			if(tTJSCustomObject *co = dynamic_cast<tTJSCustomObject*>(dsp))
+				co->GalBoxSetThisClass(this);
 			ExecuteAsFunction(dsp, NULL, 0, NULL, 0);
 			FuncCall(0, Name, NULL, NULL, numparams, param, dsp);
 		}

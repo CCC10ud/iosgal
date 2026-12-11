@@ -67,6 +67,11 @@ private:
 public:
 	bool IsValid() const { return Owner != NULL; } // check validation
 
+	// GalBox M216：Dictionary 的 `count` 在 TJS2 里是标准成员，我们这份
+	// vendor 源码只注册了 load/save/assign/clear，脚本里 `d.count` 一律
+	// 读成 void（真包 Dialog._entries.count、kag.hookMap.count 全废）。
+	tjs_int GetCount() const { return Owner ? (tjs_int)Owner->Count : 0; }
+
 	void Assign(iTJSDispatch2 *dsp, bool clear = true);
 
 	void Clear();

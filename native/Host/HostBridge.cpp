@@ -48,6 +48,7 @@
 #include "tjsCommHead.h"
 #include "tjs.h"
 #include "tjsArray.h"
+#include "tjsDictionary.h"
 #include "tjsObject.h"
 #include "tjsNative.h"
 #include "tjsErrorDefs.h"
@@ -759,6 +760,147 @@ public:
 // 就用 GalBoxWindow.tjs 里的 __gbMakeUiBase 换一份「每个 tag 都是真 Layer」的
 // names 上去。真正被游戏脚本创建的具名层之后会覆写同名 tag（Layer 的
 // _syncVisual 会写 window.names），两者不冲突。
+// M200：给 uiloadParse 套「可选 UI 兜底」。
+// 真包曲名指示器（bgmtitle）是 csv+png 的 extra 类型 UI，我们这套桩里解析
+// 不出来，原函数返回 void ⇒ bgmtitleindicator.tjs 的 `with (ui[base])` 抛
+// `Cannot convert ((string)"bgmtitle" to Object)`，把 react.tjs →
+// callAfterInit 这条 after-init 注册链整段打断（标题页因此一个菜单按钮都不出）。
+// 只对 storage=="bgmtitle" 返回空白占位元素，其它完全不碰。
+// M241：`uiloadGetRect` 的**空矩形兜底**。
+//
+// 真包 main/yuzu_touchui.tjs:62-80 是「快捷条」初始化：
+//     arrowRect = uiloadGetRect("base.arrow", ui);
+//     with (arrowRect) { .ox += .w; .oy += .h/2; ... }
+// uiloadParse 出来的 ui 里没有 base.arrow 这一项时它返回 void，`with(void)`
+// 立刻抛 `Cannot convert the variable type ((void) to Object)`。
+//
+// 这一抛发生在 global.callAfterInit() 的**第 N 条回调**里。callAfterInit
+// 是「逐条调用 afterInitCallback」的普通循环，没有 try/catch —— 于是它后面
+// 的几十条回调（标题菜单、按钮、UI 页切换）全部不再执行，标题页永远只有
+// 背景 + logo。自验实测：93 条回调只跑到 touchui 那条就整链中止。
+//
+// 这里只做一件事：uiloadGetRect 返回 void 时给一个全 0 的矩形，让上层
+// `with()` 能继续，把 callAfterInit 链条走完。几何是 0 不致命（该元素本来
+// 就不存在），但链路不能再断。
+static void MaybeWrapUiloadGetRect() {
+    static bool applied = false;
+    if (applied || !gActiveEngine) return;
+    if (std::getenv("GALBOX_NO_UIGR_WRAP")) { applied = true; return; }
+    try {
+        tTJSVariant tv;
+        gActiveEngine->EvalExpression(TJS_W("typeof global.uiloadGetRect"), &tv,
+            NULL, TJS_W("GbProbeUGR"), 0);
+        const bool has = tv.Type() == tvtString && tv.GetString() &&
+            !TJS_strcmp(tv.GetString(), TJS_W("Object"));
+        if (!has) return;
+        gActiveEngine->ExecScript(
+            TJS_W(
+            "{"
+            "  global.__gbUGR = 1;"
+            "  var __gbUGRo = global.uiloadGetRect;"
+            "  global.uiloadGetRect = function(nm, ui) {"
+            "    var r = void;"
+            "    try { r = __gbUGRo(nm, ui); } catch(e) { r = void; }"
+            "    if(r === void) r = %[ ox:0, oy:0, w:0, h:0,"
+            "                          x:0, y:0, left:0, top:0,"
+            "                          width:0, height:0 ];"
+            "    return r;"
+            "  };"
+            "}"
+            ),
+            NULL, gActiveEngine->GetGlobalNoAddRef(), TJS_W("GalBoxUGRWrap"), 0);
+        applied = true;
+        std::fprintf(stderr, "[uigr-wrap] installed\n");
+    } catch (const eTJSError &e) {
+        ttstr gm = e.GetMessage();
+        std::fprintf(stderr, "[uigr-wrap] failed: %ls\n", (const wchar_t*)gm.c_str());
+    } catch (...) {
+        std::fprintf(stderr, "[uigr-wrap] failed (unknown)\n");
+    }
+}
+
+static void MaybeWrapUiloadParse() {
+    MaybeWrapUiloadGetRect();
+    static bool applied = false;
+    if (applied || !gActiveEngine) return;
+    // M208：自验开关——关掉这层包装，看游戏自己的 uiloadParse 到底报什么错。
+    if (std::getenv("GALBOX_NO_UILOAD_WRAP")) { applied = true; return; }
+    // 注意：UILoader.tjs 是**执行前**就会走到这里，那时 uiloadParse 还不存在。
+    // 所以「查不到就不算装过」，等下一次（load 完 / react.tjs 之前）再来。
+    try {
+        tTJSVariant tv;
+        gActiveEngine->EvalExpression(TJS_W("typeof global.uiloadParse"), &tv,
+            NULL, TJS_W("GbProbeUP"), 0);
+        const bool has = tv.Type() == tvtString && tv.GetString() &&
+            !TJS_strcmp(tv.GetString(), TJS_W("Object"));
+        if (!has) return;
+        gActiveEngine->ExecScript(
+            TJS_W(
+            "{"
+            "  global.__gbUpWrap = 1;"
+            "  var __gbUpOrig = global.uiloadParse;"
+            "  global.__gbDummyUi = function(){"
+            "    return %[ result: %[ base: %[x:0,y:0,width:0,height:0],"
+            "                              text: %[x:0,y:0,width:0,height:0],"
+            "                              bgmtitle: %[x:0,y:0,width:0,height:0] ],"
+            "                 names: %[], evals: %[], order: %[], check: %[] ];"
+            "  };"
+            "  global.uiloadParse = function(elm){"
+            "    var r = void;"
+            "    try { r = __gbUpOrig(elm); } catch(e) { r = void; }"
+            "    if(r !== void && r.result !== void) return r;"
+            "    if(elm !== void && elm.storage == \"bgmtitle\") return global.__gbDummyUi();"
+            "    return r;"
+            "  };"
+            "}"
+            ),
+            NULL, gActiveEngine->GetGlobalNoAddRef(), TJS_W("GalBoxUiloadWrap"), 0);
+        applied = true;
+        std::fprintf(stderr, "[uiload-wrap] installed\n");
+    } catch (const eTJSError &e) {
+        ttstr gm = e.GetMessage();
+        std::fprintf(stderr, "[uiload-wrap] install failed: %ls\n", (const wchar_t*)gm.c_str());
+    } catch (...) {
+        std::fprintf(stderr, "[uiload-wrap] install failed (unknown)\n");
+    }
+}
+
+// M210：把游戏自己的 UI 总装脚本 UILoader.tjs 提前跑起来。
+//
+// 真包 sysscn/react.tjs 里会 KAGLoadScript("UILoader.tjs")，但 react 的
+// 前半段（BgmTitleIndicator 等组件）会先抛错，导致 UILoader 根本没机会
+// 加载 —— 于是 global.uiloadParse 永远是 undefined，整条 UI 链（title
+// 菜单、按钮、快捷菜单）全部落空，我们只能用替身层顶着。
+// 这里在 react.tjs 执行**之前**用游戏自己的 KAGLoadScript 补一刀。
+static void MaybePreloadUILoader(const std::string &why) {
+    if (!gActiveEngine) return;
+    if (std::getenv("GALBOX_NO_PRELOAD_UILOADER")) return;
+    static int tries = 0;
+    if (tries >= 3) return;
+    ++tries;
+    try {
+        tTJSVariant tv;
+        gActiveEngine->EvalExpression(TJS_W("typeof global.uiloadParse"), &tv,
+            NULL, TJS_W("GbPreloadUL"), 0);
+        const bool has = tv.Type() == tvtString && tv.GetString() &&
+            !TJS_strcmp(tv.GetString(), TJS_W("Object"));
+        if (has) return;
+    } catch (...) { return; }
+    try {
+        gActiveEngine->ExecScript(
+            TJS_W("try { KAGLoadScript(\"UILoader.tjs\"); } catch(e) {"
+                  "  global.__gbUlErr = \"\" + e.message; }"),
+            NULL, NULL, TJS_W("GbPreloadUL"), 0);
+        tTJSVariant tv2;
+        gActiveEngine->EvalExpression(TJS_W("typeof global.uiloadParse"), &tv2,
+            NULL, TJS_W("GbPreloadUL"), 0);
+        std::fprintf(stderr, "[preload-ul] why=%s typeof=%ls\n", why.c_str(),
+            tv2.Type() == tvtString && tv2.GetString() ? (const wchar_t*)tv2.GetString() : L"?");
+    } catch (...) {
+        std::fprintf(stderr, "[preload-ul] threw at %s\n", why.c_str());
+    }
+}
+
 static void MaybePatchUiBase() {
     static bool applied = false;
     // M195：包里真有 uipsd/*.pimg 时，游戏自己的 UILoader 会建出真 names。
@@ -843,7 +985,11 @@ public:
             }
             tTJSVariantClosure src = param[0]->AsObjectClosure();
             if (!src.Object) { src.Release(); return TJS_S_OK; }
-            iTJSDispatch2 *dst = TJSCreateCustomObject();
+            // M196：用 Dictionary 而非 CustomObject —— loadPIMG 会读
+            // `clone.same_image` 判「是否复用同图」，Dictionary 对缺失成员
+            // 返回 void（CustomObject 会抛 Member does not exist），cdeq
+            // void==void 得 true 才走 layer_id 分支。
+            iTJSDispatch2 *dst = TJSCreateDictionaryObject();
             iTJSDispatch2 *names = TJSCreateArrayObject();
             {
                 GalBoxNameCollector cb(names);
@@ -894,6 +1040,12 @@ public:
             // TJS_E_FAIL，execStorageCalls 不加 —— 若只有这一个计数，
             // 「调用了但内层失败」和「根本没调用」就分不开（run #24 踩过）。
             ++gExecStorageAttempts;
+            // M200：react.tjs 里会跑到 bgmtitle 的 uiloadParse —— 先装兜底。
+            if (nameU8.find("react.tjs") != std::string::npos)
+                MaybePreloadUILoader(nameU8);
+            if (nameU8.find("react.tjs") != std::string::npos ||
+                nameU8.find("UILoader.tjs") != std::string::npos)
+                MaybeWrapUiloadParse();
             // 入口也试一次：UILoader 建好 uibase 之后的下一次脚本加载就能用上
             // 替身 names（成功路径里那次是补漏）。
             MaybePatchUiBase();
@@ -933,6 +1085,17 @@ public:
                 gActiveEngine->ExecScript(body.c_str(), result, NULL,
                                           name.c_str(), 0);
                 ++gExecStorageCalls;
+                if (nameU8.find("UILoader.tjs") != std::string::npos)
+                    MaybeWrapUiloadParse();
+                if (std::getenv("GALBOX_UP_TRACE")) {
+                    try {
+                        tTJSVariant tv;
+                        gActiveEngine->EvalExpression(TJS_W("typeof global.uiloadParse"),
+                            &tv, NULL, name.c_str(), 0);
+                        std::fprintf(stderr, "[up] %-40s typeof=%ls\n", nameU8.c_str(),
+                            tv.Type() == tvtString && tv.GetString() ? (const wchar_t*)tv.GetString() : L"?");
+                    } catch (...) {}
+                }
                 // M79 诊断：定位是哪一个脚本把 vendor 全局开关弄丢的。
                 if (std::getenv("GALBOX_BC_DBG")) {
                     try {
@@ -1038,6 +1201,9 @@ public:
                             // KAGEX 的 UI 链：UILoader.tjs 建完 global.uibase 之后，
                             // 就把它的 names 换成一组「存在但不可见」的层。
                             MaybePatchUiBase();
+                            if (std::string(WideToUtf8(name.c_str())).find("UILoader.tjs") !=
+                                std::string::npos)
+                                MaybeWrapUiloadParse();
                             return TJS_S_OK;
                         }
                     }
@@ -1088,6 +1254,28 @@ public:
                         gFatalLine = -1;
                         gFatalException.clear();
                         gLastScriptError.clear();
+                        // M199：react.tjs 的**最后一句**就是 global.callAfterInit()。
+                        // 它把 afterInitCallback 里登记的几十个标签处理器/回调
+                        //（syspage、quickmenu、Dialog 的那些）真正装到 kag 上。
+                        // 这一层按「可选 UI」降级后如果不补跑，后面整局都缺这些
+                        // 处理器 —— 标题页因此只剩背景图，一个菜单按钮都不出。
+                        // 所以降级放行时把 callAfterInit 补调一次（仅此一次）。
+                        if (nm8.find("react.tjs") != std::string::npos && gActiveEngine) {
+                            static bool afterInitDone = false;
+                            if (!afterInitDone) {
+                                afterInitDone = true;
+                                try {
+                                    tTJSVariant v;
+                                    gActiveEngine->EvalExpression(
+                                        TJS_W("(function(){ if(typeof global.callAfterInit!=\"Object\") return \"no-cai\"; try{ global.callAfterInit(); return \"ok\"; }catch(e){ return \"err:\"+e.message; } })()"),
+                                        &v, NULL, TJS_W("GalBoxAfterInit"), 0);
+                                    std::fprintf(stderr, "[after-init] callAfterInit -> %ls\n",
+                                        v.Type() == tvtString && v.GetString() ? (const wchar_t*)v.GetString() : L"?");
+                                } catch (...) {
+                                    std::fprintf(stderr, "[after-init] callAfterInit threw\n");
+                                }
+                            }
+                        }
                         return TJS_S_OK;
                     }
                 }
@@ -1246,6 +1434,317 @@ private:
     static tjs_uint32 ClassID;
 };
 tjs_uint32 tTJSNC_Scripts::ClassID = (tjs_uint32)-1;
+
+// ---- M196：真 PSB（Packaged Struct Binary）解析 --------------------------
+// 柚子社 UI-PSD 的 .pimg 是 PSB 容器（不是 Photoshop Big），root 对象含
+// width/height/layers[]，每层 name/left/top/width/height/layer_type/layer_id/
+// visible/opacity/group_layer_id。游戏 loadPIMG 走 `new PSBFile()` 后读
+// `root.layers` 建 UI 层树；旧 ParsePimg 只是启发式扫 RIFF/WEBP 块、没有层
+// 树，`[syspage uiload]` 因此建不出任何图层 → 画面为空。
+// 格式照 emote-psb-rs（MIT，storycraft/emote-psb-rs）逐字节翻译。
+static const uint8_t PSB_T_NULL = 0x01, PSB_T_FALSE = 0x02, PSB_T_TRUE = 0x03;
+static const uint8_t PSB_T_INT_N = 0x04, PSB_T_INTARR_N = 0x0C;
+static const uint8_t PSB_T_STR_N = 0x14, PSB_T_RES_N = 0x18;
+static const uint8_t PSB_T_FLOAT0 = 0x1d, PSB_T_FLOAT = 0x1e, PSB_T_DOUBLE = 0x1f;
+static const uint8_t PSB_T_LIST = 0x20, PSB_T_OBJECT = 0x21;
+
+struct PsbDoc {
+    std::vector<std::string> names;
+    std::vector<std::string> strings;
+    uint64_t resourceDataStart = 0;
+    uint64_t entrypoint = 0;
+    // resource 元信息：offset 相对 resourceDataStart，len 为字节数。
+    std::vector<std::pair<uint64_t, uint64_t>> resources;
+};
+
+struct PsbReader {
+    const std::vector<unsigned char> &b;
+    size_t p;
+    bool fail;
+    explicit PsbReader(const std::vector<unsigned char> &_b) : b(_b), p(0), fail(false) {}
+    uint8_t u8() {
+        if (p >= b.size()) { fail = true; return 0; }
+        return b[p++];
+    }
+    uint64_t uintN(int n) {
+        uint64_t v = 0;
+        if (n < 0 || p + (size_t)n > b.size()) { fail = true; return 0; }
+        for (int i = 0; i < n; i++) v |= (uint64_t)b[p + i] << (8 * i);
+        p += n;
+        return v;
+    }
+    int64_t sintN(int n) {
+        uint64_t v = 0;
+        if (n < 0 || p + (size_t)n > b.size()) { fail = true; return 0; }
+        for (int i = 0; i < n; i++) v |= (uint64_t)b[p + i] << (8 * i);
+        if (n > 0 && n < 8 && (b[p + n - 1] & 0x80))
+            for (int i = n; i < 8; i++) v |= 0xFFULL << (8 * i);
+        p += n;
+        return (int64_t)v;
+    }
+    bool uintArray(std::vector<uint64_t> &out) {
+        out.clear();
+        uint8_t ty = u8();
+        int lenN = ty - PSB_T_INTARR_N;
+        if (lenN < 1 || lenN > 8) { fail = true; return false; }
+        uint64_t len = uintN(lenN);
+        int sz = u8() - PSB_T_INTARR_N;
+        if (sz < 1 || sz > 8) { fail = true; return false; }
+        if (len > 64 * 1024 * 1024) { fail = true; return false; }
+        out.reserve((size_t)len);
+        for (uint64_t i = 0; i < len; i++) out.push_back(uintN(sz));
+        return !fail;
+    }
+    void seek(size_t o) { p = o; }
+};
+
+// names = btree 前缀压缩树；strings = 偏移数组 + 紧随其后的 NUL 字符串。
+static bool PsbReadNames(PsbReader &r, std::vector<std::string> &names) {
+    std::vector<uint64_t> offsets, tree, indexes;
+    if (!r.uintArray(offsets)) return false;
+    if (!r.uintArray(tree)) return false;
+    if (!r.uintArray(indexes)) return false;
+    names.clear();
+    for (size_t k = 0; k < indexes.size(); k++) {
+        uint64_t ix = indexes[k];
+        if (ix >= tree.size()) return false;
+        // btree 入口：indexes[k] 只是 tree 的位置，真正的节点值是 tree[ix]。
+        uint64_t i = tree[(size_t)ix];
+        std::string name;
+        while (i != 0) {
+            if (i >= tree.size() || tree[(size_t)i] >= offsets.size()) return false;
+            uint64_t nxt = tree[(size_t)i];
+            uint64_t dec = i - offsets[(size_t)nxt];
+            if (dec > 255) return false;
+            name.push_back((char)dec);
+            i = nxt;
+        }
+        std::reverse(name.begin(), name.end());
+        names.push_back(name);
+    }
+    return true;
+}
+
+static bool PsbReadStrings(PsbReader &r, std::vector<std::string> &strings,
+                           uint64_t dataPos) {
+    std::vector<uint64_t> offs;
+    if (!r.uintArray(offs)) return false;
+    strings.clear();
+    for (size_t k = 0; k < offs.size(); k++) {
+        r.seek((size_t)(dataPos + offs[k]));
+        std::string s;
+        while (r.p < r.b.size()) {
+            uint8_t c = r.u8();
+            if (c == 0) break;
+            s.push_back((char)c);
+        }
+        if (r.fail) return false;
+        strings.push_back(s);
+    }
+    return true;
+}
+
+// 递归把 PSB value 解成 TJS 对象（int/real/string/Array/Dictionary）。
+static bool PsbValue(PsbReader &r, const PsbDoc &doc, tTJSVariant &out) {
+    uint8_t ty = r.u8();
+    if (r.fail) return false;
+    if (ty == PSB_T_NULL) { out.Clear(); return true; }
+    if (ty == PSB_T_FALSE) { out = tTJSVariant((tjs_int)0); return true; }
+    if (ty == PSB_T_TRUE) { out = tTJSVariant((tjs_int)1); return true; }
+    if (ty >= PSB_T_INT_N && ty <= PSB_T_INT_N + 8) {
+        out = tTJSVariant((tjs_int64)r.sintN(ty - PSB_T_INT_N));
+        return !r.fail;
+    }
+    if (ty >= PSB_T_STR_N + 1 && ty <= PSB_T_STR_N + 4) {
+        uint64_t idx = r.uintN(ty - PSB_T_STR_N);
+        if (r.fail || idx >= doc.strings.size()) return false;
+        out = tTJSVariant(Utf8ToWide(doc.strings[(size_t)idx].c_str()).c_str());
+        return true;
+    }
+    if (ty >= PSB_T_RES_N + 1 && ty <= PSB_T_RES_N + 4) {
+        // resource 引用：TJS 侧只拿索引（layerFilename 由脚本自己拼）。
+        out = tTJSVariant((tjs_int64)r.uintN(ty - PSB_T_RES_N));
+        return !r.fail;
+    }
+    if (ty == PSB_T_FLOAT0) { out = tTJSVariant(0.0); return true; }
+    if (ty == PSB_T_FLOAT) {
+        if (r.p + 4 > r.b.size()) { r.fail = true; return false; }
+        float f;
+        std::memcpy(&f, &r.b[r.p], 4);
+        r.p += 4;
+        out = tTJSVariant((double)f);
+        return true;
+    }
+    if (ty == PSB_T_DOUBLE) {
+        if (r.p + 8 > r.b.size()) { r.fail = true; return false; }
+        double d;
+        std::memcpy(&d, &r.b[r.p], 8);
+        r.p += 8;
+        out = tTJSVariant(d);
+        return true;
+    }
+    if (ty == PSB_T_LIST) {
+        std::vector<uint64_t> offs;
+        if (!r.uintArray(offs)) return false;
+        size_t ds = r.p;
+        iTJSDispatch2 *arr = TJSCreateArrayObject();
+        for (size_t i = 0; i < offs.size(); i++) {
+            r.seek(ds + (size_t)offs[i]);
+            tTJSVariant item;
+            if (!PsbValue(r, doc, item)) { arr->Release(); return false; }
+            arr->PropSetByNum(TJS_MEMBERENSURE, (tjs_int)i, &item, arr);
+        }
+        out = tTJSVariant(arr, arr);
+        arr->Release();
+        return true;
+    }
+    if (ty == PSB_T_OBJECT) {
+        std::vector<uint64_t> nameIdx, offs;
+        if (!r.uintArray(nameIdx)) return false;
+        if (!r.uintArray(offs)) return false;
+        size_t ds = r.p;
+        iTJSDispatch2 *dict = TJSCreateDictionaryObject();
+        for (size_t i = 0; i < nameIdx.size() && i < offs.size(); i++) {
+            if (nameIdx[i] >= doc.names.size()) { dict->Release(); return false; }
+            const std::string &nm = doc.names[(size_t)nameIdx[i]];
+            r.seek(ds + (size_t)offs[i]);
+            tTJSVariant val;
+            if (!PsbValue(r, doc, val)) { dict->Release(); return false; }
+            dict->PropSet(TJS_MEMBERENSURE, Utf8ToWide(nm.c_str()).c_str(), NULL,
+                          &val, dict);
+        }
+        out = tTJSVariant(dict, dict);
+        dict->Release();
+        return true;
+    }
+    return false;
+}
+
+// 完整解析一个 PSB 容器，返回 root 对象（带 ref，调用者 Release）。
+static iTJSDispatch2 *ParsePSBToObject(const std::vector<unsigned char> &b,
+                                       std::string &err) {
+    if (b.size() < 44 || std::memcmp(b.data(), "PSB", 3) != 0) {
+        err = "psb:not-psb";
+        return NULL;
+    }
+    PsbReader r(b);
+    r.p = 4;  // 跳过 "PSB\0"
+    uint64_t version = r.uintN(2);
+    r.uintN(2);            // encrypted
+    r.uintN(4);            // header length
+    uint64_t nameOff = r.uintN(4);
+    uint64_t strOff = r.uintN(4);
+    uint64_t strData = r.uintN(4);
+    uint64_t resOff = r.uintN(4);
+    uint64_t resLenOff = r.uintN(4);
+    uint64_t resData = r.uintN(4);
+    uint64_t entry = r.uintN(4);
+    if (version > 2) r.uintN(4);  // checksum
+    if (r.fail) { err = "psb:bad-header"; return NULL; }
+
+    PsbDoc doc;
+    doc.resourceDataStart = resData;
+    doc.entrypoint = entry;
+
+    r.seek((size_t)nameOff);
+    if (!PsbReadNames(r, doc.names)) { err = "psb:names"; return NULL; }
+    r.seek((size_t)strOff);
+    if (!PsbReadStrings(r, doc.strings, strData)) { err = "psb:strings"; return NULL; }
+
+    // resources：offsets@resOff、lengths@resLenOff、data@resData。
+    {
+        r.seek((size_t)resOff);
+        std::vector<uint64_t> resOffs;
+        if (!r.uintArray(resOffs)) { err = "psb:resoffs"; return NULL; }
+        r.seek((size_t)resLenOff);
+        std::vector<uint64_t> resLens;
+        if (!r.uintArray(resLens)) { err = "psb:reslens"; return NULL; }
+        doc.resources.clear();
+        for (size_t i = 0; i < resOffs.size() && i < resLens.size(); i++)
+            doc.resources.push_back(std::make_pair(resOffs[i], resLens[i]));
+    }
+
+    r.seek((size_t)entry);
+    tTJSVariant root;
+    if (!PsbValue(r, doc, root)) { err = "psb:root"; return NULL; }
+    if (root.Type() != tvtObject) { err = "psb:root-not-object"; return NULL; }
+    iTJSDispatch2 *dsp = root.AsObjectNoAddRef();
+    if (!dsp) { err = "psb:root-null"; return NULL; }
+    dsp->AddRef();
+    root.Clear();
+    return dsp;
+}
+
+// M196：从 PSB 容器按 "11480.tlg" 这类 key 提取 resource 图片字节。
+// loadPIMG 拼的 layerFilename = "psb://<pimg>/<id>.tlg"，对应 root["<id>.tlg"]
+// 的 resource 引用。resource 数据本身是 RIFF/WEBP，原样返回交给平台解码。
+static bool PsbGetResource(const std::vector<unsigned char> &b,
+                           const std::string &tlgName,
+                           std::vector<unsigned char> &out, std::string &err) {
+    if (b.size() < 44 || std::memcmp(b.data(), "PSB", 3) != 0) {
+        err = "psb:not-psb";
+        return false;
+    }
+    PsbReader r(b);
+    r.p = 4;
+    uint64_t version = r.uintN(2);
+    r.uintN(2);  // encrypted
+    r.uintN(4);  // header length
+    uint64_t nameOff = r.uintN(4);
+    uint64_t strOff = r.uintN(4);
+    uint64_t strData = r.uintN(4);
+    uint64_t resOff = r.uintN(4);
+    uint64_t resLenOff = r.uintN(4);
+    uint64_t resData = r.uintN(4);
+    uint64_t entry = r.uintN(4);
+    if (version > 2) r.uintN(4);  // checksum
+    if (r.fail) { err = "psb:bad-header"; return false; }
+
+    PsbDoc doc;
+    doc.resourceDataStart = resData;
+    doc.entrypoint = entry;
+    r.seek((size_t)nameOff);
+    if (!PsbReadNames(r, doc.names)) { err = "psb:names"; return false; }
+    r.seek((size_t)strOff);
+    if (!PsbReadStrings(r, doc.strings, strData)) { err = "psb:strings"; return false; }
+    {
+        r.seek((size_t)resOff);
+        std::vector<uint64_t> resOffs;
+        if (!r.uintArray(resOffs)) { err = "psb:resoffs"; return false; }
+        r.seek((size_t)resLenOff);
+        std::vector<uint64_t> resLens;
+        if (!r.uintArray(resLens)) { err = "psb:reslens"; return false; }
+        for (size_t i = 0; i < resOffs.size() && i < resLens.size(); i++)
+            doc.resources.push_back(std::make_pair(resOffs[i], resLens[i]));
+    }
+
+    // root 必须是 OBJECT；在它的 key 里找 tlgName。
+    r.seek((size_t)entry);
+    if (r.u8() != PSB_T_OBJECT) { err = "psb:root-not-object"; return false; }
+    std::vector<uint64_t> nameIdx, offs;
+    if (!r.uintArray(nameIdx) || !r.uintArray(offs)) { err = "psb:root"; return false; }
+    size_t ds = r.p;
+    for (size_t i = 0; i < nameIdx.size() && i < offs.size(); i++) {
+        if (nameIdx[i] >= doc.names.size()) continue;
+        if (doc.names[(size_t)nameIdx[i]] != tlgName) continue;
+        r.seek(ds + (size_t)offs[i]);
+        uint8_t ty = r.u8();
+        if (!(ty >= PSB_T_RES_N + 1 && ty <= PSB_T_RES_N + 4)) {
+            err = "psb:not-res";
+            return false;
+        }
+        uint64_t resIdx = r.uintN(ty - PSB_T_RES_N);
+        if (resIdx >= doc.resources.size()) { err = "psb:res-oob"; return false; }
+        uint64_t ro = doc.resources[(size_t)resIdx].first;
+        uint64_t rl = doc.resources[(size_t)resIdx].second;
+        uint64_t start = resData + ro;
+        if (start + rl > b.size()) { err = "psb:res-oob"; return false; }
+        out.assign(b.begin() + (size_t)start, b.begin() + (size_t)(start + rl));
+        return true;
+    }
+    err = "psb:key-not-found:" + tlgName;
+    return false;
+}
 
 // ---- M2b：官方启动链第二个原生类 Storages -------------------------------
 // 官方 kag3/template/system/Initialize.tjs 的前 30 行就调用了 13 次
@@ -1426,6 +1925,50 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(readText)
+
+        // M196：Storages.parsePSB(path) —— GalBox 扩展。把 .pimg（PSB 容器）
+        // 整份解成 root 对象（width/height/layers[]），给 TJS 侧的 PSBFile
+        // 替身用。真包 loadPIMG 走 `new PSBFile()` + `psb.load(storage)`，
+        // 缺这个类就抛 Member "PSBFile" does not exist，`[syspage uiload]`
+        // 建不出图层 → 画面为空。取不到/解析失败返回 void（load 判 false）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(parsePSB)
+        {
+            if (result) result->Clear();
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            // loadPIMG 传的是完整 storage（带扩展名，loadImages 已解析），
+            // 这里直接开流读，不绕 autoPath（避免跨匿名命名空间依赖）。
+            std::vector<unsigned char> bytes;
+            std::string err;
+            {
+                ttstr name(Utf8ToWide(storage.c_str()).c_str());
+                tTJSBinaryStream *stream = TJS::TJSCreateBinaryStreamForRead(name, ttstr());
+                if (!stream) {
+                    gLastImageError = "parsePSB:read:cannot-open:" + storage;
+                    return TJS_S_OK;
+                }
+                tjs_uint64 size = stream->GetSize();
+                if (size > 0 && size < (tjs_uint64)512 * 1024 * 1024) {
+                    bytes.resize((size_t)size);
+                    tjs_uint got = stream->Read(bytes.data(), (tjs_uint)size);
+                    bytes.resize((size_t)got);
+                }
+                delete stream;
+            }
+            if (bytes.empty()) {
+                gLastImageError = "parsePSB:read:empty:" + storage;
+                return TJS_S_OK;
+            }
+            iTJSDispatch2 *root = ParsePSBToObject(bytes, err);
+            if (!root) {
+                gLastImageError = "parsePSB:" + err + ":" + storage;
+                return TJS_S_OK;
+            }
+            if (result) *result = tTJSVariant(root, root);
+            root->Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(parsePSB)
         TJS_END_NATIVE_MEMBERS
     }
 private:
@@ -1502,6 +2045,37 @@ public:
             TJS_DENY_NATIVE_PROP_SETTER
         }
         TJS_END_NATIVE_STATIC_PROP_DECL(exePath)
+
+        // M197：`System.exeName` —— 真包 system.tjs 的 `setDefaultSystemArgument`
+        // （default.tjs/initialEnvironment 里被 DelayedTrigger 调起来）第一句就是
+        // 读它，缺了这一条整个 execDelay 抛 `Member "exeName" does not exist`，
+        // 连锁把 system 层初始化打断 → SystemHook 的 hook 表建不起来 →
+        // 标题页 `onSystemHookStateChanged` 永远查不到 → 菜单按钮一个都不出现。
+        // Kirikiri 语义：可执行文件名（不含路径）。
+        TJS_BEGIN_NATIVE_PROP_DECL(exeName)
+        {
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                *result = TJS_W("GalBoxNative");
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            TJS_DENY_NATIVE_PROP_SETTER
+        }
+        TJS_END_NATIVE_STATIC_PROP_DECL(exeName)
+
+        // 同处还会读 commandLine（`System.commandLine`），缺了同样抛。
+        TJS_BEGIN_NATIVE_PROP_DECL(commandLine)
+        {
+            TJS_BEGIN_NATIVE_PROP_GETTER
+            {
+                *result = TJS_W("");
+                return TJS_S_OK;
+            }
+            TJS_END_NATIVE_PROP_GETTER
+            TJS_DENY_NATIVE_PROP_SETTER
+        }
+        TJS_END_NATIVE_STATIC_PROP_DECL(commandLine)
 
         TJS_BEGIN_NATIVE_PROP_DECL(title)
         {
@@ -1977,6 +2551,26 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_STATIC_METHOD_DECL(getFolderList)
+
+        // M197：`Plugins.getList()` —— 已加载插件名列表（Array）。
+        // 真包 sysscn/Override.tjs 的 changeUserConf 第一件事就是
+        // `var l = new Array(); l.assign(Plugins.getList());`；缺这个成员，
+        // getList 抛 MEMBERNOTFOUND 后上游拿到 void，紧接着的
+        // `l.find("savestruct.dll")` / 数组函数调用就炸成
+        // `Cannot convert the variable type ((void) to Object)`，
+        // 而这一串跑在 default.tjs initialEnvironment 的 DelayedTrigger 里 ——
+        // system 层初始化被打断，标题页菜单按钮全部不出现。
+        // iOS 上没有 DLL 插件，空数组就是正确答案。
+        TJS_BEGIN_NATIVE_METHOD_DECL(getList)
+        {
+            if (result) {
+                iTJSDispatch2 *arr = TJSCreateArrayObject();
+                *result = tTJSVariant(arr, arr);
+                arr->Release();
+            }
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_STATIC_METHOD_DECL(getList)
 
         TJS_END_NATIVE_MEMBERS
     }
@@ -2584,9 +3178,18 @@ static bool ReadImageStorageBytes(const std::string &storage,
 }
 
 
+static bool ReadPsbStorage(const std::string &storage,
+                           std::vector<unsigned char> &out,
+                           std::string &err);
+
 static bool ReadStorageBytes(const std::string &storage,
                              std::vector<unsigned char> &out,
                              std::string &err) {
+    // M196：psb://<pimg>/<id>.tlg —— loadPIMG 给图层拼的虚拟路径，指向 PSB
+    // 容器里的 resource 图片（WebP）。走 TJSCreateBinaryStreamForRead 读不到，
+    // 这里先按协议解析再落回通用读取。
+    if (storage.rfind("psb://", 0) == 0)
+        return ReadPsbStorage(storage, out, err);
     ttstr name(Utf8ToWide(storage.c_str()).c_str());
     tTJSBinaryStream *stream = TJS::TJSCreateBinaryStreamForRead(name, ttstr());
     if (!stream) { err = "cannot-open"; return false; }
@@ -2598,6 +3201,33 @@ static bool ReadStorageBytes(const std::string &storage,
     }
     delete stream;
     return true;
+}
+
+// M196：解析 "psb://<pimg>/<id>.tlg"。layerFilename 里只留了 pimg 的 basename
+// （loadPIMG 用 extractStorageName），目录得按 autoPath 补 —— uipsd/、uipsd/cn/
+// 等是柚子社这套 UI 的家。
+static bool ReadPsbStorage(const std::string &storage,
+                           std::vector<unsigned char> &out,
+                           std::string &err) {
+    std::string rest = storage.substr(6);  // 去掉 "psb://"
+    size_t slash = rest.rfind('/');
+    if (slash == std::string::npos) { err = "psb:bad-path"; return false; }
+    std::string pimgBase = rest.substr(0, slash);
+    std::string tlgName = rest.substr(slash + 1);
+    if (pimgBase.empty() || tlgName.empty()) { err = "psb:bad-path"; return false; }
+
+    std::vector<unsigned char> bytes;
+    std::string readErr;
+    static const char *kPimgDirs[] = {"",          "uipsd/",    "uipsd/cn/",
+                                      "uipsd/jp/", "uipsd/en/", "uipsd/tw/",
+                                      "image/",    "image/sys/"};
+    for (const char *d : kPimgDirs) {
+        std::string cand = std::string(d) + pimgBase;
+        if (ReadStorageBytes(cand, bytes, readErr) && !bytes.empty())
+            return PsbGetResource(bytes, tlgName, out, err);
+    }
+    err = "psb:pimg-not-found:" + pimgBase;
+    return false;
 }
 
 // M129h：pimg 解析自检。样本里原本一张 .pimg 都没有（uipsd/ 只有 _func），
@@ -5264,7 +5894,27 @@ extern "C" char *GalBoxTJS2ExecScript(const char *entryName,
                 " function isLoaded(p) { return false; }\n"
                 "}\n"
                 "try { if(typeof global.Motion.ResourceManager == \"undefined\")"
-                " global.Motion.ResourceManager = GbMotionResourceManager; } catch(e) {}\n");
+                " global.Motion.ResourceManager = GbMotionResourceManager; } catch(e) {}\n"
+                // M196：psbfile.dll 插件的 TJS 替身。真包 system/psdlayer.tjs
+                // 的 loadPIMG 走 `new PSBFile(); psb.load(storage); psb.root`，
+                // 再遍历 root.layers 建 UI 图层。原生 PSB 解析在 C++ 侧
+                // Storages.parsePSB 完成（返回 root Dictionary），这里只做薄封装。
+                // usePSBFile() 是 `if(typeof PSBFile != "Object") Plugins.link(...)`，
+                // class 的 typeof 是 "Object"，所以注册成 class 后不会再 link。
+                "class GbPSBFile {\n"
+                " function GbPSBFile() { this.root = void; this._storage = void; }\n"
+                " function load(p) {\n"
+                "  try {\n"
+                "   var r = Storages.parsePSB(p);\n"
+                "   if(r === void) return false;\n"
+                "   this.root = r;\n"
+                "   this._storage = p;\n"
+                "   return true;\n"
+                "  } catch(e) { return false; }\n"
+                " }\n"
+                "}\n"
+                "try { if(typeof global.PSBFile == \"undefined\")"
+                " global.PSBFile = GbPSBFile; } catch(e) {}\n");
             try {
                 try {
                     engine->ExecScript(kCompat, NULL, NULL, TJS_W("GalBoxCompat"), 0);

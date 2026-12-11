@@ -18,6 +18,8 @@
 
 namespace TJS
 {
+extern bool GalBoxLenientObjClosure;
+
 //---------------------------------------------------------------------------
 // NativeClass registration
 //---------------------------------------------------------------------------
@@ -89,7 +91,19 @@ tjs_error TJS_INTF_METHOD
 {
 	if(membername) return inherited::FuncCall(flag, membername, hint,
 		result, numparams, param, objthis);
-	if(!objthis) return TJS_E_NATIVECLASSCRASH;
+	// M220：真包 KAGEnvironment.clearStack 会 `(Dictionary.clear incontextof
+	// this.store)`，而 store 在我们这边还没建 → objthis 为空。原版直接
+	// TJS_E_NATIVECLASSCRASH（"Accessing to null object"），把 Initialize
+	// 打死。兼容模式下当 no-op。
+	if(!objthis)
+	{
+		if(TJS::GalBoxLenientObjClosure)
+		{
+			if(result) result->Clear();
+			return TJS_S_OK;
+		}
+		return TJS_E_NATIVECLASSCRASH;
+	}
 
 	if(result) result->Clear();
 	tjs_error er;

@@ -16,7 +16,7 @@
 #include "XP3Archive.hpp"
 #include "HostBridge.h"
 
-namespace TJS { void GalBoxSetLenientClassPropGet(bool on); }
+namespace TJS { void GalBoxSetLenientClassPropGet(bool on); void GalBoxSetLenientObjClosure(bool on); }
 extern "C" char *GalBoxTJS2EvalRetained(const char *script);
 extern "C" void GalBoxTJS2SetSoundSink(
     void *ctx, void (*fn)(void *, const char *, const char *, double, int));
@@ -89,6 +89,8 @@ int main(int argc, char **argv) {
     GalBoxTJS2SetEvalStorageEnabled(1);
     GalBoxTJS2SetIdlePumpEnabled(1);
     TJS::GalBoxSetLenientClassPropGet(true);
+    // M219：非对象接收者的 `AsObjectClosure` 统一按空闭包处理（可选开关）。
+    TJS::GalBoxSetLenientObjClosure(true);
     GalBoxTJS2SetSoundSink(nullptr, &SoundSink);
 
     char *boot = GalBoxTJS2ExecScript("startup.tjs", "");

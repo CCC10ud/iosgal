@@ -183,6 +183,15 @@ void TJS_eTJSVariantError(const tjs_char * msg) { throw eTJSVariantError(msg); }
 //---------------------------------------------------------------------------
 void TJS_eTJSScriptError(const ttstr &msg, tTJSScriptBlock *block, tjs_int srcpos)
 {
+	// M227：语法错误只报 "Syntax error"，不带脚本名。给日志补上 block 名。
+	if(std::getenv("GALBOX_EXC_LOG") && block)
+	{
+		char nb[200]; int k = 0;
+		const tjs_char *bn = block->GetName();
+		if(bn) for(const tjs_char *q = bn; *q && k < 190; ++q) nb[k++] = (*q < 128) ? (char)*q : '?';
+		nb[k] = 0;
+		std::fprintf(stderr, "[throw-block] name=%s pos=%d\n", nb, (int)srcpos);
+	}
 	GalBoxLogThrow("eTJSScriptError", &msg);
 	TJSReportExceptionSource(msg, block, srcpos);
 	throw eTJSScriptError(msg, block, srcpos);

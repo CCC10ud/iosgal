@@ -508,6 +508,20 @@ public:
 	// M84：给原生 setCallMissing 函数用（CallMissing 是 protected）。
 	void GalBoxSetCallMissing(bool on) { CallMissing = on; }
 
+	// M232：TJS2 的 `_thisClass` —— 类方法里访问类的"静态上下文"，
+	// 真包 uipsdinfo.uiPsdKeyword.normalize 用它缓存 _convHash/_regExp。
+	// 这个 vendor 内核根本没有实现它（全仓无 _thisClass 字样），于是
+	// `this._thisClass` 落到 global 查找，读回一个随机对象，长度恰好
+	// 等于字符集长度时走 throw 分支，整条 uipsd 解析（按钮定义）全灭。
+	// 这里让实例记住自己的类上下文对象。
+	iTJSDispatch2 *GalBoxThisClassObj = NULL;
+	void GalBoxSetThisClass(iTJSDispatch2 *cls)
+	{
+		if(cls) cls->AddRef();
+		if(GalBoxThisClassObj) GalBoxThisClassObj->Release();
+		GalBoxThisClassObj = cls;
+	}
+
 	tTJSCustomObject(tjs_int hashbits = TJS_NAMESPACE_DEFAULT_HASH_BITS);
 	~tTJSCustomObject();
 

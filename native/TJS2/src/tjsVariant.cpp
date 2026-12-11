@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <csignal>
+#include <cstdlib>
 //---------------------------------------------------------------------------
 /*
 	TJS2 Script Engine
@@ -156,6 +159,7 @@ void TJSThrowVariantConvertError(const tTJSVariant & from, tTJSVariantType to)
 		if(GalBoxLastPropName) for(const tjs_char *q = GalBoxLastPropName; *q && pk < 150; ++q) pb[pk++] = (*q < 128) ? (char)*q : '?';
 		pb[pk] = 0;
 		std::fprintf(stderr, "[cvterr] from=%d to=%d ctx=%s block=%s prop=%s\n", (int)from.Type(), (int)to, cb, bb, pb);
+		if(std::getenv("GALBOX_OP_RING")) { extern void GalBoxDumpRingAtCvt(); GalBoxDumpRingAtCvt(); }
 		void *fr[24]; int n = backtrace(fr, 24);
 		backtrace_symbols_fd(fr, n, 2);
 	}
@@ -193,8 +197,41 @@ void TJSThrowVariantConvertError(const tTJSVariant & from, tTJSVariantType to1,
 	TJS_eTJSVariantError(msg);
 }
 //---------------------------------------------------------------------------
+void GalBoxNullObjHit(const tjs_char *where)
+{
+	// M225：只在 GALBOX_NULLDBG 下打，避免海量噪音
+	if(!std::getenv("GALBOX_NULLDBG")) return;
+	static int cnt = 0;
+	if(cnt++ > 40) return;
+	extern const tjs_char *GalBoxCurCtx;
+	std::fprintf(stderr, "[nullnoop] where=%ls ctx=%ls\n",
+		where ? (const wchar_t*)where : L"?",
+		GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+}
+
 void TJSThrowNullAccess()
 {
+	// M223 诊断：空对象访问只报一句「Accessing to null object」，没有上下文。
+	// 用 GALBOX_NULLDBG=1 打开，打印 TJS 侧调用栈。
+	if(std::getenv("GALBOX_NULLDBG"))
+	{
+		extern const tjs_char *GalBoxCurCtx;
+		extern const tjs_char *GalBoxCtxStackDump(int upto);
+		std::fprintf(stderr, "[nullaccess] ctx=%ls\n",
+			GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+		GalBoxCtxStackDump(10);
+	}
+	if(std::getenv("GALBOX_NULL_TRAP"))
+	{
+		std::fprintf(stderr, "[nulltrap] backtrace:\n");
+		void *bt[48];
+		int n = backtrace(bt, 48);
+		char **syms = backtrace_symbols(bt, n);
+		for(int k = 0; k < n; ++k)
+			std::fprintf(stderr, "[nullbt] %d %s\n", k, syms ? syms[k] : "?");
+		std::fflush(stderr);
+		raise(SIGTRAP);
+	}
 	TJS_eTJSError(TJSNullAccess);
 }
 //---------------------------------------------------------------------------

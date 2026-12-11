@@ -1513,6 +1513,35 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
 					GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
 			}
 		}
+		// M198：方法体里按名字调用「同级函数」时，TJS2 是用 **this** 去查的。
+		// 真包 Override.tjs 把 getInitCallbackFunction 挂在 global 上，而
+		// `kag.addHook`/callAfterInit 一类是把 `this` 当 kag 用的 —— 于是
+		// 每次查都 MEMBERNOTFOUND，afterInit 注册的几十个标签处理器
+		//（syspage quickmenu …）全装不上，标题菜单永远不出按钮。
+		// 只在 **自定义对象 + 全局确有同名函数** 时回退到 global 调用。
+		{
+			extern tTJS *GalBoxEngineExtern();
+			static int allow = -1;
+			if(allow < 0) allow = std::getenv("GALBOX_GLOBAL_FN_FALLBACK") ? 1 : 0;
+			if(allow == 1 && membername)
+			{
+				tTJS *eng = GalBoxEngineExtern();
+				iTJSDispatch2 *glob = eng ? eng->GetGlobalNoAddRef() : NULL;
+				if(glob && glob != (iTJSDispatch2 *)this)
+				{
+					tTJSVariant gv;
+					if(TJS_SUCCEEDED(glob->PropGet(0, membername, hint, &gv, glob)) &&
+					   gv.Type() == tvtObject)
+					{
+						if(std::getenv("GALBOX_OP_RING"))
+							std::fprintf(stderr, "   [gfn] %ls <- global (ctx=%ls)\n",
+								(const wchar_t*)membername,
+								GalBoxCurCtx ? (const wchar_t*)GalBoxCurCtx : L"(null)");
+						return TJSDefaultFuncCall(flag, gv, result, numparams, param, glob);
+					}
+				}
+			}
+		}
 		return TJS_E_MEMBERNOTFOUND; // member not found
 	}
 
@@ -1594,6 +1623,30 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		return TJS_E_INVALIDTYPE;
 	}
 
+
+	// M232：`_thisClass` —— 类方法的静态上下文（类对象/构造函数上下文）。
+	// 真包 uipsdinfo.uiPsdKeyword.normalize 用它缓存 _convHash/_regExp。
+	if(!TJS_strcmp(membername, TJS_W("_thisClass")))
+	{
+		if(std::getenv("GALBOX_THISCLASS_DBG"))
+		{
+			tTJSVariant lv;
+			tjs_error lhr = GalBoxThisClassObj
+				? GalBoxThisClassObj->PropGet(0, TJS_W("length"), NULL, &lv, GalBoxThisClassObj)
+				: TJS_E_FAIL;
+			std::fprintf(stderr, "[thisclass-hit] obj=%p (%s) len_hr=%d len_t=%d",
+				(void*)GalBoxThisClassObj, GalBoxThisClassObj ? "set" : "NULL",
+				(int)lhr, GalBoxThisClassObj ? (int)lv.Type() : -1);
+			if(GalBoxThisClassObj && lv.Type() == tvtInteger)
+				std::fprintf(stderr, " len=%d", (int)lv.AsInteger());
+			std::fprintf(stderr, "\n");
+		}
+		if(GalBoxThisClassObj)
+		{
+			if(result) result->SetObject(GalBoxThisClassObj, GalBoxThisClassObj);
+			return TJS_S_OK;
+		}
+	}
 
 	// M84：setCallMissing 按属性取，返回可调用的原生函数（ObjThis 绑自己）。
 	if(!TJS_strcmp(membername, TJS_W("setCallMissing")))
@@ -1701,8 +1754,10 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		if(resolved && tmp.Type() == tvtObject)
 		{
 			tTJSVariantClosure tc = tmp.AsObjectClosureNoAddRef();
-			if(tc.Object && tc.Object->IsInstanceOf(0, NULL, NULL, TJS_W("Class"),
-			                                         tc.ObjThis ? tc.ObjThis : tc.Object) == TJS_S_TRUE)
+			const bool anyObj = std::getenv("GALBOX_CLASS_RESOLVE_ANY") != NULL;
+			if(tc.Object && (anyObj ||
+			   tc.Object->IsInstanceOf(0, NULL, NULL, TJS_W("Class"),
+			                                         tc.ObjThis ? tc.ObjThis : tc.Object) == TJS_S_TRUE))
 			{
 				if(std::getenv("GALBOX_OP_RING"))
 					std::fprintf(stderr, "[cls] instance->class %ls\n",
@@ -1844,12 +1899,31 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 			// [case]` 是 KAG 的行内排版标签，不带属性时也要能读成 void）。
 			TJS_W("same"), TJS_W("language"), TJS_W("case"),
 			// 行首行尾的换行/清除类标签名。
-			TJS_W("noerase"), TJS_W("erase"), TJS_W("r"), NULL };
+			TJS_W("noerase"), TJS_W("erase"), TJS_W("r"),
+			// UILoader / uipsd 解析时把「元素」当标签属性袋用：
+			// `elm.storage`（外部 .func 里写的 storage=...）缺了就是 void。
+			TJS_W("storage"), TJS_W("target"), NULL };
 		bool isTagAttr = false;
 		if(membername)
 			for(int i = 0; kTagAttrNames[i]; ++i)
 				if(TJS_strcmp(membername, kTagAttrNames[i]) == 0) { isTagAttr = true; break; }
 
+		// M214：类名叫 Dictionary 的对象（KAGEX 里 `new Dictionary()` 的实例，
+		// 以及被包装成 Dictionary 的配置袋）读不到成员时**必须**是 void ——
+		// 真包 MainWindow.createMenuFromList 就是 `el.storage` 这种读法，
+		// 空字典上抛 MEMBERNOTFOUND 会把整个菜单构建打断。
+		{
+			bool dictLike = false;
+			for(size_t ci = 0; ci < ClassNames.size(); ++ci)
+			{
+				if(!TJS_strcmp(ClassNames[ci].c_str(), TJS_W("Dictionary"))) { dictLike = true; break; }
+			}
+			if(dictLike && !(flag & TJS_MEMBERMUSTEXIST))
+			{
+				if(result) result->Clear();
+				return TJS_S_OK;
+			}
+		}
 		if(isTagAttr && !(flag & TJS_MEMBERMUSTEXIST))
 		{
 			if(result) result->Clear();
@@ -1859,6 +1933,16 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
 		   !(flag & TJS_MEMBERMUSTEXIST) && ClassNames.size() == 0 &&
 		   Find(TJS_W("tagname"), NULL) != NULL &&
 		   IsInstanceOf(0, NULL, NULL, TJS_W("Class"), this) != TJS_S_TRUE)
+		{
+			if(result) result->Clear();
+			return TJS_S_OK;
+		}
+		// M209（自验开关 GALBOX_MISS_VOID=1）：把「class 实例上读不到成员」
+		// 一律当 void。TJS2 的脚本语义是 JS 式（读不到就是 void），真包
+		// KAGEX 大量 `if (r.black !== void)` 依赖这条；我们这里抛
+		// MEMBERNOTFOUND 直接把 react.tjs 的 after-init 链打死。
+		static const bool s_missVoid = std::getenv("GALBOX_MISS_VOID") != nullptr;
+		if(s_missVoid && membername && !(flag & TJS_MEMBERMUSTEXIST))
 		{
 			if(result) result->Clear();
 			return TJS_S_OK;
