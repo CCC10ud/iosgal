@@ -363,11 +363,20 @@ ls tools/build_dumper.sh tools/reverify.sh tools/render_visual.py tools/xp3_extr
 
 ## 附录 B · 拿不到 GitHub 时的离线源码包
 
-`galbox-repo-dbb2766.zip`（15 MB，`git archive` 出的 dbb2766 全量源码，不含 `.git`）：
+由当前 HEAD 现打，不要用「上次留的包」（那就是旧快照的来源）：
 
-- sha256 `63e0583554322c650887201cf1e6a076aaef35be50a07904a32adfa03a06d05f`
-- 解压后即为仓库根，`tools/`、`docs/`、`native/Host/realplay_dump.cpp` 齐全
-- 校验：`sha256sum galbox-repo-dbb2766.zip`，再 `unzip -l | grep build_dumper` 应命中
+```bash
+git archive --format=zip --prefix=galbox/ -o galbox-src.zip HEAD
+unzip -l galbox-src.zip | grep -E "build_dumper|reverify|realplay_dump|previews/01"
+```
+
+四条都命中才算包是对的。交付时若另给了 zip，以「交付消息里的 sha256」为准校验：
+
+```bash
+sha256sum galbox-src.zip     # 与交付消息一致
+```
+
+解压即仓库根，`tools/`、`docs/`、`native/Host/realplay_dump.cpp` 齐全，不依赖 `.git`。
 
 ## 附录 C · Linux 复验环境（Windows 上请走 WSL）
 
