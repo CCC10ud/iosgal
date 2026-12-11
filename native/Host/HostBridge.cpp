@@ -2843,6 +2843,251 @@ static bool ParsePimg(const std::vector<unsigned char> &b,
     return true;
 }
 
+// M254：pimg(PSB) 的**图层树**。
+//
+// ParsePimg 只从文件里扫 RIFF/WEBP 块，能画「一张图」；但标题页要的是
+// 「8 个按钮各在什么位置、叫什么名字、哪个状态」—— 这些在 PSB 的
+// 对象树里（root.layers[]：name/left/top/width/height/visible/layer_id），
+// layer_id 又正好是 root 里 "<id>.tlg" 的键，指向资源号（= 像素块号）。
+//
+// 标题页实测（uipsd/cn/title_cn.pimg）：48 层，@bg 0,0 1961x1198、
+// @logo 33,60 442x188、@newgame:defo 64,328 207x54 … @exit 65,966 233x54。
+// 也就是说按钮的坐标和素材**全部来自游戏自己的资源**，不需要我们编。
+struct PsbNode {
+    int kind = 0;   // 0 null / 1 int / 2 real / 3 string / 4 list / 5 dict / 6 resource
+    long long i = 0;
+    double f = 0;
+    std::string s;
+    long long res = -1;
+    std::vector<PsbNode> arr;
+    std::vector<std::pair<std::string, PsbNode>> obj;
+};
+
+struct PsbCtx {
+    const std::vector<unsigned char> *d = nullptr;
+    std::vector<std::string> names;
+    std::vector<unsigned> strOff;
+    unsigned strData = 0;
+};
+
+struct PsbArr {
+    std::vector<unsigned> v;
+    size_t body = 0;   // 元素区起点：第 k 项在 body + v[k]
+};
+
+struct PsbUiLayer {
+    std::string name;
+    int left = 0, top = 0, w = 0, h = 0, visible = 0, layerType = 0;
+    long long layerId = -1;
+    long long block = -1;
+};
+
+static unsigned PsbU8(const std::vector<unsigned char> &b, size_t o) {
+    return o < b.size() ? (unsigned)b[o] : 0u;
+}
+static unsigned long long PsbCompact(const std::vector<unsigned char> &b,
+                                     size_t o, unsigned n) {
+    unsigned long long v = 0;
+    for (unsigned k = 0; k < n && o + k < b.size(); ++k)
+        v |= ((unsigned long long)b[o + k]) << (8 * k);
+    return v;
+}
+
+// PSB 数组：marker(0x0D..0x14，低位即「宽度+0x0C」) + count + 元素表。
+static bool PsbArrayEx(const PsbCtx &c, size_t pos, PsbArr *out) {
+    const auto &b = *c.d;
+    unsigned t = PsbU8(b, pos);
+    if (t < 0x0D || t > 0x14) return false;
+    unsigned w = t - 0x0C;
+    unsigned long long cnt = PsbCompact(b, pos + 1, w);
+    size_t p = pos + 1 + w;
+    unsigned et = PsbU8(b, p);
+    if (et < 0x0C || et > 0x14) return false;
+    unsigned ew = et - 0x0C;
+    p += 1;
+    if (cnt > 200000) return false;
+    out->v.clear();
+    out->v.reserve((size_t)cnt);
+    for (unsigned long long k = 0; k < cnt; ++k)
+        out->v.push_back((unsigned)PsbCompact(b, p + (size_t)k * ew, ew));
+    out->body = p + (size_t)cnt * ew;
+    return true;
+}
+
+static bool PsbParseNode(const PsbCtx &c, size_t pos, PsbNode *out, int depth);
+
+static bool PsbParseNode(const PsbCtx &c, size_t pos, PsbNode *out, int depth) {
+    if (depth > 60 || pos >= c.d->size()) return false;
+    const auto &b = *c.d;
+    unsigned t = PsbU8(b, pos);
+    size_t p = pos + 1;
+    if (t <= 0x01) { out->kind = 0; return true; }
+    if (t == 0x02) { out->kind = 1; out->i = 0; return true; }
+    if (t == 0x03) { out->kind = 1; out->i = 1; return true; }
+    if (t == 0x04) { out->kind = 1; out->i = 0; return true; }
+    if (t >= 0x05 && t <= 0x0C) {
+        unsigned n = (t <= 0x08) ? (t - 0x04) : (t - 0x09);
+        long long v = (long long)PsbCompact(b, p, n);
+        if (t <= 0x08 && n > 0 && n < 8) {         // 窄整型按有符号读
+            long long sign = 1LL << (n * 8 - 1);
+            if (v & sign) v -= (1LL << (n * 8));
+        }
+        out->kind = 1; out->i = v; return true;
+    }
+    if (t >= 0x0D && t <= 0x14) {
+        PsbArr a;
+        if (!PsbArrayEx(c, pos, &a)) return false;
+        out->kind = 4;
+        for (size_t k = 0; k < a.v.size(); ++k) {
+            PsbNode n; n.kind = 1; n.i = (long long)a.v[k];
+            out->arr.push_back(n);
+        }
+        return true;
+    }
+    if (t >= 0x15 && t <= 0x18) {
+        unsigned n = t - 0x14;
+        unsigned idx = (unsigned)PsbCompact(b, p, n);
+        out->kind = 3;
+        if (idx < c.strOff.size()) {
+            size_t o = c.strData + c.strOff[idx];
+            while (o < b.size() && b[o]) out->s.push_back((char)b[o++]);
+        }
+        return true;
+    }
+    if (t >= 0x19 && t <= 0x1C) {
+        unsigned n = t - 0x18;
+        out->kind = 6;
+        out->res = (long long)PsbCompact(b, p, n);
+        return true;
+    }
+    if (t == 0x1D || t == 0x1E || t == 0x1F) {
+        out->kind = 2;
+        if (t == 0x1F) {
+            if (p + 8 <= b.size()) { double dv; std::memcpy(&dv, b.data() + p, 8); out->f = dv; }
+        } else if (p + 4 <= b.size()) {
+            float fv; std::memcpy(&fv, b.data() + p, 4); out->f = fv;
+        }
+        return true;
+    }
+    if (t == 0x20) {
+        PsbArr a;
+        if (!PsbArrayEx(c, p, &a)) return false;
+        out->kind = 4;
+        for (size_t k = 0; k < a.v.size(); ++k) {
+            PsbNode n;
+            if (!PsbParseNode(c, a.body + a.v[k], &n, depth + 1)) return false;
+            out->arr.push_back(n);
+        }
+        return true;
+    }
+    if (t == 0x21) {
+        PsbArr keys, offs;
+        if (!PsbArrayEx(c, p, &keys)) return false;
+        if (!PsbArrayEx(c, keys.body, &offs)) return false;
+        out->kind = 5;
+        size_t cnt = std::min(keys.v.size(), offs.v.size());
+        for (size_t k = 0; k < cnt; ++k) {
+            PsbNode n;
+            if (!PsbParseNode(c, offs.body + offs.v[k], &n, depth + 1)) return false;
+            std::string key = (keys.v[k] < c.names.size()) ? c.names[keys.v[k]] : std::string();
+            out->obj.push_back(std::make_pair(key, n));
+        }
+        return true;
+    }
+    if (t >= 0x22 && t <= 0x25) {
+        unsigned n = t - 0x21;
+        out->kind = 6;
+        out->res = (long long)PsbCompact(b, p, n);
+        return true;
+    }
+    return false;
+}
+
+static const PsbNode *PsbFind(const PsbNode &n, const std::string &key) {
+    if (n.kind != 5) return nullptr;
+    for (size_t k = 0; k < n.obj.size(); ++k)
+        if (n.obj[k].first == key) return &n.obj[k].second;
+    return nullptr;
+}
+static long long PsbInt(const PsbNode &n, const std::string &key, long long dflt) {
+    const PsbNode *v = PsbFind(n, key);
+    if (!v) return dflt;
+    if (v->kind == 1) return v->i;
+    if (v->kind == 2) return (long long)v->f;
+    return dflt;
+}
+static std::string PsbStr(const PsbNode &n, const std::string &key) {
+    const PsbNode *v = PsbFind(n, key);
+    return (v && v->kind == 3) ? v->s : std::string();
+}
+
+// 解出 pimg 里的 UI 图层表。失败返回 false。
+static bool ParsePimgUi(const std::vector<unsigned char> &b,
+                        std::vector<PsbUiLayer> *out) {
+    if (b.size() < 44 || b[0] != 'P' || b[1] != 'S' || b[2] != 'B') return false;
+    auto u32 = [&](size_t o) -> unsigned {
+        if (o + 4 > b.size()) return 0;
+        return (unsigned)b[o] | ((unsigned)b[o + 1] << 8) |
+               ((unsigned)b[o + 2] << 16) | ((unsigned)b[o + 3] << 24);
+    };
+    PsbCtx c;
+    c.d = &b;
+    // 头 44 字节里 8 个 u32：headerLen / names / strings / stringsData /
+    // chunkOffsets / chunkLengths / chunkData / entries。entry 树在 u32(36)。
+    unsigned offNames = u32(12), offStrings = u32(16), offStrData = u32(20),
+             offEntries = u32(36);
+    // 名字表：charset / namesData / nameIndexes 三个整型数组
+    PsbArr charset, data, indexes;
+    if (!PsbArrayEx(c, offNames, &charset)) return false;
+    if (!PsbArrayEx(c, charset.body, &data)) return false;
+    if (!PsbArrayEx(c, data.body, &indexes)) return false;
+    for (size_t k = 0; k < indexes.v.size(); ++k) {
+        unsigned idx = indexes.v[k];
+        std::string rev;
+        if (idx >= data.v.size()) { c.names.push_back(""); continue; }
+        unsigned ch = data.v[idx];
+        int guard = 0;
+        while (ch != 0 && guard++ < 4096) {
+            if (ch >= data.v.size()) break;
+            unsigned code = data.v[ch];
+            if (code >= charset.v.size()) break;
+            rev.push_back((char)(unsigned char)(ch - charset.v[code]));
+            ch = code;
+        }
+        c.names.push_back(std::string(rev.rbegin(), rev.rend()));
+    }
+    // 字符串表：偏移数组 + 数据区
+    PsbArr strOffs;
+    if (!PsbArrayEx(c, offStrings, &strOffs)) return false;
+    c.strOff = strOffs.v;
+    c.strData = offStrData;
+    PsbNode root;
+    if (!PsbParseNode(c, offEntries, &root, 0)) return false;
+    const PsbNode *layers = PsbFind(root, "layers");
+    if (!layers || layers->kind != 4) return false;
+    out->clear();
+    for (size_t k = 0; k < layers->arr.size(); ++k) {
+        const PsbNode &L = layers->arr[k];
+        PsbUiLayer u;
+        u.name = PsbStr(L, "name");
+        u.left = (int)PsbInt(L, "left", 0);
+        u.top = (int)PsbInt(L, "top", 0);
+        u.w = (int)PsbInt(L, "width", 0);
+        u.h = (int)PsbInt(L, "height", 0);
+        u.visible = (int)PsbInt(L, "visible", 0);
+        u.layerType = (int)PsbInt(L, "layer_type", 0);
+        u.layerId = PsbInt(L, "layer_id", -1);
+        if (u.layerId >= 0) {
+            char key[32];
+            std::snprintf(key, sizeof(key), "%lld.tlg", u.layerId);
+            const PsbNode *res = PsbFind(root, key);
+            if (res && res->kind == 6) u.block = res->res;
+        }
+        out->push_back(u);
+    }
+    return true;
+}
+
 // pimg（PSB）容器里挑出「那一整张图」。
 //
 // 事件 CG 与 PSD UI 都用这个容器：一个 pimg 里几十个 RIFF/WEBP 块（整图 +
@@ -4122,7 +4367,52 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(pimgInfo)
 
+        // M254：把 pimg 的 UI 图层树交给脚本层 —— 数组，每项一个字典：
+        //   n=名字 l/t=左上 w/h=尺寸 v=可见 b=像素块号 lt=层类型
+        // 标题页就靠这份数据把游戏自己的按钮摆回原位（不自己编坐标）。
+        TJS_BEGIN_NATIVE_METHOD_DECL(pimgUi)
+        {
+            if (numparams < 1) return TJS_E_BADPARAMCOUNT;
+            std::string storage = WideToUtf8(ttstr(*param[0]).c_str());
+            std::vector<unsigned char> bytes;
+            std::string err;
+            if (!ReadStorageBytes(storage, bytes, err)) {
+                if (result) *result = tTJSVariant((tjs_int)-1);
+                return TJS_S_OK;
+            }
+            std::vector<PsbUiLayer> ls;
+            if (!ParsePimgUi(bytes, &ls)) {
+                if (result) *result = tTJSVariant((tjs_int)-2);
+                return TJS_S_OK;
+            }
+            iTJSDispatch2 *arr = TJSCreateArrayObject();
+            for (size_t k = 0; k < ls.size(); ++k) {
+                iTJSDispatch2 *d = TJSCreateDictionaryObject();
+                auto putInt = [&](const char *key, tjs_int v) {
+                    tTJSVariant tv(v);
+                    d->PropSet(TJS_MEMBERENSURE, ttstr(key).c_str(), NULL, &tv, d);
+                };
+                tTJSVariant nv(ttstr(ls[k].name.c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("n"), NULL, &nv, d);
+                putInt("l", (tjs_int)ls[k].left);
+                putInt("t", (tjs_int)ls[k].top);
+                putInt("w", (tjs_int)ls[k].w);
+                putInt("h", (tjs_int)ls[k].h);
+                putInt("v", (tjs_int)ls[k].visible);
+                putInt("lt", (tjs_int)ls[k].layerType);
+                putInt("b", (tjs_int)ls[k].block);
+                tTJSVariant item(d, d);
+                arr->PropSetByNum(TJS_MEMBERENSURE, (tjs_int)k, &item, arr);
+                d->Release();
+            }
+            if (result) *result = tTJSVariant(arr, arr);
+            arr->Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(pimgUi)
+
         // M4k：把 pimg 里第 index 个 WebP 块挂到图层上（不解码，只透传字节）。
+
         TJS_BEGIN_NATIVE_METHOD_DECL(loadPimg)
         {
             if (numparams < 3) return TJS_E_BADPARAMCOUNT;

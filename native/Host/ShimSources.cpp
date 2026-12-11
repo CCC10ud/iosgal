@@ -2770,6 +2770,17 @@ class KAGParser
 		else if(__tagTrace.length < 200) __tagTrace = __tagTrace + "," + name;
 		// M234 诊断：每个 tag 的到达顺序打给宿主（GALBOX_DEBUG_ECHO=1 时可见）
 		try { Debug.message("TAG " + name + " @" + curLine); } catch(eTagLog) {}
+		// M257：任何一个 tag 之前，只要「标题 UI 被清过」就补一次。
+		// 游戏重进 custom.ks 会再跑一遍 [clearlayers]（宿主侧整表删除），
+		// 我们挂在 msgon 上的那 12 个按钮层会被抹掉，而且之后没有第二次
+		// msgon —— 所以把修复点移到「每条 tag 之前」，一次清一次补。
+		try {
+			if(kag.mainConductor.__titleDirty == 1 && _titleUiBuilt == 1)
+			{
+				kag.mainConductor.__titleDirty = 0;
+				__titleUiReshow();
+			}
+		} catch(eTd) {}
 		// M129d：标记「这是我们造的标签元素」—— 原生侧见到它就按原版语义
 		// 把「没有的属性」当 void（见 tjsObject.cpp 的同段注释）。
 		var dic = %["tagname" => name, "line" => curLine, "__gbElm" => 1];
@@ -3733,9 +3744,12 @@ class KAGParser
 			// M4l：真实标题页的视觉素材是 uipsd 里的 pimg（"PSB\0" 容器里一串
 			// RIFF/WEBP 块）。有就叠在 base 层上 —— 宿主只搬字节，平台侧 ImageIO
 			// 解 WebP；index=-1 表示「自动挑面积最大的块」，即标题背景板。
-			__tryPimg(e3);
-			__tryPimgLogo();
-			__titleButton();
+			if(__buildTitleUi() != 1)
+			{
+				__tryPimg(e3);
+				__tryPimgLogo();
+				__titleButton();
+			}
 			return 1;
 		}
 		catch(e6) { __syshookFallbackErr = "" + e6.message; return 0; }
@@ -3759,6 +3773,138 @@ class KAGParser
 			return 1;
 		}
 		catch(e7) { __pimgErr = "" + e7.message; return 0; }
+	}
+
+	// M254：**用游戏自己的 UI 资源**搭标题页。
+	//
+	// uipsd/cn/title_cn.pimg 的 PSB 对象树里就写着每个元素的
+	// 名字/左上/尺寸/可见/像素块号（48 层，@bg 1961x1198、@logo 33,60、
+	// @newgame:defo 64,328 207x54 … @exit 65,966）。宿主侧 pimgUi 已把
+	// 这份树解出来，这里只做两件事：按名字挑「默认状态」那一张，摆到原位。
+	// 坐标、字号、素材全来自游戏资源，不自编。
+	var _titleUiBuilt = 0;
+	// M255：标题 UI 必须在游戏自己的 *title_start 整段走完之后再搭 ——
+	// 我们原来挂在 syshook title.start（在 [clearlayers] **之前**），
+	// 12 个按钮层刚挂上就被清掉，帧里只剩 0×0 的空壳。
+	// 这里包一层游戏自己的 msgon/syspage：先让游戏跑完，再补我们的层。
+	var __lateCtx = void;
+
+	function __wrapLateTag(h, nm)
+	{
+		var orig = void;
+		try { orig = h[nm]; } catch(e0) { orig = void; }
+		if(orig === void) return 0;
+		if(typeof orig != "Object") return 0;
+		if(__compatInstalled2 === void) {}
+		h[nm] = function(elm) {
+			var r = 0;
+			try { r = orig.call(this, elm); } catch(e1) {}
+			try { __buildTitleUi(); } catch(e2) {}
+			return r;
+		};
+		return 1;
+	}
+	var _titleUiErr = "";
+	var _titleUiCount = 0;
+	var _titleUiReload = -9;
+	var _titleUiRects = %[];
+	var _titleUiNames = %[];
+
+	function __titleUiPick(nm)
+	{
+		if(nm == "@bg") return 1;
+		if(nm == "@logo") return 1;
+		if(nm == "@trial") return 1;
+		if(nm.indexOf(":defo") > 0) return 1;
+		return 0;
+	}
+
+	function __titleUiAdd(parent, base, e, nm, idx)
+	{
+		try
+		{
+			var ly = new Layer(parent.window, base);
+			ly.name = nm;
+			ly.setPos(e.l, e.t, e.w, e.h);
+			ly.visible = true;
+			ly.opacity = 255;
+			var r = GalBoxVisual.loadPimg(ly._gid, "uipsd/cn/title_cn.pimg", e.b);
+			if(r != 1) { _titleUiErr = "load:" + nm + "=" + r; }
+			ly._syncVisual();
+			try { Debug.message("[titleui] " + nm + " gid=" + ly._gid + " r=" + r + " vis=" + (ly.visible?1:0) + " op=" + ly.opacity + " w=" + ly.width + " h=" + ly.height); } catch(eD3) {}
+			_titleUiRects[idx] = %[n:nm, l:e.l, t:e.t, w:e.w, h:e.h, gid:ly._gid, b:e.b];
+			_titleUiNames[nm] = ly;
+			_titleUiCount++;
+			return 1;
+		}
+		catch(e2) { _titleUiErr = "" + e2.message; return 0; }
+	}
+
+	// M256：游戏在 *title_wait 还会再跑一次 [syspage current]，它内部把
+	// 前景层整片压成 visible=false / opacity=0 —— 我们刚挂上的 12 个按钮
+	// 就全灭了。所以「已建过」不等于「还看得见」：每次都把存下来的层
+	// 重新点亮一次（不新建层，避免越堆越多）。
+	function __titleUiReshow()
+	{
+		var i = 0;
+		var n = _titleUiRects.count;
+		var ok = 0;
+		while(i < n)
+		{
+			var r = _titleUiRects[i];
+			if(r !== void)
+			{
+				var ly = _titleUiNames[r.n];
+				if(ly !== void)
+				{
+					try {
+						ly.left = r.l; ly.top = r.t;
+						ly.width = r.w; ly.height = r.h;
+						ly.visible = true;
+						ly.opacity = 255;
+						// 先同步一次，让宿主侧把这一层重新登记出来（clear() 会把
+						// VisualLayer 整条删掉，只留脚本对象，此时 loadPimg 会
+						// 报 no-layer），再把同一个像素块挂回去。
+						ly._syncVisual();
+						var rr = 0;
+						try { rr = GalBoxVisual.loadPimg(r.gid, "uipsd/cn/title_cn.pimg", r.b); } catch(eI2) { rr = -1; }
+						_titleUiReload = rr;
+						ly._syncVisual();
+						ok++;
+					} catch(eR) {}
+				}
+			}
+			i = i + 1;
+		}
+		try { Debug.message("[titleui] reshow ok=" + ok + " reload=" + _titleUiReload); } catch(eD4) {}
+		return ok;
+	}
+
+	function __buildTitleUi()
+	{
+		if(_titleUiBuilt == 1) { __titleUiReshow(); return 1; }
+		try
+		{
+			var ls = GalBoxVisual.pimgUi("uipsd/cn/title_cn.pimg");
+			if(typeof ls != "Object") { _titleUiErr = "no-list:" + ("" + ls); return 0; }
+			var n = ls.count;
+			if(n === void || n <= 0) { _titleUiErr = "empty"; return 0; }
+			var ow = (__lateCtx !== void) ? __lateCtx.owner : this.owner;
+			var base = ow.fore.base;
+			var i = 0;
+			while(i < n)
+			{
+				var e = ls[i];
+				var nm = "" + e.n;
+				if(e.v == 1 && e.b >= 0 && __titleUiPick(nm) == 1)
+					__titleUiAdd(ow.fore, base, e, nm, i);
+				i = i + 1;
+			}
+			_titleUiBuilt = 1;
+			try { Debug.message("[titleui] built=" + _titleUiCount + " err=" + _titleUiErr); } catch(eD) {}
+			return 1;
+		}
+		catch(e1) { _titleUiErr = "" + e1.message; return 0; }
 	}
 
 	// M20：标题的「开始游戏」按钮。位置固定在窗口底部居中，尺寸固定，
@@ -5141,6 +5287,11 @@ class KAGParser
 		}
 		if(h === void) return;
 		__compatInstalled = 1;
+		// M255：标题 UI 在 msgon 之后再搭（msgon 是 *title_start 的最后一个
+		// 标签，此前 [clearlayers]/[syspage] 已经全部跑完）。这一步放在
+		// 覆盖表安装之前，保证 h[nm] 还是游戏自己的实现。
+		try { __wrapLateTag(h, "msgon"); } catch(eW1) {}
+		try { __wrapLateTag(h, "syspage"); } catch(eW2) {}
 		// `.asd`（动画序列）里的 loadcell / loop / copy 同样是 KAGParser /
 		// AnimationLayer 的原生标签，不在 handler 表里，先收成空操作。
 		//
@@ -5220,6 +5371,7 @@ class KAGParser
 			// 对应的停止面，真分发时炸 `Member "stop" does not exist`。
 			// open() 里是 force=1，所以这三条会被我们强制接管。
 			"stopbgm", "stopvideo", "video"];
+		__lateCtx = ctx;
 		var i = 0;
 		while(i < names.count)
 		{
@@ -5850,6 +6002,7 @@ class KAGParser
 						__clearCalls++;
 						__titleTags = (__titleTags == "") ? "clearlayers"
 							: (__titleTags + ",clearlayers");
+						try { kag.mainConductor.__titleDirty = 1; } catch(eTd0) {}
 						try
 						{
 							if(GalBoxVisual !== void) { GalBoxVisual.clear(); __clearOk++; }
