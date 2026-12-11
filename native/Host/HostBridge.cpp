@@ -84,6 +84,15 @@ using namespace TJS;
 // M129：从某个层的绘制流里拼出「当前这一句」。定义在文件后段（LastText
 // 那一带），这里先声明 —— 清屏时要先把这句话抄下来再清 ops。
 static std::string GbRebuildLayerText(int gid);
+// M271：正文里「菜单」按钮与菜单面板的状态（宿主直画）。
+// 声明放这里是因为 native 方法表在文件中部、面板绘制在文件后部，
+// 两边都要能看到它们。
+static int gMenuBtnGid;      // 「菜单」按钮层 id（GbRenderDialogue 里建）
+static int gMenuPanelGid;    // 菜单面板层 id
+static int gMenuOpen;        // 1 = 菜单面板开着（TJS 通过 note 上报）
+static void GbUiPanelSync();
+static void GbUiPanelParse(const std::string &payload);
+
 static void GbRenderDialogue(const std::string &who, const std::string &text);
 
 namespace {
@@ -5530,8 +5539,15 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
         TJS_BEGIN_NATIVE_METHOD_DECL(note)
         {
             if (numparams < 1) return TJS_E_BADPARAMCOUNT;
-            std::fprintf(stderr, "[tjs] %s\n",
-                         WideToUtf8(ttstr(*param[0]).c_str()).c_str());
+            const std::string msg = WideToUtf8(ttstr(*param[0]).c_str());
+            // M271：TJS 侧的 UI 状态走这条已有的 note 通道上报（不打印，免得
+            // 每开一次菜单多一行日志）：`@@ui:menuopen=1` / `=0`。
+            if (msg.size() >= 10 && msg.compare(0, 10, "@@ui:panel") == 0) {
+                GbUiPanelParse(msg.size() > 11 ? msg.substr(11) : std::string());
+                GbUiPanelSync();
+                return TJS_S_OK;
+            }
+            std::fprintf(stderr, "[tjs] %s\n", msg.c_str());
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(note)
@@ -5867,6 +5883,7 @@ static inline double GbJsonNum(double v) {
 }
 
 extern "C" char *GalBoxTJS2VisualSnapshot(void) {
+    if (gMenuPanelGid >= 0) GbUiPanelSync();
     std::vector<const VisualLayer *> list;
     list.reserve(gVisual.layers.size());
     for (const auto &kv : gVisual.layers) list.push_back(&kv.second);
@@ -6778,7 +6795,95 @@ static void GbWrapJp(const std::string &text, double size, double maxw,
     if (!line.empty() || out.empty()) out.push_back(line);
 }
 
-static int gMenuBtnGid = -1;   // M266：宿主直画的「菜单」按钮层
+// M273：通用「宿主直画面板」。
+//
+// 骨架里 `new Layer(...)` + `drawText` 这条路在快照里留不下任何痕迹（实测：
+// 层建了、几何对了，ops 永远是空的），所以菜单、存档槽、历史这些面板在
+// 真机上一个字都不显示。做法改成「TJS 只描述，宿主来画」：
+//
+//   GalBoxVisual.note("@@ui:panel=480x568;52;菜单;存档;读档;…")
+//     ^宽度x高度        ^行高 ^标题  ^各行正文（`;` 分隔，空串＝隐藏面板）
+//
+// 命中判定仍在 TJS（它是唯一知道每个动作的对象），宿主只负责让它可见。
+static std::string gUiPanelW = "480";
+static std::string gUiPanelH = "0";
+static std::string gUiPanelRow = "44";
+static std::string gUiPanelTop = "16";
+static std::string gUiPanelTitle;
+static std::vector<std::string> gUiPanelLines;
+
+static void GbUiPanelParse(const std::string &payload) {
+    gUiPanelLines.clear();
+    gUiPanelTitle.clear();
+    if (payload.empty() || payload == "0") { gUiPanelH = "0"; return; }
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : payload) {
+        if (ch == ';') { parts.push_back(cur); cur.clear(); }
+        else cur.push_back(ch);
+    }
+    parts.push_back(cur);
+    // 格式：`宽x高;行高;首行 y;标题;行1;行2;…`
+    // 「首行 y」必须和 TJS 的命中矩形用同一个起点，否则会出现
+    // 「画在这儿、点在那儿」——面板看得见却点不中。
+    if (parts.size() < 4) { gUiPanelH = "0"; return; }
+    const std::string &size = parts[0];
+    const std::size_t xpos = size.find('x');
+    if (xpos != std::string::npos) {
+        gUiPanelW = size.substr(0, xpos);
+        gUiPanelH = size.substr(xpos + 1);
+    }
+    gUiPanelRow = parts[1];
+    gUiPanelTop = parts[2];
+    gUiPanelTitle = parts[3];
+    for (std::size_t i = 4; i < parts.size(); ++i) gUiPanelLines.push_back(parts[i]);
+}
+
+static void GbUiPanelSync() {
+    if (gMenuPanelGid < 0 || gVisual.layers.find(gMenuPanelGid) == gVisual.layers.end()) {
+        VisualLayer p;
+        p.id = gVisual.nextId++;
+        p.parent = -1;
+        p.seq = gVisual.seq++;
+        gVisual.layers[p.id] = p;
+        gMenuPanelGid = p.id;
+    }
+    VisualLayer &P = gVisual.layers[gMenuPanelGid];
+    const double w = std::atof(gUiPanelW.c_str());
+    const double h = std::atof(gUiPanelH.c_str());
+    const double rowH = std::max(20.0, std::atof(gUiPanelRow.c_str()));
+    const bool open = (w > 0 && h > 0 && !(gUiPanelLines.empty() && gUiPanelTitle.empty()));
+    P.left = (gVisual.width - w) / 2;
+    P.top = (gVisual.height - h) / 2;
+    P.width = w; P.height = h;
+    P.opacity = 236;
+    P.visible = open;
+    P.ops.clear();
+    ++P.imageRev;
+    if (!open) return;
+    VisualOp bg;
+    bg.kind = 0; bg.x = 0; bg.y = 0; bg.w = w; bg.h = h;
+    bg.color = 0x141826; bg.opacity = 232;
+    P.ops.push_back(bg);
+    double y = std::atof(gUiPanelTop.c_str());
+    if (!gUiPanelTitle.empty()) {
+        VisualOp t;
+        t.kind = 1; t.x = 28; t.y = y; t.size = 30;
+        t.color = 0xFFD8A8; t.opacity = 255; t.text = gUiPanelTitle;
+        P.ops.push_back(t);
+        y += rowH;
+    }
+    for (std::size_t i = 0; i < gUiPanelLines.size(); ++i) {
+        if (P.ops.size() >= 60) break;
+        const std::string &ln = gUiPanelLines[i];
+        if (ln.empty()) { y += rowH; continue; }
+        VisualOp t;
+        t.kind = 1; t.x = 28; t.y = y; t.size = 28;
+        t.color = 0xFFFFFF; t.opacity = 255; t.text = ln;
+        P.ops.push_back(t);
+        y += rowH;
+    }
+}
 
 static void GbRenderDialogue(const std::string &who, const std::string &text) {
     if (text.empty() && who.empty()) return;
@@ -7229,6 +7334,12 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   linkpicked = 1;\n"
             "  }\n"
             " } catch(elk) { global.__galbox_tap = \"link:\" + elk.message; }\n"
+            // M275：面板是模态的。菜单/存档槽/历史任一打开时，点在面板上
+            // 不该顺手把剧情推一句 —— 实测点「存档」后，背景那句跟着换了。
+            " var mnpModal = 0;\n"
+            " try { if(kag.mainConductor._menuOpen == 1) mnpModal = 1;\n"
+            "  if(kag.mainConductor._slotOpen == 1) mnpModal = 1;\n"
+            "  if(kag.mainConductor._histOpen == 1) mnpModal = 1; } catch(eMm0) {}\n"
             " var before = kag.conductor.status;\n"
             " try {\n"
             "  if(menupicked == 1) { /* 菜单动作（存/读档/开关）不该再推进剧情 */ }\n"
@@ -7236,6 +7347,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  else if(linkpicked == 1) { /* 链接触发了跳转，这一拍不再推进 */ }\n"
             "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }"
             "  else if(apulse == 1) { /* 自动拍：交给下面的自动段，按时间闸门决定 */ }\n"
+            "  else if(mnpModal == 1) { /* 面板开着：点击只归面板，不推进剧情 */ }\n"
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
@@ -7248,6 +7360,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  if(_mb != 1) global.__galbox_tap += \"|mbFail=\" + kag.mainConductor._menuErr;\n"
             " }\n"
             " } catch(eMb9) { global.__galbox_tap += \"|mbE=\" + eMb9.message; }\n"
+            " ; try { global.__galbox_tap += \"|mo=\" + kag.mainConductor._menuOpen + \",\""
+            "  + kag.mainConductor._menuErr + \",\" + kag.mainConductor._menuLastAct + \",\""
+            "  + kag.mainConductor._tapChoice; } catch(eMo) { global.__galbox_tap += \"|moE=\" + eMo.message; }\n"
             " ; try { global.__galbox_tap += \"|mbV=\" + kag.mainConductor._scnActive + \",\""
             "  + kag.mainConductor._menuBtnReady + \",\" + kag.mainConductor._menuErr + \",\""
             "  + kag.mainConductor._menuBtnX + \",\" + kag.mainConductor._menuBtnY; } catch(eMbV) { global.__galbox_tap += \"|mbVE=\" + eMbV.message; }\n"

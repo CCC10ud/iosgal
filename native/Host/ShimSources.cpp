@@ -4213,6 +4213,17 @@ class KAGParser
 			pl._syncVisual();
 			_menuPanelX = px; _menuPanelY = py;
 			_menuOpen = 1;
+			// M273：面板本体由宿主直画 —— 这里只把「要画什么」描述给它。
+			// 格式：`@@ui:panel=宽x高;行高;标题;行1;行2;…`（空=收起）。
+			try
+			{
+				var pd = "" + _menuPanelW + "x" + _menuPanelH + ";" + _menuItemH + ";6;" ;
+				pd += ";存档;读档;历史;" + (_fastOn == 1 ? "快进：开" : "快进：关");
+				pd += ";" + (_autoOn == 1 ? "自动：开" : "自动：关");
+				pd += ";快速存档;快速读档;设置;章节回览;返回";
+				GalBoxVisual.note("@@ui:panel=" + pd);
+			}
+			catch(eMo1) {}
 			return 1;
 		}
 		catch(eMp) { _menuErr = "panel:" + eMp.message; return 0; }
@@ -4221,6 +4232,7 @@ class KAGParser
 	function _menuClose()
 	{
 		_menuOpen = 0;
+		try { GalBoxVisual.note("@@ui:panel=0"); } catch(eMc0) {}
 		try { if(_menuPanelLayer !== null && _menuPanelLayer !== void) _menuPanelLayer.visible = false; }
 		catch(eMc) {}
 		return 1;
@@ -4440,6 +4452,7 @@ class KAGParser
 			var start = total - rows - _histScroll * rows;
 			if(start < 0) start = 0;
 			if(start > total) start = 0;
+			var hdesc = "";
 			l.drawText(16, 8, "历史 " + (start + 1) + "-" + (start + rows) + " / " + total,
 				0xFFFFFF, 255, 0);
 			_histDump = "";
@@ -4453,6 +4466,7 @@ class KAGParser
 				// 一行放不下就截断：面板宽度是固定的，溢出会压在边框外。
 				if(txt.length > 34) txt = txt.substring(0, 34);
 				l.drawText(16, 40 + r * _histRowH, txt, 0xE8E8F0, 255, 0);
+				if(txt != "") hdesc = hdesc + ";" + txt;
 				if(shown < 8) _histDump = _histDump + txt + "|";
 				shown = shown + 1;
 				r = r + 1;
@@ -4461,6 +4475,13 @@ class KAGParser
 			_histStart = start;
 			_histFirst = (shown > 0) ? ("" + GalBoxVisual.textLine(start)) : "";
 			l._syncVisual();
+			// M274：历史面板同样交给宿主直画。
+			try
+			{
+				GalBoxVisual.note("@@ui:panel=" + _histW + "x" + _histH + ";" + _histRowH + ";16;历史 "
+					+ (start + 1) + "-" + (start + shown) + " / " + total + hdesc);
+			}
+			catch(eHd) {}
 			return 1;
 		}
 		catch(eHR) { _menuErr = "histrender:" + eHR.message; return 0; }
@@ -4511,6 +4532,7 @@ class KAGParser
 	function _histClose()
 	{
 		_histOpen = 0;
+		try { GalBoxVisual.note("@@ui:panel=0"); } catch(eHc0) {}
 		try { if(_histLayer !== null && _histLayer !== void) _histLayer.visible = false; }
 		catch(eHc) {}
 		return 1;
@@ -4539,6 +4561,7 @@ class KAGParser
 			l.opacity = 240;
 			l.drawText(16, 8, (mode == 0) ? "存档到哪个槽" : "从哪个槽读取", 0xFFFFFF, 255, 0);
 			var i = 0;
+			var desc = "";
 			while(i < 3)
 			{
 				var has = 0;
@@ -4571,9 +4594,17 @@ class KAGParser
 				if(has != 1) label = label + "（空）";
 				// 空槽也画出来，玩家点一片空白会以为是卡住了。
 				l.drawText(16, 48 + i * _slotRowH, label, 0xE8E8F0, 255, 0);
+				desc = desc + ";" + label;
 				i = i + 1;
 			}
 			l._syncVisual();
+			// M274：槽面板同样由宿主直画（骨架层的 drawText 不落快照）。
+			try
+			{
+				GalBoxVisual.note("@@ui:panel=" + _slotW + "x" + _slotH + ";" + _slotRowH + ";44;"
+					+ ((mode == 0) ? "存档到哪个槽" : "从哪个槽读取") + desc);
+			}
+			catch(eSd) {}
 			_slotOpen = 1;
 			return 1;
 		}
@@ -4583,6 +4614,7 @@ class KAGParser
 	function _slotClose()
 	{
 		_slotOpen = 0;
+		try { GalBoxVisual.note("@@ui:panel=0"); } catch(eSc0) {}
 		try { if(_slotLayer !== null && _slotLayer !== void) _slotLayer.visible = false; }
 		catch(eSc) {}
 		return 1;
@@ -5034,7 +5066,11 @@ class KAGParser
 			return 1;
 		}
 		// M259：真标题菜单先吃点击 —— 这一屏上除了 8 个按钮没有别的东西。
-		if(_titleUiBuilt == 1 && _slotOpen == 0 && _histOpen == 0)
+		// M272：进正文（`_scnActive==1`）之后，标题 UI 的命中区必须让位。
+		// 标题那张 pimg 里有一个铺满全屏的 `@bg 0,0 1961×1198`，只要还在表里，
+		// 正文里**每一次点击**都被它先吃掉（`_tapChoice` 变成 `title:...`），
+		// 于是右下角「菜单」矩形永远轮不到 —— 点了没反应。
+		if(_titleUiBuilt == 1 && _scnActive != 1 && _slotOpen == 0 && _histOpen == 0)
 		{
 			var hit = __titleUiHit(x, y);
 			try { Debug.message("[tui-hit] x=" + x + " y=" + y + " hit=" + hit + " n=" + _titleUiRects.count); } catch(eH0) {}
@@ -5075,8 +5111,10 @@ class KAGParser
 		// M27：打开的面板优先吃点击（模态），其次菜单按钮。
 		if(_menuOpen == 1)
 		{
+			// M274：面板画了十行（存档/读档/历史/快进/自动/快速存/快速读/
+			// 设置/章节回览/返回），命中只算前四行时，下面六行「看得见、点不中」。
 			var mi = 0;
-			while(mi < 4)
+			while(mi < 10)
 			{
 				var iy = _menuPanelY + 6 + mi * _menuItemH;
 				if(x >= _menuPanelX && x <= _menuPanelX + _menuPanelW

@@ -147,6 +147,21 @@ int main(int argc, char **argv) {
                 GalBoxTJS2TapAt(tx, ty);
                 std::printf("[rp] tapat %.0f,%.0f\n", tx, ty);
             }
+            // M271：多点点按。`GALBOX_TAPAT2="frame:x,y"`（可再用
+            // `GALBOX_TAPAT3`、`GALBOX_TAPAT4`），一次跑里就能先点「新游戏」、
+            // 再点右下角「菜单」、再点「存档」—— 单点 harness 没法验二级面板。
+            for (int k2 = 2; k2 <= 4; ++k2) {
+                char env2[32];
+                std::snprintf(env2, sizeof(env2), "GALBOX_TAPAT%d", k2);
+                const char *t2 = std::getenv(env2);
+                if (!t2) continue;
+                int fr = 0;
+                double x2 = 0, y2 = 0;
+                if (std::sscanf(t2, "%d:%lf,%lf", &fr, &x2, &y2) == 3 && i == fr) {
+                    GalBoxTJS2TapAt(x2, y2);
+                    std::printf("[rp] tapat%d %d:%.0f,%.0f\n", k2, fr, x2, y2);
+                }
+            }
             char *t = GalBoxTJS2AdvanceTap();
             if (t) {
                 FILE *tf = std::fopen((out + "/taps.log").c_str(), "a");
