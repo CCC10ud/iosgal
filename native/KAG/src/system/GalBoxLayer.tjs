@@ -90,7 +90,14 @@ class Layer
 
 	function forceVisible(v)
 	{
+		// M269：`forceVisible(0)` 以前**收不掉层**。`_syncVisual` 的判定是
+		// `_forceVis==1 ? 1 : (typeof _gbVisible=="Integer" ? _gbVisible : !visible)`，
+		// 所以 `_forceVis=0` 只是「不强制」，落到基类 `visible`（true）⇒
+		// 可见性仍然是 1。立绘换装/换角色时「把余下的旧槽收起来」因此全是
+		// 空动作：上一套衣服（寝間着）和上一张脸一直留在屏幕上。
+		// 显式两个方向都写成后备成员，收就是真收。
 		_forceVis = v ? 1 : 0;
+		_gbVisible = v ? 1 : 0;
 		_syncVisual();
 	}
 
