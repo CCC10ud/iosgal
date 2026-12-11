@@ -88,8 +88,11 @@ static std::string GbRebuildLayerText(int gid);
 // M271：正文里「菜单」按钮与菜单面板的状态（宿主直画）。
 // 声明放这里是因为 native 方法表在文件中部、面板绘制在文件后部，
 // 两边都要能看到它们。
-static int gMenuBtnGid;      // 「菜单」按钮层 id（GbRenderDialogue 里建）
-static int gMenuPanelGid;    // 菜单面板层 id
+// ⚠️ 必须显式 -1：静态存储是零初始化，`gMenuPanelGid` 留 0 会被当成
+// 「层已存在」，快照第一拍就在空场景里造出一个 480×0 的空层
+// （M1v 自测「install 前快照为空」因此一直红，CI 出包卡死在这条）。
+static int gMenuBtnGid = -1;    // 「菜单」按钮层 id（GbRenderDialogue 里建）
+static int gMenuPanelGid = -1;  // 菜单面板层 id
 static int gMenuOpen;        // 1 = 菜单面板开着（TJS 通过 note 上报）
 static void GbUiPanelSync();
 static void GbUiPanelParse(const std::string &payload);
@@ -6899,6 +6902,14 @@ static void GbUiPanelParse(const std::string &payload) {
 }
 
 static void GbUiPanelSync() {
+    const double w = std::atof(gUiPanelW.c_str());
+    const double h = std::atof(gUiPanelH.c_str());
+    const double rowH = std::max(20.0, std::atof(gUiPanelRow.c_str()));
+    const bool open = (w > 0 && h > 0 && !(gUiPanelLines.empty() && gUiPanelTitle.empty()));
+    // M288：**关面板不许建层**。以前 `@@ui:panel=0` 也会走「没有层就现建一个」，
+    // 于是空场景里凭空多出一个 480×0 的层（M1v 自测「install 前快照为空」
+    // 直接被判失败，CI 出包链路卡在这儿）。没有层就直接返回。
+    if (!open && gMenuPanelGid < 0) return;
     if (gMenuPanelGid < 0 || gVisual.layers.find(gMenuPanelGid) == gVisual.layers.end()) {
         VisualLayer p;
         p.id = gVisual.nextId++;
@@ -6908,10 +6919,6 @@ static void GbUiPanelSync() {
         gMenuPanelGid = p.id;
     }
     VisualLayer &P = gVisual.layers[gMenuPanelGid];
-    const double w = std::atof(gUiPanelW.c_str());
-    const double h = std::atof(gUiPanelH.c_str());
-    const double rowH = std::max(20.0, std::atof(gUiPanelRow.c_str()));
-    const bool open = (w > 0 && h > 0 && !(gUiPanelLines.empty() && gUiPanelTitle.empty()));
     P.left = (gVisual.width - w) / 2;
     P.top = (gVisual.height - h) / 2;
     P.width = w; P.height = h;

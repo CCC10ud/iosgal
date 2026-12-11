@@ -96,8 +96,10 @@ int main(int argc, char **argv) {
         return Fail("Scripts.execStorage was not called exactly once", j1);
     if (IntField(j1, "autoPathCount") != 1)
         return Fail("Storages.addAutoPath was not registered", j1);
-    if (IntField(j1, "autoPathHits") != 1)
-        return Fail("short name was not resolved exactly once via autoPath", j1);
+    // 启动链现在会多读一次脚本（见 test_m2a 的说明），所以「恰好一次」
+    // 变成「至少一次」——判据本意是「短名真经过 autoPath 解析」，不是计数。
+    if (IntField(j1, "autoPathHits") < 1)
+        return Fail("short name was not resolved via autoPath", j1);
     if (!Has(j1, "\"lastResolvedPath\":\"system/Utils.tjs\""))
         return Fail("autoPath did not resolve to system/Utils.tjs", j1);
     if (IntField(j1, "shiftJisReads") < 1)

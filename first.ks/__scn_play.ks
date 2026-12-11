@@ -1,487 +1,503 @@
-*koh_part_2:2
-[bg storage="空_青空" time=1000 trans=crossfade]
-[playbgm storage="bgm11" volume=100 loop=1]
-将臣「蕨饼和芭菲做好了」
-[playvoice storage="voice/koh512_001.ogg"]
-小春「好的」
-[bg storage="街_甘味処モブa" time=1000 trans=crossfade]
-[playvoice storage="voice/koh512_002.ogg"]
-小春「嗯，看上去很好吃的样子。哥哥厉害」
-将臣「那当然了，要是做得不好吃，可是会影响甜品屋信誉的」
-[playvoice storage="voice/koh512_003.ogg"]
-小春「不过看上去真的很好吃啊。我也好想吃芭菲～」
-将臣「关门后我会做给你吃的」
-[playvoice storage="voice/koh512_004.ogg"]
-小春「真的吗！？哇，谢谢哥哥！」
-将臣「别闲聊了，客人还等着呢」
-[playvoice storage="voice/koh512_005.ogg"]
-小春「好的♪」
-小春把菜品放到托盘上，喜眉笑目地端向餐桌。
-将臣「那么，我也要努力工作了」
-[playvoice storage="voice/rok512_001.ogg"]
-芦花「……盯……」
-将臣「怎……怎么了啊，芦花姐」
-[playvoice storage="voice/rok512_002.ogg"]
-芦花「哎呀，就是觉得你们二人关系真好」
-将臣「是、是吗？我们一直不都关系很好吗？」
-[playvoice storage="voice/rok512_003.ogg"]
-芦花「确实一直关系都很好……但是总觉得你们的气氛不一样了」
-将臣「有、有吗？」
-[playvoice storage="voice/rok512_004.ogg"]
-芦花「……阿将……你们做过了吧？」
-将臣「——！？！？」
-[playvoice storage="voice/rok512_005.ogg"]
-芦花「……」
+*com_part_5:2
+[bg storage="bgimage/画面_黒.PNG"]
+[playvoice storage="voice/mur005_001.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「主人，主——人——」
 将臣「……」
-将臣「做过了……是指做什么？」
-[playvoice storage="voice/rok512_006.ogg"]
-芦花「哎？我……可以说出来吗？」
-将臣「对不起，还是请饶过我吧」
-将臣「但、但是……你是怎么知道的？」
-[playvoice storage="voice/rok512_007.ogg"]
-芦花「都说了是看你们之间的气氛。我也不知道该怎么表达出来……你们的气氛似乎比以前更亲密了」
-将臣「这……是一眼就能看出来的程度？」
-[playvoice storage="voice/rok512_008.ogg"]
-芦花「嗯……也许是因为我一直关注着你们，并且知道你们的情况，才能看出来吧」
-[playvoice storage="voice/rok512_009.ogg"]
-芦花「所以说也没那么明显」
-将臣「是吗」
-没办法，毕竟芦花姐是我们身边的人。
-可是就算不明显，我还是要学着控制下自己的表情才行。
-[playvoice storage="voice/rok512_010.ogg"]
-芦花「不过你们关系进展顺利，也是件好事。就这样继续下去，获得幸福吧，阿将」
-将臣「芦花姐……谢谢你」
-[playvoice storage="voice/rok512_011.ogg"]
-芦花「嗯」
-[bg storage="空_青空" time=1000 trans=crossfade]
-获得幸福吗……
-但是在那之前，还有一个不得不克服的障碍。
-[bg storage="空_夜空" time=1000 trans=crossfade]
-[playvoice storage="voice/koh512_006.ogg"]
-小春「我开动啦」
-[bg storage="街_甘味処d"]
-[playbgm storage="bgm45" volume=100 loop=1]
-[playvoice storage="voice/koh512_007.ogg"]
-小春「（大口吃着）……啊……芭菲真好吃～……」
-将臣「原来你不止喜欢仙贝啊」
-[playvoice storage="voice/koh512_008.ogg"]
-小春「嗯？嗯，甜食我也很喜欢的」
-[playvoice storage="voice/koh512_009.ogg"]
-小春「不过啊，之所以喜欢……肯定因为这是哥哥做的，嘿嘿」
+[playvoice storage="voice/mur005_002.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「赶紧起来，主人」
+[playse storage="sound\★ぶつかる３.ogg" volume=100]
+将臣「啊噗！？」
+[bg storage="bgimage/朝武_自室M.png"]
+[playbgm storage="bgm43" volume=100 loop=1]
+将臣「你、你……别在人睡觉的时候坐肚子上，内脏都要被你坐出来了……」
+将臣「我都以为要被你弄死了」
+[playvoice storage="voice/mur005_003.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「是主人你自己说，让本座“一定”要在这个时间叫醒你的，不是吗？」
+将臣「我确实是这么说过，也很感谢你叫我起来……但是希望你稍微考虑一下叫醒人的方法」
+[playvoice storage="voice/mur005_004.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「你以为本座叫了你多少次了？但是你一直不起来，没办法只好用最后手段了」
+[playvoice storage="voice/mur005_005.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「还是说，本座就不应该叫醒你？」
+将臣「不，没那回事。非常感谢，感激不尽」
+将臣「不过以后千万别坐肚子了……差点在起床时吐一地」
+[playvoice storage="voice/mur005_006.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「那就争取自己起来，别依赖本座」
+将臣「我努力」
+不过我实在没信心能做到……
+[playvoice storage="voice/mur005_007.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「好了好了，主人，还不快从被窝里出来」
+将臣「喂，我说，别这样，很疼的」
+压在我肚子上的小雨前后移动着身体，催促着我起床。
+将臣「——唔！？」
+从刚才起，就能感觉到某种柔软之物在我肚子上来来回回。
+将臣「（……虽然胸部很寒酸，屁股倒是有着女孩子特有的柔软……）」
+将臣「（区区幼刀，屁股竟然软得这么让人恼火）」
+[playvoice storage="voice/mur005_008.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「难得早起，再睡个回笼觉岂不是毫无意义了」
+将臣「我、我知道」
+怎么说呢……似乎一旦认同了幼刀的女性魅力，就等同于自己认输。
+但是年轻男性早上会出现无法抑制的生理现象……
+唯独这个绝对不能被她发现！
+将臣「我说啊，你这样骑在我身上，我想起也起来不来啊」
+我们大清早就吵吵闹闹的，结果……
+[playvoice storage="voice/mak005_001.ogg"]
+茉子「有地？丛雨大人？发生什么事了吗？我听你们吵了半天了……」
+[playvoice storage="voice/mur005_009.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「主人明明让本座叫醒他，却又迟迟不起」
+[playvoice storage="voice/mak005_002.ogg"]
+茉子「是吗？那么我也来助你一臂之力吧」
+将臣「哎？不不不，我起来了我起来了！我已经起来了，不能进来——」
+[playvoice storage="voice/mak005_003.ogg"]
+[playse storage="sound\▽ドア開ける／客間.ogg" volume=100]
+茉子「打扰了」
 将臣「……」
-看到小春笑得如此灿烂……我真是幸福极了。
-[playvoice storage="voice/koh512_010.ogg"]
-小春「嗯？怎么了？」
-将臣「没事，我就是觉得你的笑容很可爱」
-[playvoice storage="voice/koh512_011.ogg"]
-小春「哎，嘿嘿……不要啦，说得再好听也没好处的」
-将臣「我也没想要什么好处」
-为了守护她的笑容……我要做的事情是……
-将臣「我说，小春」
-[playvoice storage="voice/koh512_012.ogg"]
-小春「嗯？怎么了？」
-将臣「我想把我们的事情告诉外公」
-[playvoice storage="voice/koh512_013.ogg"]
-小春「……哎？」
-将臣「我们不是表兄妹吗？所以……他可能不会同意我们在一起」
-[playvoice storage="voice/koh512_014.ogg"]
-小春「嗯、嗯……」
-将臣「但是我想永远和你在一起」
-将臣「所以，我打算说服外公」
-[playvoice storage="voice/koh512_015.ogg"]
-小春「……我知道了，说得对」
-[playvoice storage="voice/koh512_016.ogg"]
-小春「嗯，我也要努力！」
-将臣「没事，这里就交给我这个男人来想办法吧」
-[playvoice storage="voice/koh512_017.ogg"]
-小春「不能这么说，哥哥。这是我们两人的问题。既然要努力，那就两人一起努力吧」
-[playvoice storage="voice/koh512_018.ogg"]
-小春「这样肯定能更有勇气」
-将臣「……说得也是。好的，我明白了，那就两人一起努力」
-[playvoice storage="voice/koh512_019.ogg"]
-小春「嗯！」
-将臣「但是……如果外公生气了……可能会发生想都不敢去想的事情」
-[playvoice storage="voice/koh512_020.ogg"]
-小春「是、是啊……要是他拿着木刀砍过来该怎么办？」
-将臣「应该不至于这样对待自己的外孙和孙女吧……」
-[playvoice storage="voice/koh512_021.ogg"]
-小春「但是……你看过爷爷真正生气的样子吗？」
-将臣「这个……真没有」
-这么一想，确实有点害怕。
-外公平时都是那种样子，实在想象不出他在恋爱方面持什么态度。
-而廉太郎又是另当别论。
-将臣「总之，先找个他心情好的日子吧……？」
-[playvoice storage="voice/koh512_022.ogg"]
-小春「嗯、嗯。我觉得这是个好主意，哥哥」
-[bg storage="空_夜空" time=1000 trans=crossfade]
-总而言之，这是必须克服的障碍。
-而且是必须要靠自己的力量克服的障碍。
-只要克服外公这个障碍，那么今后无论遇到什么障碍都会是小菜一碟了。
-所以我才想首先克服这个最大的障碍！！
-[jump target=*dummy2]
-*chapter84koh
-[bg storage="空_青空" time=1000 trans=crossfade]
+[playvoice storage="voice/mak005_004.ogg"]
+茉子「非常抱歉。我什么都没看见。请二位继续」
+[playvoice storage="voice/mur005_010.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「怎么，莫不成主人对本座产生了情欲？」
+[playvoice storage="voice/mur005_011.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" time=0]
+ムラサメ「嘴上说着什么“幼刀”什么“搓衣板”……可终究还是个年轻小男生嘛」
+将臣「不——是——的！这是早上起床时常见的生理现象」
+将臣「拜托了，请听我解释！」
+[bg storage="朝武_リビングa"]
 [playbgm storage="bgm34" volume=100 loop=1]
-于是我和小春做好了心理准备，前往外公那里。
-不知道他会有什么反应……我真的很害怕。
-但是我和小春的事情不可能一直瞒下去。
-而且更重要的是，我自己并不认为这是一件必须要隐瞒的事情。
-所以我不想躲躲藏藏，而是要正大光明地迎战障碍。
-我希望我们能光明磊落地走在镇上。
-不是以表兄妹，而是以一对情侣的身份。
-[bg storage="bgimage/旅館_旅館前A.png" time=1000 trans=crossfade]
-[playbgm storage="bgm25" volume=100 loop=1]
-[playvoice storage="voice/koh512_023.ogg"]
-小春「哥哥」
-将臣「小春，早上好」
-[playvoice storage="voice/koh512_024.ogg"]
-小春「嗯、嗯……早上好」
-小春似乎也无法掩盖自己内心的紧张……
-没办法，因为接下来我们要让外公认可一件非同小可的事情。
-[playvoice storage="voice/koh512_025.ogg"]
-小春「爷爷呢？」
-将臣「我告诉他有话要说，让他在屋里等着了」
-[playvoice storage="voice/koh512_026.ogg"]
-小春「是、是吗……顺便问一下，他今天心情如何？」
-将臣「不能说好也不能说不好吧。至少不算坏」
-将臣「不过仔细想一想，根本就没见外公心情非常好过」
-[playvoice storage="voice/koh512_027.ogg"]
-小春「嗯……这倒也是」
-[playvoice storage="voice/koh512_028.ogg"]
-小春「虽然他并不是完全没有笑容……但是也从没见他笑嘻嘻的」
-将臣「我也没见过，所以就放弃去等他心情好的日子了。不过他今天的心情确实不算坏」
-[playvoice storage="voice/koh512_029.ogg"]
-小春「嗯，是啊。那……我们走吧」
-将臣「好的」
-[bg storage="bgimage/画面_黒.PNG" time=1000 trans=universal]
-将臣「打扰了」
-[playvoice storage="voice/gen512_001.ogg"]
-玄十郎「嗯」
-[bg storage="旅館_客室a" time=1000 trans=universal]
-将臣「让你久等了」
-[playvoice storage="voice/koh512_030.ogg"]
-小春「早、早上好，爷爷」
-[playvoice storage="voice/gen512_002.ogg"]
-玄十郎「哦，早上好。小春也一起吗？」
-[playvoice storage="voice/koh512_031.ogg"]
-小春「嗯。因为要说的事情和我的未来也有很大关系……」
-[playvoice storage="voice/gen512_003.ogg"]
-玄十郎「是吗」
-在深入询问之前，外公端正了坐姿。
-我和小春在外公正面挺直身板坐下。
-[playvoice storage="voice/gen512_004.ogg"]
-玄十郎「你们俩表情都这么严肃，到底是要说什么事？」
-[playvoice storage="voice/koh512_032.ogg"]
-小春「其实……那个……」
-将臣「外公，我们想跟你说一件严肃的事情」
-[playvoice storage="voice/gen512_005.ogg"]
+[playvoice storage="voice/mak005_005.ogg"]
+茉子「原来如此。方才的情色……啊，不，情况我已经知道了」
+将臣「你这是故意说错的吧？」
+[playvoice storage="voice/mak005_006.ogg"]
+茉子「哪里哪里，不过是稍稍咬到了舌头而已」
+将臣「我真的没有那方面的兴趣」
+将臣「事先声明，比起搓衣板，我更喜欢哈密瓜」
+[playvoice storage="voice/mak005_007.ogg"]
+茉子「可就算你昂首挺胸地暴露自己的性癖……」
+[playvoice storage="voice/mur005_012.ogg"]
+ムラサメ「还想不想要自己的小命了，主人」
+[playvoice storage="voice/mak005_008.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=21 time=0]
+茉子「先不说这了，你起这么早是要去哪？」
+将臣「这个嘛……啊……」
+将臣「就是那个，这里风景很怡人嘛，就让人想要赏赏清晨的景色」
+将臣「所以接下来打算去散散步」
+[playvoice storage="voice/mak005_009.ogg"]
+茉子「是吗，那要不我提前给你准备下早饭？」
+将臣「早饭还是老时间就行了，我先出门了」
+[bg storage="街_通学路a"]
+我走出朝武家，开始用适当的速度慢跑。
+将臣「……呼……呼……呼……呼」
+我喘着粗气，向着坡道上方跑着。
+[playvoice storage="voice/mur005_013.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=39 time=0]
+ムラサメ「刚才的借口是否过于勉强了，主人」
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=13 time=0]
+将臣「没办法啊，我想不到其他借口了」
+[playvoice storage="voice/mur005_014.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=03 time=0]
+ムラサメ「老老实实说出来又有何妨」
+将臣「说出来的话，说不定会让朝武觉得愧疚」
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=17 time=0]
+将臣「而且我并不喜欢吹嘘自己的努力，觉得那样太俗气了」
+[playvoice storage="voice/mur005_015.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=03 time=0]
+ムラサメ「你又来了。有志气是好事，但凡事都要有个限度。要是脑筋太死板，就变成不解风情了」
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=16 time=0]
+将臣「我做锻炼又不是为了耍帅」
+将臣「这都是为了自己，为了防止自己受伤」
+[bg storage="bgimage/学院_学院前A.png"]
+[playvoice storage="voice/gen005_001.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=27 time=0]
+玄十郎「准时过来了啊」
+将臣「毕竟是我自己要拜托你的」
+[playvoice storage="voice/gen005_002.ogg"]
+玄十郎「看来你这次是认真的。这着实让我吃了一惊」
+将臣「我也吃惊。没想到会被误会成那种意思……」
+[playvoice storage="voice/gen005_003.ogg"]
+玄十郎「怎么说来着，在年轻人里，不是在流行什么“逼艾鸥”吗？」
+将臣「只是在“部分女性”中流行而已！」
+[playvoice storage="voice/mur005_016.ogg"]
+ムラサメ「喔，男色在这个时代原来叫做逼艾鸥，本座懂了」
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=27 time=0]
+将臣「（不用去记这种东西！）」
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=28 time=0]
+将臣「而且，你怎么会知道这种词？」
+[playvoice storage="voice/gen005_004.ogg"]
+玄十郎「要经营好旅社旅馆，就得多了解社会。特别是要了解年轻人的、外国人的文化」
+[playvoice storage="voice/gen005_005.ogg"]
+玄十郎「如果什么都不知道，就不好应对客人的投诉」
+[playvoice storage="voice/gen005_006.ogg"]
+玄十郎「在了解的过程中，就得知年轻人里流行逼艾鸥，莫非是我弄错了？」
+将臣「呃这个……这确实是在很少很少的一部分人群里流行……」
+将臣「但是旅馆的老板是不需要这种知识的！也不可能因为ＢＬ出现什么投诉！」
+[playvoice storage="voice/gen005_007.ogg"]
+玄十郎「这样啊。我这把年纪是完全无法理解，不需要的话那就再好不过了」
+[playvoice storage="voice/gen005_008.ogg"]
+玄十郎「不过在另一层意义上我同样吃了一惊。没想到你会低头求我锻炼你」
+[playvoice storage="voice/gen005_009.ogg"]
+玄十郎「我一直以为你练剑道时都很不情愿……」
+将臣「……」
+完全被他看穿了。
+没错，以前我都是很不情愿地听外公的话去练。
+凭借那时候积累的经验，好歹是撑到了现在。
+但是我马上就要支撑不住了。
+将臣「因为我自己下定了决心，要帮上忙」
+将臣「所以现在这样是不行的」
+我不能让自己受伤，也不想让她受伤。为了达成这个目标，我缺少太多的东西了。
+而且……我自己什么都不做，和每天练习神乐舞的朝武一比，就会觉得很羞愧。
+[playvoice storage="voice/gen005_010.ogg"]
+[playse storage="sound\■環境音（朝）.ogg" volume=70 loop=1]
+玄十郎「将臣……我说句不中听的话，这真是你仔细思考后决定的吗？」
+将臣「你是说，我只是一时兴起、只是受他人影响一时冲动？」
+[playvoice storage="voice/gen005_011.ogg"]
+玄十郎「一时兴起也好受他人影响也罢，什么原因都无所谓，都不是问题」
+[playvoice storage="voice/gen005_012.ogg"]
+玄十郎「我想要强调的是，这件事没办法中途放弃，你要做就只能做到最后」
+将臣「……」
+[playvoice storage="voice/gen005_013.ogg"]
+玄十郎「说实话，你能主动跟我提起，我很高兴。但是……」
+[playvoice storage="voice/gen005_014.ogg"]
+玄十郎「我听说那个是非常危险的东西」
+将臣「外公，我能理解你的担心」
+将臣「说实话，最开始我说要帮忙的时候，确实是因面子上过不去」
+将臣「但是现在想让你训练我，绝不是为了面子。为了能继续帮助朝武，我必须这么做」
+[playvoice storage="voice/gen005_015.ogg"]
 玄十郎「……」
-外公用沉默催促着我们。
-我轻轻吸了一口气，让自己下定了决心，随后目不转睛地看着外公。
-然后——
-[playbgm storage="bgm09" volume=100 loop=1]
-将臣「我喜欢小春」
-[playvoice storage="voice/gen512_006.ogg"]
+将臣「如果你担心我，那么我希望你能好好锻炼我，好让我今后也能平安无事」
+[playvoice storage="voice/gen005_016.ogg"]
+玄十郎「……我知道了」
+[playvoice storage="voice/gen005_017.ogg"]
+玄十郎「但是啊，将臣。就算是重新开始锻炼了，也不代表一下子就能变强」
+[playvoice storage="voice/gen005_018.ogg"]
+玄十郎「特别是对手并非人类，不知道会发生什么事情，骄傲必会吃大亏」
+[playvoice storage="voice/gen005_019.ogg"]
+玄十郎「首先要铭记这一点」
+将臣「这我也清楚。总之我想把身体重新锻炼一下，感觉自己已经忘记怎么使用自己的身体了」
+将臣「要锻炼体力，也要锻炼肌肉。我不仅要在山里来回奔波，而且丛雨丸也比竹刀要重得多」
+[playvoice storage="voice/gen005_020.ogg"]
+玄十郎「以此为目的的话倒是无妨。那么这就开始吧」
+[playvoice storage="voice/gen005_021.ogg"]
+玄十郎「准备运动做了吗？」
+将臣「已经做过了。我是跑着过来的，身体还暖和着」
+将臣「可是……为什么要来学校？」
+[playvoice storage="voice/gen005_022.ogg"]
+玄十郎「总不能在游客面前挥动竹刀吧，而且现在也没有道场了」
+[playvoice storage="voice/gen005_023.ogg"]
+玄十郎「按理说最好是使用公民馆，可这么早那边还没开门」
+[playvoice storage="voice/gen005_024.ogg"]
+玄十郎「要找个能够锻炼的宽敞地方，我也只能想到这里了」
+[playvoice storage="voice/gen005_025.ogg"]
+玄十郎「有什么问题吗？」
+将臣「不，能避开别人的耳目也正合我意」
+[playvoice storage="voice/gen005_026.ogg"]
+玄十郎「那么首先从素振开始！」
+将臣「请多多指教！」
+[bg storage="空_青空"]
+[playbgm storage="bgm26" volume=100 loop=1]
+[playvoice storage="voice/gen005_027.ogg"]
+玄十郎「开始」
+将臣「是！」
+[bg storage="bgimage/学院_学院前A.png"]
+做完了几项锻炼，今天的最后一个项目就是和外公实战。
+他严肃的目光唤醒了我儿时的记忆，这让我不禁蜷缩起了身体。
+紧张的气氛就像针一样扎着我的皮肤。
+[playvoice storage="voice/gen005_028.ogg"]
 玄十郎「……」
-外公的眉毛向上抽了一下。
-但是他依旧没有说话，而是继续直视着我和小春。
-[playvoice storage="voice/koh512_033.ogg"]
-小春「我也喜欢哥哥。是、是喜欢作为一名男性的他……我的感情……是认真的」
-将臣「我们现在正在作为恋人交往」
-将臣「我们没有随便玩玩的意思。按照现在的情况下去……我肯定会和小春结婚」
-将臣「至少我是真的想和她结婚」
-[playvoice storage="voice/koh512_034.ogg"]
-小春「我的想法和哥哥一样。我认真思考过我们的关系，在此基础上，我依旧希望有朝一日能和他结婚」
-[playvoice storage="voice/gen512_007.ogg"]
-玄十郎「…………然后呢？」
-将臣「我想让外公正式承认这件事」
-[playvoice storage="voice/gen512_008.ogg"]
-玄十郎「为什么要跟我说？结婚的事情应该和你们父母商量才对」
-将臣「当然，我也会去问候舅舅舅妈。但是我想先和你说一声」
-将臣「我和小春是表兄妹。两人开始认真交往的话……」
-将臣「可能会给生活在这个镇子上的舅舅舅妈以及外公你添麻烦」
-这个镇子很小，任何事情都会飞快地传播开来。
-因为我们是表兄妹，传播过程中很可能会被加上一些子虚乌有的事情。
-到时候不单单是我们两个当事人，还可能波及到我们周围的人。
-所以必须事先告知他们。
-[playvoice storage="voice/gen512_009.ogg"]
-玄十郎「我也确实有一些担忧的事……但是你们既然来找我了，说明你们已经下定决心了吧」
-[playvoice storage="voice/koh512_035.ogg"]
-小春『嗯！』
-[playvoice storage="voice/gen512_010.ogg"]
-玄十郎「那么将臣，我们换个地方吧」
-将臣「哎？」
-[playvoice storage="voice/gen512_011.ogg"]
-玄十郎「男子汉之间的对话不需要语言」
-[bg storage="空_青空" time=1000 trans=crossfade]
+外公为什么显得如此高大？
+我和外公并没有多大的身高差，反而是我正直年少，肌肉的力量理应更胜一筹。
+但现在，我却觉得自己无比地渺小。
+自己就像是被毒蛇盯上的青蛙一般，绝不敢轻举妄动。
+为了消除这无形的压力，我大声一喝，为自己鼓劲。
+将臣「呀啊」
+与此同时，外公也是一吼。
+[playvoice storage="voice/gen005_029.ogg"]
+玄十郎「嘿啊！」
+将臣「（到底如何才能发出这种声音啊！？）」
+那吼声完全覆盖了我的声音，让我不禁畏缩起来。
+趁此机会，外公冲到我近身处，将竹刀从我头上劈下。
+[playse storage="sound\★通過７.ogg" volume=100]
+将臣「唔！？」
+就在脑门即将被打中的一瞬间，竹刀稳稳地停了下来，只感到一丝风压拂过额头。
+将臣「……呼……呼……」
+到底是什么样的肌肉……才能做出如此完美的寸止？他真的已经年入古稀了？
+[playvoice storage="voice/gen005_030.ogg"]
+玄十郎「今天就到此为止吧」
+将臣「非常……感谢……呼、呼……」
+[playvoice storage="voice/mur005_017.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=24 time=0]
+ムラサメ「一次像样的攻击都没打出来啊，主人」
+将臣「实力差距太大了」
+在３分钟的指导比试中，有效攻击全都是外公的寸止。
+将臣「还是……完全不行……根本比不过」
+[playvoice storage="voice/gen005_031.ogg"]
+玄十郎「那当然了。我每天都在训练，哪能输给半途而废的你」
+[playvoice storage="voice/gen005_032.ogg"]
+玄十郎「首先，你的反应太慢了。你刚才试图用眼睛看清我的剑吧？」
+将臣「我知道靠眼睛去看是没用的，但实在是无法找回以前的手感」
+[playvoice storage="voice/gen005_033.ogg"]
+玄十郎「我还以为你能再像样一点……看样子你是真的好几年没碰竹刀了」
+将臣「这个……对不起……」
+[playvoice storage="voice/gen005_034.ogg"]
+玄十郎「基础固然关键，但也必须加强锻炼体力和身体。要设计个适合你的训练计划……」
+[playvoice storage="voice/gen005_035.ogg"]
+玄十郎「只在早上锻炼一个小时根本没用，将臣，放学后你有空吗？」
+将臣「我先问一下……放学后是做什么锻炼？」
+[playvoice storage="voice/gen005_036.ogg"]
+玄十郎「我想想……」
+[playvoice storage="voice/gen005_037.ogg"]
+玄十郎「早上就专门锻炼体能，拿竹刀的锻炼就全放在放学后吧」
+[playvoice storage="voice/gen005_038.ogg"]
+玄十郎「步伐、素振、击面、切返、挂稽古……每项练一个小时，加起来要认真练上四到五个小时」
+这是要杀了我吗！？
+[playvoice storage="voice/gen005_039.ogg"]
+玄十郎「你有意见？」
+将臣「也不是有意见……」
+一旦松懈，就会吃到外公毫不留情的竹刀……
+不行，不能继续抱着这种半吊子的态度！
+将臣「好吧，放学后也拜托了」
+[playvoice storage="voice/gen005_040.ogg"]
+玄十郎「你真的想好了？」
+将臣「不要用这种威胁的语气确认啊……会动摇我的决心的」
+[playvoice storage="voice/gen005_041.ogg"]
+玄十郎「如果这样就让你动摇了，那你最好再好好想想」
+将臣「……我、我知道了」
+不能像对待社团活动那样对待现在的锻炼。
+我要做的可不是体育运动。
+将臣「拜托你了！」
+[playvoice storage="voice/gen005_042.ogg"]
+玄十郎「嗯，回应得不错」
+就这样，我用强有力的声音回应了外公，于是放学后也要开始锻炼了。
+将臣「啊，但是……一上来就要做这么大的量，身体会吃不消的，如果能考虑下这点……就再好不过了」
+[playvoice storage="voice/gen005_043.ogg"]
+玄十郎「行，放心，对自己外孙，我一开始肯定会留情的」
+将臣「是吗，太好了」
+[playvoice storage="voice/gen005_044.ogg"]
+玄十郎「那么放学后见」
+[bg storage="空_夕空"]
 [playbgm storage="bgm31" volume=100 loop=1]
-[playvoice storage="voice/gen512_012.ogg"]
-玄十郎「呀啊啊啊啊啊！」
-[playse storage="sound\★通過.ogg" volume=100]
-[playse storage="sound\★竹刀１（屋内）.ogg" volume=100]
-外公高声吼叫着，击中我带在头上的面部护具。
-[playvoice storage="voice/gen512_013.ogg"]
-玄十郎「怎么了，将臣。你的决心就这么不堪一击吗？」
-[playvoice storage="voice/gen512_014.ogg"]
-玄十郎「你若对小春是真心，那就从我这里赢下一分吧。还是说，你的真心就区区这种程度？」
-将臣「还、还没完呢！」
-[playvoice storage="voice/gen512_015.ogg"]
-玄十郎「放马过来！」
-将臣「呀啊啊啊啊啊啊啊啊————！」
-[playvoice storage="voice/gen512_016.ogg"]
-[playse storage="sound\★高速移動.ogg" volume=100]
-玄十郎「差得远呢！」
-[bg storage="空_夕空" trans=crossfade]
-[playvoice storage="voice/koh512_036.ogg"]
-[playse storage="sound\★通過６.ogg" volume=100]
-[playse storage="sound\★竹刀３【エコー】.ogg" volume=100]
-[playse storage="sound\■カラス.ogg" volume=100]
-小春「哥、哥哥……」
-[playvoice storage="voice/gen512_017.ogg"]
-玄十郎「啊……啊……啊……啊……」
-将臣「啊……啊……」
-[playvoice storage="voice/gen512_018.ogg"]
-玄十郎「怎、怎么了，呼吸……咳咳……呼吸都乱了」
-将臣「外公你比我还要……呼、呼……」
-[playvoice storage="voice/gen512_019.ogg"]
-玄十郎「还是说，你这就不行了？」
-将臣「还、还没完……呼、呼……」
-我已经和外公交手了几小时呢？
-手臂无力，腿脚生疼。被打得头都有些晕了。
-可恶……明明我更有体力……
-虽然打中过外公几下，但是没打出过一次有效打击。
-……这把年纪为什么还能坚持这么长时间？
-将臣「呼………………唔唔！」
-[playvoice storage="voice/gen512_020.ogg"]
-玄十郎「好，来吧！」
-外公再次握紧竹刀摆好架势。
-但是我已经没有余力了。
-将臣「呀啊啊啊啊啊啊啊啊啊啊啊啊啊！！」
-[playse storage="sound\★高速移動.ogg" volume=100]
-我发出嘶哑的吼声，从上段径直挥下，击向外公。
-外公牢牢盯着我竹刀的轨迹……但却一动不动。
+[playvoice storage="voice/gen005_045.ogg"]
+玄十郎「别歇着！继续打过来！离休息还早着呢！你要不过来我就要上了！」
+[playvoice storage="voice/gen005_046.ogg"]
+[playse storage="sound\★迫る.ogg" volume=100]
 [playse storage="sound\★竹刀３（屋内）.ogg" volume=100]
-我的攻击终于打到了外公的头部防具上。
-将臣「……啊……啊……外、外公？」
-[playbgm storage="bgm40" volume=100 loop=1]
-[playvoice storage="voice/gen512_022.ogg"]
-玄十郎「是我输了」
-[playvoice storage="voice/gen512_023.ogg"]
-玄十郎「我手脚都不受控制了，这次是我没比过你的耐力」
-将臣「那、那……」
-[playvoice storage="voice/gen512_024.ogg"]
-玄十郎「按你的意思来吧。但是你们要自己去跟父母说」
-将臣「谢、谢谢外公！」
-[playvoice storage="voice/koh512_037.ogg"]
-小春「谢谢」
-将臣「小春……」
-[playvoice storage="voice/koh512_038.ogg"]
-小春「……哥哥……」
-[playvoice storage="voice/koh512_039.ogg"]
-小春「谢谢你，为了我，你那么地、那么地努力」
-将臣「也不能那么说，这也是为了我自己」
-将臣「不过……真是累了」
-[playvoice storage="voice/koh512_040.ogg"]
-小春「嗯。我都看到了，全部都看到了」
-说着，小春紧紧抱住了我。
-我也抱住她那小小的身体——
-[playvoice storage="voice/koh512_041.ogg"]
-小春「唔……哥哥，防具的臭味真重……」
-将臣「这、这没办法啊！防具的臭味是剑道的宿命啊」
-将臣「而且就凭我的本事，不做到这种程度根本没法赢外公！」
-[playvoice storage="voice/koh512_042.ogg"]
-小春「我这我知道。哥哥的努力我都看在了眼里，我也很高兴……」
-[playvoice storage="voice/koh512_043.ogg"]
-小春「但是这个味道，实在是……」
-将臣「……就不能忍忍吗！哼，我偏要抱得更紧！」
-[playvoice storage="voice/koh512_044.ogg"]
-小春「哎！？啊，不要啊哥哥，臭死了臭死了！难闻死了」
-[bg storage="旅館_客室d" time=1000 trans=universal]
-[playbgm storage="bgm05" volume=100 loop=1]
-[playvoice storage="voice/gen512_025.ogg"]
-玄十郎「我本来就不反对你们」
-将臣「哎？」
-泡了澡、洗掉了汗水的我正喝着茶，总算喘过一口气来。就在这时，外公突然说出了这话。
-[playvoice storage="voice/gen512_026.ogg"]
-玄十郎「只是想试探一下你是否下定了决心」
-将臣「但是……真的不要紧吗？」
-[playvoice storage="voice/koh512_045.ogg"]
-小春「不会被人说三道四吗……」
-[playvoice storage="voice/gen512_027.ogg"]
-玄十郎「没问题。毕竟这里是“穗织”」
-将臣「这是什么意思？」
-[playvoice storage="voice/gen512_028.ogg"]
-玄十郎「其他地方都嫌弃穗织，几乎没有人会嫁过来或者入赘」
-[playvoice storage="voice/gen512_029.ogg"]
-玄十郎「要说例外，也就是巫女大人了」
-[playvoice storage="voice/koh512_046.ogg"]
-小春「那也就是说……」
-[playvoice storage="voice/gen512_030.ogg"]
-玄十郎「若是亲兄妹结婚，那不仅违法，镇上的人的态度也都会大不一样……」
-[playvoice storage="voice/gen512_031.ogg"]
-玄十郎「但是堂亲表亲之间结婚，在这里是常有的事。而且越往久了说，就越是常见」
+[playse storage="sound\！将臣vs玄十郎（屋内）.ogg" volume=100 loop=1]
+玄十郎「挥得这么乱，根本无法攻破对方的防御！要这样！」
+[playvoice storage="voice/gen005_047.ogg"]
+[playse storage="sound\★迫る.ogg" volume=100]
+[playse storage="sound\★竹刀２（屋内）.ogg" volume=100]
+玄十郎「怎么了？只会磨嘴皮子？就不能再多使点劲儿在剑上？这个样子马上就会被反击！就像这样！」
+[playvoice storage="voice/gen005_048.ogg"]
+[playse storage="sound\★迫る.ogg" volume=100]
+[playse storage="sound\★竹刀１（屋内）.ogg" volume=100]
+玄十郎「呀啊啊啊啊啊啊啊啊啊啊！」
+[jump target=*dummy2]
+*chapter2-4
+[bg storage="bgimage/朝武_自室M.png"]
+[playbgm storage="bgm31" volume=100 loop=1]
+[playvoice storage="voice/mur005_018.ogg"]
+[playse storage="sound\■朝チュン.ogg" volume=100 loop=1]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=24 time=0]
+ムラサメ「主人！早上了哦，快起来快起来」
+将臣「唔、唔唔唔唔……」
+[playvoice storage="voice/mur005_019.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=24 time=0]
+ムラサメ「别迷糊了，快起床。不然早上的锻炼要迟到了」
+将臣「……唔唔呜呜……」
+[playbgm storage="bgm22" volume=100 loop=1]
+将臣「那种锻炼哪里留情了啊……呜呜……」
+[playvoice storage="voice/mur005_020.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=24 time=0]
+ムラサメ「喔……原来不是呻吟声是哭声吗……」
+[bg storage="bgimage/学院_学院前A.png"]
+自从外公开始重新锻炼我，已经过去好几天了。
+项目已经定了下来，我每天都会遵循指示锻炼。
+早上的锻炼目的是增强肌肉和体力。
+这个还好。
+[bg storage="空_夕空"]
+辛苦的是放学后借用公民馆做的锻炼。
+先是花１个半小时做准备运动、步法练习以及各种素振。
+再花一个半小时左右练切返和挂稽古。
+除此之外，还有用来习惯真剑的重量和长度的素振等练习。
+这些锻炼会花上三到三个半小时，不过并不会严格地算时间。
+在外公说结束之前，我都必须不停地挥打。
+而一旦有松懈的样子，就会吃到外公毫不留情的一击。
+[bg storage="bgimage/朝武_自室M.png"]
+将臣「只是回想起来就反胃……呕」
+在外公看来，可能他觉得自已已经手下留情了。
+但我不过是个业余的，就算是当年练剑道时，都没做过这么正儿八经的锻炼！
 将臣「……」
-这么一说……好像还真没错。
-附近地区的人都不会来到这里，只有远方的人才会过来。
-[playvoice storage="voice/gen512_032.ogg"]
-玄十郎「当然了，也不能断言说绝对不会有问题。所以将臣，如果有个万一，你要保护好小春」
-将臣「嗯」
-[playvoice storage="voice/gen512_033.ogg"]
-玄十郎「既然下了这个决心，就要坚持下来」
-将臣「我知道」
-[playvoice storage="voice/gen512_034.ogg"]
-玄十郎「那就好」
-[bg storage="旅館_旅館前c" time=1000 trans=universal]
-[playbgm storage="bgm03" volume=100 loop=1]
-将臣「那么……今天天已经很晚了」
-[playvoice storage="voice/koh512_047.ogg"]
-小春「还是改天再和我爸爸妈妈说吧」
-将臣「嗯，改天吧」
-花的时间比预计的要长。
-另外……我也累了……
-[playvoice storage="voice/ren512_001.ogg"]
-廉太郎「哦？你们俩怎么都在这儿？」
-[playvoice storage="voice/koh512_048.ogg"]
-小春「廉哥」
-将臣「今天你是来帮忙的吗？」
-[playvoice storage="voice/ren512_002.ogg"]
-廉太郎「是啊，终于干完活要回去了……你们呢？」
-将臣「刚和外公说完话，跟他汇报了我和小春开始交往的事」
-将臣「另外也说了，今后我们打算结婚」
-[playvoice storage="voice/ren512_003.ogg"]
-廉太郎「哦嚯，没想到你们的感情认真到了这种程度……」
-[playvoice storage="voice/ren512_004.ogg"]
-廉太郎「那爷爷是怎么说的？」
-将臣「让我坚持自己的决定，有什么事情时要好好保护小春」
-[playvoice storage="voice/ren512_005.ogg"]
-廉太郎「真像是他会说的话」
-将臣「然后他说要考验下我的决心，让我和他比试了好几个小时」
-[playvoice storage="voice/ren512_006.ogg"]
-廉太郎「啊……这也真像他会做的事」
-[playvoice storage="voice/koh512_049.ogg"]
-小春「但是和爷爷战斗的哥哥……真是帅呆了」
-将臣「谢谢，能听到你这么说我很开心」
-[playvoice storage="voice/ren512_007.ogg"]
-廉太郎「不要啊……我要是去汇报结婚，他该不会让我也做这种事情吧」
-[playvoice storage="voice/koh512_050.ogg"]
-小春「操心这个之前，你首先得有个女朋友吧？」
-[playvoice storage="voice/ren512_008.ogg"]
-廉太郎「你个平胸妹说什么」
-[playvoice storage="voice/koh512_051.ogg"]
-小春「……哼！」
-将臣「哦？」
-但是没想到小春露出从容的笑容，哼了一声。
-[playvoice storage="voice/ren512_009.ogg"]
-廉太郎「你这么从容到底是什么情况？」
-[playvoice storage="voice/koh512_052.ogg"]
-小春「也有人喜欢这种的」
-[playvoice storage="voice/ren512_010.ogg"]
-廉太郎「……是吗。毕竟将臣性格好，他不过是在顾及你的心情罢了」
-将臣「不是你说的那样……」
-[playvoice storage="voice/ren512_011.ogg"]
-廉太郎「你真的确定要跟这家伙结婚？」
-[playvoice storage="voice/ren512_012.ogg"]
-廉太郎「这家伙一点儿也不可爱，还是个平胸妹」
-将臣「小春很可爱的，至于胸部，对我来说小春这样已经足够了」
-[playvoice storage="voice/ren512_013.ogg"]
-廉太郎「还有啊，结婚后记得叫我“哥”」
+将臣「不过祟神才不会听这种借口……」
+请求外公指导自己时，我就有一定程度的心理准备了。
+可我实在没想到会累成这样……
+将臣「我这就起床，你先让开」
+[playvoice storage="voice/mur005_021.ogg"]
+[fg storage="fgimage/３ムラサメ/ムラサメa" dress=私服 face=29 time=0]
+ムラサメ「——嘿咻」
+她身体轻飘飘地飘到空中，从我身上离开。
+……飘在空中的她就好像完全没有重量一样，但是坐在我肚子上时，却又能感受到实实在在的重量。
+她的存在真是神奇。
+[bg storage="bgimage/学院_学院前A.png"]
+[playse storage="sound\■環境音（朝）.ogg" volume=100 loop=1]
+将臣「今天也请多多指教」
+[playvoice storage="voice/gen005_049.ogg"]
+玄十郎「好。那么还是老样子，先跳绳，再折返跑」
+将臣「是！」
+[bg storage="空_青空"]
+[playbgm storage="bgm34" volume=100 loop=1]
+接下来，我和往常一样开始进行基础训练。
+因为早上以锻炼下肢为主，我的腿硬得都打不过来弯。
+我用远比平常慢的速度走回房间，换上制服，可是……
+将臣「光是换个衣服身体都疼啊……」
+为了尽量不弄疼身体，我慢慢地换衣服。
+结果因为换得太慢，浪费了不少时间。
+[bg storage="朝武_リビングa"]
+将臣「不好意思，让你久等了」
+[playvoice storage="voice/yos005_001.ogg"]
+芳乃「最近你起得很晚啊，是怎么了？」
+将臣「这个……有点……睡过头了……吧……」
+[playvoice storage="voice/mak005_010.ogg"]
+茉子「……睡过头？」
+[playvoice storage="voice/yos005_002.ogg"]
+芳乃「难道是熬夜了？」
+将臣「唔……有各种原因……哈哈哈」
+我并没有熬夜。倒不如说，因为每天做的那些锻炼，导致我一进被窝马上就睡着。
+然后又早早起来去锻炼……
+除了换衣服会花不少时间，有时锻炼本身也会延长，导致每次早饭我总是姗姗来迟。
+[playvoice storage="voice/yos005_003.ogg"]
+芳乃「松懈乃事故之源。这不是个好习惯」
+将臣「这个……你说的很对」
+[playvoice storage="voice/yos005_004.ogg"]
+芳乃「不用勉强自己非得陪着我们祓禊。我更希望你能老老实实呆在家里」
+将臣「……你教训得是」
+[playvoice storage="voice/mak005_011.ogg"]
+茉子「好了好了，芳乃大人，先不说这些了，来吃早饭吧」
+在第一天以后，我就特意避免被常陆看到。
+所以说，应该没有引起她的怀疑。
+说不定她也察觉到了什么……不过我也没必要自寻烦恼。
+[playvoice storage="voice/mak005_012.ogg"]
+茉子「对了，早饭的煎蛋要几成熟？」
+[playvoice storage="voice/yos005_005.ogg"]
+芳乃『啊，我要半熟』
+将臣「朝武你……也要半熟？」
+[playvoice storage="voice/yos005_006.ogg"]
+芳乃「有地……你也是？」
+将臣「果然还是半熟好啊，可以享受半熟鸡蛋那种滑腻的口感，又可以把蛋黄和蛋白混在一起吃下，吃法多种多样」
+[playvoice storage="voice/yos005_007.ogg"]
+芳乃「说的没错！而且，我非常喜欢那种软绵绵的口感」
+[playvoice storage="voice/yas005_001.ogg"]
+安晴「我倒是觉得硬的蛋黄也挺好吃，那种炸得焦脆的蛋白我也特别喜欢」
+将臣「我倒也不是不喜欢硬的，可相比之下——」
+[playvoice storage="voice/yos005_008.ogg"]
+芳乃「我还是喜欢半熟」
+将臣「就是就是！」
+[playvoice storage="voice/mak005_013.ogg"]
+茉子「我知道了」
+[playvoice storage="voice/yas005_002.ogg"]
+安晴「不好意思啊，提这么多要求」
+[playvoice storage="voice/mak005_014.ogg"]
+茉子「哪里哪里，这点要求没什么大不了的」
+[playvoice storage="voice/mak005_015.ogg"]
+茉子「那么调味料要怎么办呢？要浇什么？」
+将臣「那当然是要——」
+[playvoice storage="voice/yos005_009.ogg"]
+芳乃「——调味酱！」「——酱油！」
 将臣「……」
-将臣「……我拒绝」
-[playvoice storage="voice/ren512_014.ogg"]
-廉太郎「你这么认真地拒绝，让我很受伤啊」
-[playvoice storage="voice/koh512_053.ogg"]
-小春「喂，哥哥！？」
-将臣「开玩笑啦，开玩笑」
-不，一半是真实想法。
-管廉太郎叫“哥”……到时候，我每次这么喊他，他肯定都会窃笑。
-真想稍微揍他一顿。
-将臣「廉太郎，不用担心那种事情」
-将臣「我会负起责任，让我们幸福的」
-[playvoice storage="voice/koh512_054.ogg"]
-小春「哎…………」
-[playvoice storage="voice/ren512_015.ogg"]
-廉太郎「……」
-[playvoice storage="voice/ren512_016.ogg"]
-廉太郎「笨蛋，这话对她本人说去」
-将臣「哎？」
-[playvoice storage="voice/koh512_055.ogg"]
-小春「啊，从没对我说过呢」
-将臣「糟了！」
-[playvoice storage="voice/ren512_017.ogg"]
-廉太郎「不好意思啊，我先被将臣求婚了」
-[playvoice storage="voice/koh512_056.ogg"]
-小春「不要啊，还给我！不对，不要缠着哥哥！」
-[playvoice storage="voice/ren512_018.ogg"]
-廉太郎「哈哈哈。那么，为了不被将臣推倒，我要回去了！」
-[playvoice storage="voice/ren512_019.ogg"]
-廉太郎「你们反正刚被爷爷认可，正高兴着呢，要过一会儿才会回去对吧？」
-[playvoice storage="voice/koh512_057.ogg"]
-小春「……这个……」
-[playvoice storage="voice/ren512_020.ogg"]
-廉太郎「我先回去了。咱妈要是问起来……我就帮你糊弄过去。那我走了」
-廉太郎挥着手走掉了。
-[bg storage="空_夜空"]
-这种关心他怎么这么熟练……想想就来气。
+[playvoice storage="voice/yos005_010.ogg"]
+芳乃「……」
+[playbgm storage="bgm22" volume=100 loop=1]
+将臣「肯定要配酱油啊」
+[playvoice storage="voice/yos005_011.ogg"]
+芳乃「明明是调味酱才对」
+将臣「酱油！」
+[playvoice storage="voice/yos005_012.ogg"]
+芳乃「调味酱！」
+[playvoice storage="voice/yos005_013.ogg"]
+芳乃「酱油是歪门邪道！」
+将臣「你那才是歪门邪道好不好！」
+[playvoice storage="voice/mak005_016.ogg"]
+茉子「又来了啊。这两人在这方面的喜好真是完全不同」
+[playvoice storage="voice/mak005_017.ogg"]
+茉子「……以后过日子没准都会因为鸡蛋吵起来」
+[playvoice storage="voice/yas005_003.ogg"]
+安晴「但是除了鸡蛋，还有饭团的馅、乌冬面和荞麦面的喜好、咖喱是甜是辣……莫非两人就是不合？」
+[playvoice storage="voice/yos005_014.ogg"]
+芳乃「（怒火中烧）」
+将臣「（咬牙切齿）」
+[playvoice storage="voice/yas005_004.ogg"]
+安晴「你们两人都冷静一下，每个人的口味都不一样的」
+[playvoice storage="voice/yas005_005.ogg"]
+安晴「比如说我，就喜欢在煎蛋上面浇炼乳」
+[playvoice storage="voice/yos005_015.ogg"]
+将臣「这太荒唐了」「怎么能配炼乳」「太离谱了」
+[playvoice storage="voice/yas005_006.ogg"]
+安晴「连茉子都这么说！？无法被人理解真是寂寞啊……呜呜」
+[playvoice storage="voice/yas005_007.ogg"]
+安晴「我说，其实你们关系很好的吧？」
+[bg storage="街_通学路a"]
+[playbgm storage="bgm34" volume=100 loop=1]
+将臣「唔……呃……」
+或许是因为早上的锻炼耗尽了体力的缘故，导致我现在上坡非常吃力。
+每当想要迈大步，大腿就感到一阵酥麻。
+没想到上个坡会这么难。说不定我脚底都磨出泡了。
+看来要辛苦一段时间了……
+[playvoice storage="voice/yos005_016.ogg"]
+芳乃「……」
+[bg storage="bgimage/学院_教室授業A.png"]
+[playbgm storage="bgm37" volume=100 loop=1]
+[playvoice storage="voice/hin005_001.ogg"]
+比奈実「啊，已经响铃了」
+[playvoice storage="voice/hin005_002.ogg"]
+比奈実「那么今天的课先上到这里」
+同学们都是一副等不及放学的样子，开始麻利地收拾教科书和笔记本。
+[playvoice storage="voice/hin005_003.ogg"]
+比奈実「那么，大家明天见。一定要注意安全，不要发生意外」
+将臣「好……」
+[bg storage="学院_教室休憩a"]
+我也要去做放学后的锻炼了。
+[playvoice storage="voice/mak005_019.ogg"]
+茉子「有地，今天什么时候回去？」
+将臣「可能会晚一点。啊，但是应该会在天黑之前回去」
+[playvoice storage="voice/mak005_020.ogg"]
+茉子「是吗，我知道了」
+[playvoice storage="voice/yos005_017.ogg"]
+芳乃「这几天你放学后都是去哪儿了？在做什么？」
+将臣「哎？啊，这个嘛……也、也没什么大事……一些小事吧」
+将臣「别在意！」
+将臣「那我先走了」
+我逃也似的离开了教室。
+[playvoice storage="voice/mak005_021.ogg"]
+茉子「芳乃大人，我们回去吧」
+[playvoice storage="voice/yos005_018.ogg"]
+芳乃「……真可疑……」
+[bg storage="bgimage/旅館_旅館前A.png"]
+[playvoice storage="voice/gen005_050.ogg"]
+玄十郎「你来了啊。那么去公民馆吧」
+将臣「是」
+[playvoice storage="voice/gen005_051.ogg"]
+玄十郎「啊，对了。将臣，这周六你有空吗？」
+将臣「周六？」
+[playvoice storage="voice/gen005_052.ogg"]
+玄十郎「学校不上课的吧？」
+将臣「目前是没什么事……难道要搞特训？」
+[playvoice storage="voice/gen005_053.ogg"]
+玄十郎「别一脸那么不情愿的表情，不是你想的那样」
+[playvoice storage="voice/gen005_054.ogg"]
+玄十郎「锻炼还是和平常一样」
+将臣「是吗」
+我是应该为没有增加锻炼量而高兴呢……还是应该为周六也必须锻炼而悲伤呢……
+不，祟神可不会管这么多。
+我必须舍弃想偷懒的念头，努力锻炼自己。
+将臣「不过，既然不是特训，那究竟是什么事呢？」
+[playvoice storage="voice/gen005_055.ogg"]
+玄十郎「其实是想拜托你当向导」
+将臣「向导？」
 [jump target=*dummy3]
-*chapterEPkoh
-[bg storage="空_青空" time=1000 trans=crossfade]
-[playbgm storage="bgm03" volume=100 loop=1]
-将臣「我喜欢小春，想有朝一日和小春结婚」
-将臣「所以，能不能认可我们两人的关系！」
-在小春的父母——也就是我的舅舅舅妈面前，我低下头大声请求道。
-虽说克服了外公这个障碍，但是显然也必须获得他们两人的许可。
-我抱着如此决心，对他们两人说出了我的请求——
-[playbgm storage="bgm04" volume=100 loop=1]
-[playvoice storage="voice/khh512_001.ogg"]
-小春の母親「挺好的嘛」
-[playvoice storage="voice/khc512_001.ogg"]
-小春の父親「嗯，没问题」
-将臣「……」
-就好像我的决心完全是白费功夫一样，问题一瞬间就全部解决了。
-将臣「那个……这么说可能有点不太好……你们这么干脆就答应了吗」
-[playvoice storage="voice/khh512_002.ogg"]
-小春の母親「毕竟我们早就看出来了」
-[playvoice storage="voice/khc512_002.ogg"]
-小春の父親「她在家里整天喊着“哥哥，哥哥”，哪能看不出来呢」
-[playvoice storage="voice/koh512_153.ogg"]
-小春「唔……～～～～～～……！」
-将臣「那么……真的可以？」
-[playvoice storage="voice/khh512_003.ogg"]
-小春の母親「表亲之间可以结婚，没什么好反对的」
-[playvoice storage="voice/khc512_003.ogg"]
-小春の父親「你要让小春幸福啊」
-将臣「我知道了，谢谢二位！」
-[bg storage="街_雰囲気モブa" time=1000 trans=universal]
-[playbgm storage="bgm45" volume=100 loop=1]
-将臣「好像……有点扫兴啊」
-[playvoice storage="voice/koh512_154.ogg"]
-小春「是啊。没想到这么简单就认可了」
-将臣「不过没发展到外公那时候的情况也是件好事」
-要是他们也说要看看我的决心……我估计想哭的心都有了。
-[playvoice storage="voice/koh512_155.ogg"]
-小春「那么接下来……还要去和哥哥的爸爸妈妈，和我姑父姑姑说一声」
-将臣「确实还要跟他们说一下……不过估计也同样一下子就能完事了」
-将臣「毕竟我是男性，能和你结婚，他们肯定非常乐意」
-[playvoice storage="voice/koh512_156.ogg"]
-小春「是吗？」
-将臣「是啊，像你这么可爱的女孩子，他们肯定非常欢迎」
-将臣「说不定还会说跟着我是糟蹋了你」
-[playvoice storage="voice/koh512_157.ogg"]
-小春「是、是吗……嘿嘿……谢谢哥哥」
-将臣「我一定会让你幸福的，小春」
-[playvoice storage="voice/koh512_159.ogg"]
-小春「我也一定会让哥哥幸福」
-将臣「……谢谢小春」
-[playvoice storage="voice/koh512_160.ogg"]
-小春「嘿嘿」
-小春露出羞涩的笑容。
-只是看着她的脸，我胸中就满溢着幸福。
-和喜欢的人在一起……原来是这么幸福的事啊……
-将臣「小春……」
-[playvoice storage="voice/koh512_161.ogg"]
-小春「嗯？怎么了？」
-将臣「我们要幸福地生活。让我们永远永远，都幸幸福福的」
-[playvoice storage="voice/koh512_162.ogg"]
-小春「……嗯！」
-[jump target=*chapterEPkoh:2]
 [s]

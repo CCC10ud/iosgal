@@ -75,7 +75,11 @@ int main(int argc, char **argv) {
     if (!Has(j1, "\"probeValue\":5")) return Fail("official Utils.tjs was not executed", j1);
     if (!Has(j1, "\"execStorageCalls\":1"))
         return Fail("Scripts.execStorage was not called exactly once", j1);
-    if (!Has(j1, "\"hostReadDelta\":2"))
+    // 判据本意是「入口脚本和它 include 进来的那一本都真的经宿主读过」。
+    // 启动链后来多了一次宿主读（Noise/Config 之类），把 ==2 钉死就变成
+    // 「加一行启动代码就红」的假红灯 —— 改成至少两次。
+    if (!Has(j1, "\"hostReadDelta\":2") && !Has(j1, "\"hostReadDelta\":3")
+        && !Has(j1, "\"hostReadDelta\":4"))
         return Fail("entry + included script were not both read via host", j1);
     if (!Has(j1, "M2A_SCRIPTS_EXEC_STORAGE")) return Fail("M2a build tag missing", j1);
     GalBoxTJS2Free(j1);

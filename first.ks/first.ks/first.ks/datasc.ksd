@@ -2,6 +2,7 @@
  "bookMarkNames" => (const) [
  ],
  "ch2ndNonStopToPageBreak" => 0,
+ "count" => null,
  "lastSaveDataNameGlobal" => "",
  "chDefaultFace" => "ＭＳ Ｐ明朝",
  "chDefaultAntialiased" => 1,
