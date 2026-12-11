@@ -3832,7 +3832,10 @@ class KAGParser
 			if(r != 1) { _titleUiErr = "load:" + nm + "=" + r; }
 			ly._syncVisual();
 			try { Debug.message("[titleui] " + nm + " gid=" + ly._gid + " r=" + r + " vis=" + (ly.visible?1:0) + " op=" + ly.opacity + " w=" + ly.width + " h=" + ly.height); } catch(eD3) {}
-			_titleUiRects[idx] = %[n:nm, l:e.l, t:e.t, w:e.w, h:e.h, gid:ly._gid, b:e.b];
+			// ⚠️ 不能用 PSB 的层序号当下标：TJS2 数组**越界赋值会静默丢弃**，
+			// 于是只有前 8 个（序号 0..7）进了表，@extra/@after/@bg 全丢，
+			// 清屏后就再也补不回来。用连续自增下标。
+			_titleUiRects[_titleUiCount] = %[n:nm, l:e.l, t:e.t, w:e.w, h:e.h, gid:ly._gid, b:e.b];
 			_titleUiNames[nm] = ly;
 			_titleUiCount++;
 			return 1;
@@ -3871,12 +3874,13 @@ class KAGParser
 						_titleUiReload = rr;
 						ly._syncVisual();
 						ok++;
-					} catch(eR) {}
+					} catch(eR) { _titleUiErr = "reshow:" + r.n + ":" + eR.message; }
 				}
+				else _titleUiErr = "reshow-nameless:" + r.n;
 			}
 			i = i + 1;
 		}
-		try { Debug.message("[titleui] reshow ok=" + ok + " reload=" + _titleUiReload); } catch(eD4) {}
+		try { Debug.message("[titleui] reshow ok=" + ok + " reload=" + _titleUiReload + " err=" + _titleUiErr); } catch(eD4) {}
 		return ok;
 	}
 
@@ -3891,14 +3895,30 @@ class KAGParser
 			if(n === void || n <= 0) { _titleUiErr = "empty"; return 0; }
 			var ow = (__lateCtx !== void) ? __lateCtx.owner : this.owner;
 			var base = ow.fore.base;
-			var i = 0;
-			while(i < n)
+			// PSB 的 layers[0] 是**最上面**那层（@trial），@bg 在 32 —— 也就是
+			// 数组顺序是「从前到后」。宿主按建层先后决定叠放次序，所以要倒着建：
+			// 先 @bg，最后 @trial/@logo，否则整张背景图会把菜单全盖住。
+			// 同名层在 PSB 里出现两次：0~7 是「7 按钮版」（rm_clear），
+			// 8~31 是「8 按钮版」（rm_noclear，多了 @extra/@after，行距 91）。
+			// 两套同时画会叠在一起（实测「后日谈/系统设置」糊成一团）。
+			// 规则：同名只保留**后出现**的那一个 —— 后出现的就是带完整状态组
+			// 的那一套。
+			var lastIdx = %[];
+			var k = 0;
+			while(k < n)
+			{
+				lastIdx["" + ls[k].n] = k;
+				k = k + 1;
+			}
+			var i = n - 1;
+			while(i >= 0)
 			{
 				var e = ls[i];
 				var nm = "" + e.n;
-				if(e.v == 1 && e.b >= 0 && __titleUiPick(nm) == 1)
+				try { Debug.message("[tui] i=" + i + " nm=" + nm + " last=" + lastIdx[nm] + " v=" + e.v + " b=" + e.b + " pick=" + __titleUiPick(nm)); } catch(eT5) {}
+				if(lastIdx[nm] == i && e.v == 1 && e.b >= 0 && __titleUiPick(nm) == 1)
 					__titleUiAdd(ow.fore, base, e, nm, i);
-				i = i + 1;
+				i = i - 1;
 			}
 			_titleUiBuilt = 1;
 			try { Debug.message("[titleui] built=" + _titleUiCount + " err=" + _titleUiErr); } catch(eD) {}

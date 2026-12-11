@@ -2879,6 +2879,7 @@ struct PsbUiLayer {
     std::string name;
     int left = 0, top = 0, w = 0, h = 0, visible = 0, layerType = 0;
     long long layerId = -1;
+    long long sameImage = -1;   // 共享像素：指到另一个 layer_id 的 .tlg
     long long block = -1;
 };
 
@@ -3077,12 +3078,20 @@ static bool ParsePimgUi(const std::vector<unsigned char> &b,
         u.visible = (int)PsbInt(L, "visible", 0);
         u.layerType = (int)PsbInt(L, "layer_type", 0);
         u.layerId = PsbInt(L, "layer_id", -1);
-        if (u.layerId >= 0) {
+        u.sameImage = PsbInt(L, "same_image", -1);
+        // 像素两条路：自己的 `<layer_id>.tlg`，或者共享的 `<same_image>.tlg`。
+        // 8 按钮版的 :defo 层都只有 same_image（实测 @newgame:defo y=328 的
+        // layer_id=2293 无资源，same_image=2437 → 资源 6），不解析这条就
+        // 只有 over/on 有图、默认态全空。
+        auto lookup = [&](long long id) -> long long {
+            if (id < 0) return -1;
             char key[32];
-            std::snprintf(key, sizeof(key), "%lld.tlg", u.layerId);
+            std::snprintf(key, sizeof(key), "%lld.tlg", id);
             const PsbNode *res = PsbFind(root, key);
-            if (res && res->kind == 6) u.block = res->res;
-        }
+            return (res && res->kind == 6) ? res->res : -1;
+        };
+        u.block = lookup(u.layerId);
+        if (u.block < 0) u.block = lookup(u.sameImage);
         out->push_back(u);
     }
     return true;
