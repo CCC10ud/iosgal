@@ -184,6 +184,7 @@ class Layer
 	// 用「按同一 storage 再解一次」等价实现）。
 	var __imageStorage = "";
 	// M3e：真图像记账（loadImages 现在真的解码并 setImageSize）
+	var __gbLiLog = 0;
 	var __imageLoads = 0;
 	var __imageFails = 0;
 	var __imageErr = "";
@@ -582,6 +583,7 @@ class Layer
 				try { kag.mainConductor.__imgFails++; kag.mainConductor.__imgErrTxt = st; } catch(eIF) {}
 			}
 		}
+		try { if(__gbLiLog < 40) { __gbLiLog++; Debug.message("[li] st="+st+" w="+imageWidth+" h="+imageHeight+" f="+__imageFails+" gid="+_gid); } } catch(eLg) {}
 		return;
 		// M2E51_END
 		return -1;

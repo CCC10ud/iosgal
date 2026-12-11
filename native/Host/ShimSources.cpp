@@ -314,6 +314,7 @@ class Layer
 	// 用「按同一 storage 再解一次」等价实现）。
 	var __imageStorage = "";
 	// M3e：真图像记账（loadImages 现在真的解码并 setImageSize）
+	var __gbLiLog = 0;
 	var __imageLoads = 0;
 	var __imageFails = 0;
 	var __imageErr = "";
@@ -712,6 +713,7 @@ class Layer
 				try { kag.mainConductor.__imgFails++; kag.mainConductor.__imgErrTxt = st; } catch(eIF) {}
 			}
 		}
+		try { if(__gbLiLog < 40) { __gbLiLog++; Debug.message("[li] st="+st+" w="+imageWidth+" h="+imageHeight+" f="+__imageFails+" gid="+_gid); } } catch(eLg) {}
 		return;
 		// M2E51_END
 		return -1;
@@ -3643,11 +3645,46 @@ class KAGParser
 	}
 	// M2E63_END
 
+	// M251：`[bg]` 从「只记账」改成**真出图**。
+	//
+	// 在此之前 __compatTagBg 只把 storage 记进 __galboxTags，一张图都不画：
+	// 标题页的 `[title_bg file="title_bg.png" show]`（envinit.tjs 里的
+	// event 类，展开成 bg 命令，storage 已被 _getImageName 解析成
+	// image/sys/title_bg_cn.png）走到的就是这里，于是层建出来了、尺寸对，
+	// 但 40 个有尺寸的层里**没有一个挂图**，picturedLayers=0。
+	//
+	// 真出图的做法沿用包内自己的 API：getLayerFromElm(elm) 拿到目标层，
+	// 再 Layer.loadImages(storage) —— 和 KAGLayer 里 [image] 的落地路径一致。
+	var __bgDrawn = 0;
+	var __bgNoLayer = 0;
+	var __bgErr = "";
+	var __bgLast = "";
+
 	function __compatTagBg(elm)
 	{
 		var st = (elm.storage === void) ? "" : elm.storage;
 		try { kag.mainConductor.__bgStorage = st; } catch(e) {}
 		try { global.__galboxTags["bg"] = st; } catch(e) {}
+		try
+		{
+			if(st != "")
+			{
+				var ly = void;
+				try { ly = this.owner.getLayerFromElm(elm); } catch(eL) { ly = void; }
+				if(ly === void) { __bgNoLayer++; try { if(__bgNoLayer < 10) Debug.message("[bg] no-layer st="+st+" page="+(elm.page===void?"":""+elm.page)+" layer="+(elm.layer===void?"":""+elm.layer)); } catch(eD) {} }
+				else
+				{
+					try { ly.loadImages(st); } catch(eI) { __bgErr = "" + eI.message; }
+					try { if(__bgDrawn < 10) Debug.message("[bg] draw st="+st+" gid="+ly._gid+" w="+ly.width+" h="+ly.height+" err="+__bgErr); } catch(eD2) {}
+					try { ly.visible = true; } catch(eV1) {}
+					try { ly.opacity = 255; } catch(eV2) {}
+					try { ly._syncVisual(); } catch(eS) {}
+					__bgDrawn++;
+					__bgLast = st;
+				}
+			}
+		}
+		catch(eB) { __bgErr = "" + eB.message; }
 		return 0;
 	}
 

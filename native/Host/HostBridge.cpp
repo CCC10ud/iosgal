@@ -439,6 +439,8 @@ std::string gLastImageFailReason;
 // 就等于「文件真在包里、真被解码了」，而不是「碰巧名字对上了」。
 std::string gScriptTrace;
 unsigned gScriptsRead = 0;
+// M252：以编译字节码（TJS2100）方式成功加载的脚本数。
+unsigned gByteCodeScripts = 0;
 // M2e-59：Storages.readText 调用次数（GalBox 扩展方法，给 TJS 侧 KAGParser
 // 骨架读 scenario 全文用）。与 scriptsRead 分开：读文本不执行脚本。
 unsigned gReadTextCalls = 0;
@@ -466,6 +468,7 @@ void ResetDiagnostics() {
     gScriptTrace.clear();
     gKagDiag.clear();
     gScriptsRead = 0;
+    gByteCodeScripts = 0;
     gReadTextCalls = 0;
     gShimStatus.clear();
 }
@@ -1050,6 +1053,54 @@ public:
             // 入口也试一次：UILoader 建好 uibase 之后的下一次脚本加载就能用上
             // 替身 names（成功路径里那次是补漏）。
             MaybePatchUiBase();
+
+            // M252：真包 system/*.tjs 绝大多数是 **TJS2 编译字节码**（文件头
+            // "TJS2100\\0"）。此前这里一律当文本来读再 ExecScript，于是 142 次
+            // KAGLoadScript 全部 "Syntax error"/"Invalid character '\\x01'"，
+            // 整个 UI 层系统（KAGLayer/ButtonLayer/MessageLayer/uiload 页）都没
+            // 能被加载 —— 这才是标题页「层建出来、一张图没有、picturedLayers=0」
+            // 的总根因，不是图片加载器的问题。
+            // 先按二进制嗅探文件头，命中就交给 tTJS::LoadByteCode。
+            if (gActiveEngine) {
+                tTJSBinaryStream *bs = TJS::TJSCreateBinaryStreamForRead(name, ttstr());
+                if (bs) {
+                    bool isBc = false;
+                    try {
+                        tjs_uint64 blen = bs->GetSize();
+                        if (blen >= 8) {
+                            tjs_uint8 hdr[8] = {0,0,0,0,0,0,0,0};
+                            bs->Read(hdr, 8);
+                            isBc = (hdr[0]=='T' && hdr[1]=='J' && hdr[2]=='S' && hdr[3]=='2' &&
+                                    hdr[4]=='1' && hdr[5]=='0' && hdr[6]=='0' && hdr[7]==0);
+                        }
+                    } catch (...) { isBc = false; }
+                    if (isBc) {
+                        try {
+                            bs->Seek(0, TJS_BS_SEEK_SET);
+                            gActiveEngine->LoadByteCode(bs, result, NULL, name.c_str());
+                            ++gExecStorageCalls;
+                            if (!gScriptTrace.empty()) gScriptTrace += ",";
+                            gScriptTrace += nameU8;
+                            ++gScriptsRead;
+                            gByteCodeScripts++;
+                            if (std::getenv("GALBOX_TRACE_EXEC"))
+                                std::fprintf(stderr, "[exec-bc] %s\n", nameU8.c_str());
+                            delete bs;
+                            return TJS_S_OK;
+                        } catch (const TJS::eTJSScriptException &e) {
+                            gLastScriptError = "bytecode: " + WideToUtf8(e.GetMessage().c_str());
+                            CaptureCurrentException();
+                        } catch (const TJS::eTJSScriptError &e) {
+                            gLastScriptError = "bytecode: " + WideToUtf8(e.GetMessage().c_str());
+                            CaptureCurrentException();
+                        } catch (...) {
+                            gLastScriptError = "bytecode load failed for " + nameU8;
+                            CaptureCurrentException();
+                        }
+                    }
+                    delete bs;
+                }
+            }
 
             iTJSTextReadStream *stream = TJSCreateTextStreamForRead(name, mode);
             if (!stream) {
