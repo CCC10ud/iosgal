@@ -5406,6 +5406,15 @@ extern "C" void GalBoxTJS2Uninstall(void) {
     gScnSegEnds = 0;
 }
 
+// M250：快照里的数值必须是 JSON 合法数字。真包的图层布局表达式会产生
+// NaN（面板层 left 算出 -nan），iostream 原样打印成 `-nan`，平台侧
+// JSONDecoder 直接整份失败 —— 自验渲染也就拿不到任何一帧。这里统一兜底。
+static inline double GbJsonNum(double v) {
+    if (v != v) return 0.0;                       // NaN
+    if (v > 1.0e12 || v < -1.0e12) return 0.0;    // inf / 溢出
+    return v;
+}
+
 extern "C" char *GalBoxTJS2VisualSnapshot(void) {
     std::vector<const VisualLayer *> list;
     list.reserve(gVisual.layers.size());
@@ -5472,8 +5481,8 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
         const VisualLayer &L = *list[i];
         if (i) js << ",";
         js << "{\"id\":" << L.id << ",\"parent\":" << L.parent
-           << ",\"left\":" << L.left << ",\"top\":" << L.top
-           << ",\"width\":" << L.width << ",\"height\":" << L.height
+           << ",\"left\":" << GbJsonNum(L.left) << ",\"top\":" << GbJsonNum(L.top)
+           << ",\"width\":" << GbJsonNum(L.width) << ",\"height\":" << GbJsonNum(L.height)
            << ",\"opacity\":" << L.opacity
            << ",\"visible\":" << (L.visible ? "true" : "false")
            << ",\"seq\":" << L.seq;
@@ -5514,14 +5523,14 @@ extern "C" char *GalBoxTJS2VisualSnapshot(void) {
             const VisualOp &op = L.ops[k];
             if (k) js << ",";
             if (op.kind == 1) {
-                js << "{\"kind\":\"drawText\",\"x\":" << op.x << ",\"y\":" << op.y;
+                js << "{\"kind\":\"drawText\",\"x\":" << GbJsonNum(op.x) << ",\"y\":" << GbJsonNum(op.y);
                 // 只在真给了字号时才发 —— m1v 的 5 参直调保持原来的字段顺序。
                 if (op.size > 0) js << ",\"size\":" << op.size;
                 js << ",\"color\":" << op.color
                    << ",\"text\":\"" << JsonEscape(op.text) << "\"}";
             } else {
-                js << "{\"kind\":\"fillRect\",\"x\":" << op.x << ",\"y\":" << op.y
-                   << ",\"w\":" << op.w << ",\"h\":" << op.h
+                js << "{\"kind\":\"fillRect\",\"x\":" << GbJsonNum(op.x) << ",\"y\":" << GbJsonNum(op.y)
+                   << ",\"w\":" << GbJsonNum(op.w) << ",\"h\":" << GbJsonNum(op.h)
                    << ",\"color\":" << op.color << ",\"opacity\":" << op.opacity << "}";
             }
         }

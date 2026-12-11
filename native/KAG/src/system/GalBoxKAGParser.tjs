@@ -1533,6 +1533,17 @@ class KAGParser
 	// （MainWindow.tjs:398 传的是同一个 tagHandlers），所以只装一次即可；
 	// __compatInstalled 做幂等。
 	var __compatInstalled = 0;
+	// M248：`kag.EMPTY` —— KAG 的「空标签字典」哨兵。
+	//
+	// 真包 KAGEnvironment.tjs 的 outputEnvTags 结尾是
+	//     this._endTrans(taglist, this.EMPTY)
+	// 而 `_endTrans` 第一句就是 `arg.taglist`。我们的 kag 缺 EMPTY（MainWindow
+	// 的成员整批缺失），gpd 取出来是 void，随后 `void.taglist` 在
+	// `_endTrans` 里炸成 `Cannot convert the variable type ((int)13 to Object)`
+	// —— 每一次 [endtrans] / [systrans] 都断，标题画面的淡入永远结束不了，
+	// 屏幕就一直停在 beginTrans 铺的白幕上（自验帧 fill=1 / imgs=0）。
+	// 补一个空字典当哨兵：_endTrans 会看到「没有待处理的标签」，正常收尾。
+	try { kag.EMPTY = %[]; } catch(eE0) {}
 	// M126 诊断：解析层到底有没有产出过 image 标签（不看 handler，只看解析）。
 	// KAG3 官方 demo 整包跑「有字没图」时，用它分辨「解析层没产出」还是
 	// 「产出了但没派发/没解码」——以前只能靠猜。
@@ -3440,6 +3451,13 @@ class KAGParser
 			// 「选择项文字样式 / 历史窗样式 / 消息窗样式」记进配置，先按
 			// 状态标签接住，让流程能走到 *title_start 去看 UI 到底出不出。
 			"selopt", "historyopt", "meswinopt",
+			// M249：转场三件套先当 no-op。
+			// 真包 [begintrans] 会铺一层满屏白幕，等 [endtrans]/[systrans] 收；
+			// 而 _endTrans 内部（KAGEnvironment.tjs:doCommand）在本次实测里
+			// 必然抛 `Cannot convert ((int)13 to Object)`，于是白幕永远不撤，
+			// 标题图被盖死（自验帧 fill=1 / imgs=0）。
+			// 转场是纯视觉效果，这里直接跳过：图层照旧加载，画面就是终态。
+			"begintrans", "endtrans", "systrans",
 			// M244：addSysScript（KAGEX 系统跳转表注册）
 			"addSysScript",
 			// 真包 .scn 段里大量出现、官方核心表里没有的「时序/动画」标签。
