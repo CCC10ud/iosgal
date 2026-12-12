@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# make_evidence.sh — 把一次 reverify 的产物打成「复验方解压就能跑」的证据包
+#
+#   bash tools/reverify.sh quick        # 先拍帧（约 3–5 分钟）
+#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m292.zip
+#
+# 包内结构（自包含，不需要 clang、不需要 Pillow、不需要游戏包）：
+#   frames/         六屏那套 71 帧 JSON
+#   modal_frames/   面板多帧 86 帧 JSON（模态判据用）
+#   idle_frames/    只点一次「新游戏」的 21 帧（无点击冻结判据用）
+#   png/            六屏渲染图
+#   frames.tsv / audio_cues.tsv / boot.json / taps.log
+#   tools/          check_frames.py + selftest_check_frames.py
+#   SHA256SUMS      包内每个文件的 sha256（`sha256sum -c SHA256SUMS` 可验）
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+SRC="${SRC:-/tmp/galbox-reverify}"
+OUT="${OUT:-/tmp/ev-m292}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-m292.zip}"
+
+[ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
+
+rm -rf "$OUT"; mkdir -p "$OUT"
+cp -r "$SRC/frames"        "$OUT/frames"
+cp -r "$SRC/modal/frames"  "$OUT/modal_frames"
+[ -d "$SRC/idle/frames" ] && cp -r "$SRC/idle/frames" "$OUT/idle_frames"
+# 只带六屏那 6 张图（71 张全带会让包从 13 MB 涨到 70 MB）
+mkdir -p "$OUT/png"
+for n in 002 030 041 053 059 065; do
+  [ -f "$SRC/png/f$n.png" ] && cp "$SRC/png/f$n.png" "$OUT/png/"
+done
+for f in frames.tsv audio_cues.tsv boot.json taps.log; do
+  [ -f "$SRC/$f" ] && cp "$SRC/$f" "$OUT/$f"
+done
+[ -f "$SRC/modal/taps.log" ] && cp "$SRC/modal/taps.log" "$OUT/modal_taps.log"
+mkdir -p "$OUT/tools"
+cp tools/check_frames.py tools/selftest_check_frames.py "$OUT/tools/"
+
+cat > "$OUT/README.txt" <<'TXT'
+GalBox 原生 · 证据包（M292）
+
+判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
+
+  unzip galbox-evidence-m292.zip && cd bundle
+  sha256sum -c SHA256SUMS
+  python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames --taps taps.log
+
+期望：78 PASS / 0 FAIL。
+反向（证明判据不是走过场，会把坏数据判红）：
+
+  python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames --taps taps.log
+
+期望：9 PASS / 0 FAIL（1 条正向 + 8 条反例）。
+
+三个帧集的来源见 docs/PROJECT.md 6.1 / 附录 G；taps.log 只记「真的点过」的帧。
+TXT
+
+# 目录名统一成 bundle/，解压后 `cd bundle`
+python3 - "$OUT" <<'PY'
+import os, sys, hashlib
+out = sys.argv[1]
+lines = []
+for root, dirs, files in os.walk(out):
+    dirs.sort()
+    for fn in sorted(files):
+        if fn == "SHA256SUMS":
+            continue
+        p = os.path.join(root, fn)
+        rel = os.path.relpath(p, out)
+        h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+        lines.append(f"{h}  {rel}")
+open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+print(f"{len(lines)} 个文件写入 SHA256SUMS")
+PY
+
+STAGE="$(dirname "$OUT")/stage-$$"
+rm -rf "$STAGE"; mkdir -p "$STAGE"; cp -r "$OUT" "$STAGE/bundle"
+rm -f "$ZIP"
+(cd "$STAGE" && zip -qr "$ZIP" bundle)
+rm -rf "$STAGE"
+echo "OK: $ZIP"
+ls -l "$ZIP"
+sha256sum "$ZIP"

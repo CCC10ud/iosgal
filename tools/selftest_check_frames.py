@@ -4,7 +4,8 @@
 正向全绿不能证明判据有效；必须证明「把数据改坏，它真的会红」。
 
 用法：
-    python3 tools/selftest_check_frames.py <frames 目录> [--modal <多帧目录>]
+    python3 tools/selftest_check_frames.py <frames 目录> \
+        [--modal <多帧目录>] [--idle <无点击连拍目录>] [--taps <taps.log>]
 
 每条反例都在临时副本上做，不动原包。输出 PASS / FAIL，退出码 0 表示
 「该红的都红了、该绿的还是绿」。
@@ -45,13 +46,23 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("frames")
     ap.add_argument("--modal", default="")
+    ap.add_argument("--idle", default="")
+    ap.add_argument("--taps", default="")
     args = ap.parse_args()
     modal = args.modal or args.frames
 
+    base = [args.frames]
+    if args.modal:
+        base += ["--modal", modal]
+    if args.idle:
+        base += ["--idle", args.idle]
+    if args.taps:
+        base += ["--taps", args.taps]
+
     cases = []
 
-    def case(name, mutate, expect):
-        cases.append((name, mutate, expect))
+    def case(name, mutate, expect, taps_mutate=None):
+        cases.append((name, mutate, expect, taps_mutate))
 
     def m_slot3(tmp):
         p = os.path.join(tmp, "f053.json")
@@ -86,7 +97,7 @@ def main():
 
     def m_dialog(tmp):
         # 面板开着的那一帧，把屏上对白改掉（字段不动）——最刁的一种造假
-        for n in list(range(38, 48)) + list(range(50, 60)) + list(range(60, 72)):
+        for n in list(range(38, 48)) + list(range(50, 72)):
             p = os.path.join(tmp, f"f{n:03d}.json")
             if not os.path.exists(p):
                 continue
@@ -99,30 +110,86 @@ def main():
                         return
         raise SystemExit("找不到带对白的面板帧，反例构造失败")
 
+    def m_idle(tmp):
+        # 无点击连拍里，把中间一帧的对白行号偷偷推一句（P1 复发的最典型形态）
+        p = os.path.join(tmp, "f010.json")
+        if not os.path.exists(p):
+            raise SystemExit("idle 帧集里没有 f010")
+        d = load(p)
+        d["dialogLines"] = int(d.get("dialogLines") or 0) + 2
+        dump(d, p)
+
+    def m_stray(tmp):
+        # 主集里挑一个**没点过**的帧，把剧情偷偷往前推（「不点也动」）
+        for n in (1, 2):
+            p = os.path.join(tmp, f"f{n:03d}.json")
+            if os.path.exists(p):
+                d = load(p)
+                d["dialogLines"] = 40
+                dump(d, p)
+                return
+        raise SystemExit("主集里没有 f001/f002")
+
+    def taps_drop_one(path):
+        # 把「点过第 20 帧」这条记录删掉：帧数据没动，但点击与推进对不上了
+        if not path or not os.path.exists(path):
+            raise SystemExit("没有 taps.log，反例构造失败")
+        out, dropped = [], False
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if not dropped and line.strip() == "== tap 20 ==":
+                    dropped = True
+                    continue
+                out.append(line)
+        if not dropped:
+            raise SystemExit("taps.log 里没有 tap 20，反例构造失败")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.writelines(out)
+
     case("删「槽 3（空）」一行", m_slot3, "槽 1 / 2 / 3")
     case("删 4 行历史对白", m_hist, "历史对白行")
     case("删「设置」标题行", m_set, "设置三行")
     case("删菜单「存档」一行", m_menu, "菜单十行")
     case("改写面板期屏上对白", m_dialog, "屏上对白行未被改写")
+    if args.idle:
+        case("无点击连拍里偷推一句", m_idle, "无点击期间对白行号一字未动")
+    if args.taps:
+        case("没点过的帧偷推剧情", m_stray, "没点就动了")
+        case("删掉一条点击记录", lambda tmp: None, "没点就动了", taps_drop_one)
 
-    code0, out0 = run([args.frames] + (["--modal", modal] if args.modal else []))
+    code0, out0 = run(base)
     ok_all = code0 == 0 and "0 FAIL" in out0
     print(("PASS" if ok_all else "FAIL") + "  正向：原包应全绿")
     P, F = (1, 0) if ok_all else (0, 1)
 
-    for name, mutate, expect in cases:
+    for name, mutate, expect, taps_mutate in cases:
         tmp = tempfile.mkdtemp(prefix="gbneg-")
         try:
             dst = os.path.join(tmp, "frames")
             shutil.copytree(args.frames, dst)
             mutate(dst)
-            if os.path.abspath(modal) == os.path.abspath(args.frames):
-                mdir = dst
-            else:
-                mdir = os.path.join(tmp, "modal")
-                shutil.copytree(modal, mdir)
-                mutate(mdir)
-            code, out = run([dst] + (["--modal", mdir] if args.modal else []))
+            extra = []
+            if args.modal:
+                if os.path.abspath(modal) == os.path.abspath(args.frames):
+                    extra += ["--modal", dst]
+                else:
+                    mdir = os.path.join(tmp, "modal")
+                    shutil.copytree(modal, mdir)
+                    mutate(mdir)
+                    extra += ["--modal", mdir]
+            if args.idle:
+                idir = os.path.join(tmp, "idle")
+                shutil.copytree(args.idle, idir)
+                if mutate is m_idle:
+                    mutate(idir)
+                extra += ["--idle", idir]
+            if args.taps:
+                tpath = os.path.join(tmp, "taps.log")
+                shutil.copyfile(args.taps, tpath)
+                if taps_mutate:
+                    taps_mutate(tpath)
+                extra += ["--taps", tpath]
+            code, out = run([dst] + extra)
             good = code != 0 and expect in out
             print(("PASS" if good else "FAIL") + f"  反向：{name}（期望报「{expect}」）")
             P, F = (P + 1, F) if good else (P, F + 1)

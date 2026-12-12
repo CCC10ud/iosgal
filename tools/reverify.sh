@@ -50,7 +50,10 @@ fi
 echo "== 3. 拍 70 帧（标题→正文→菜单→存档→历史→设置）"
 rm -rf "$OUT"; mkdir -p "$OUT"
 printf 'try { kag.process("custom.ks","*title"); } catch(e) {}' > "$OUT/probe.tjs"
-export GALBOX_TAPS="3:167,355;40:1868,1044;44:200,900;50:1868,1044;52:960,332;54:200,900;56:1868,1044;58:960,420;60:200,900;62:1868,1044;64:960,640"
+# M292：P1 修好之后剧情不再自己走，推进只能由真点击驱动。
+# `4-39:960,540` 是连点段（每帧点一次正文）—— 这是「玩家一直在点」，
+# 不再是宿主偷偷喂段。面板动作与关面板那几拍一律不推剧情。
+export GALBOX_TAPS="3:167,355;4-39:960,540;40:1868,1044;44:200,900;50:1868,1044;52:960,332;54:200,900;56:1868,1044;58:960,420;60:200,900;62:1868,1044;64:960,640;70:200,900"
 GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
   "$DUMPER" "$PACK" "$OUT" 70 1920 1080 > "$OUT/run.log" 2>&1
 ok "真跑器退出码 0"
@@ -63,11 +66,19 @@ need "无资源读取失败" "! grep -q 'open failed\\|read failed' '$OUT/run.lo
 echo "== 3b. 面板多帧（模态判据用：每个面板连开 4 帧）"
 MODAL="$OUT/modal"
 mkdir -p "$MODAL"
-GALBOX_TAPS="3:167,355;40:1868,1044;45:200,900;50:1868,1044;52:960,332;57:200,900;61:1868,1044;63:960,420;68:200,900;72:1868,1044;74:960,640;79:200,900" \
+GALBOX_TAPS="3:167,355;4-39:960,540;40:1868,1044;45:200,900;50:1868,1044;52:960,332;57:200,900;61:1868,1044;63:960,420;68:200,900;72:1868,1044;74:960,640;79:200,900" \
 GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
   "$DUMPER" "$PACK" "$MODAL" 85 1920 1080 > /dev/null 2>&1
 MN=$(ls "$MODAL"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
 need "模态多帧 = 86（实得 $MN）" "[ $MN -ge 80 ]"
+
+echo "== 3c. 无点击冻结（P1：不点就不该动）"
+IDLE="$OUT/idle"
+mkdir -p "$IDLE"
+GALBOX_TAPS="3:167,355" GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
+  "$DUMPER" "$PACK" "$IDLE" 20 1920 1080 > /dev/null 2>&1
+IN=$(ls "$IDLE"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
+need "无点击连拍 = 21 帧（实得 $IN）" "[ $IN -ge 20 ]"
 
 echo "== 4. 帧内容"
 python3 - "$OUT/frames" <<'PY'
@@ -88,7 +99,7 @@ for f in 2 30 41 53 59 65; do
 done
 
 echo "== 5b. 离线判据（check_frames.py，含多帧模态）"
-if python3 tools/check_frames.py "$OUT/frames" --modal "$MODAL/frames" --csv "$OUT/manifest.csv" > "$OUT.check.log" 2>&1; then
+if python3 tools/check_frames.py "$OUT/frames" --modal "$MODAL/frames" --idle "$IDLE/frames" --taps "$OUT/taps.log" --csv "$OUT/manifest.csv" > "$OUT.check.log" 2>&1; then
   ok "check_frames.py（见 $OUT.check.log）"
 else
   bad "check_frames.py，见 $OUT.check.log"

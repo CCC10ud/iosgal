@@ -3818,6 +3818,13 @@ static int TapNumber(const std::string &tap, const char *key) {
     return any ? v : -1;
 }
 
+// M292：真点击 = TapAt（AdvanceTap 只是宿主帧钟，不再冒充点击）。
+// 夹具要「玩家点一下」的地方一律走这里；返回的 JSON 仍是这一拍之后的诊断串。
+static char *GalBoxTapAdvance(double x, double y) {
+    GalBoxTJS2TapAt(x, y);
+    return GalBoxTJS2AdvanceTap();
+}
+
 // REALTAP：不打开自动推进，剧本停在第一个 [s]；之后每次 AdvanceTap 等于
 // 玩家点一下。判据要求「点击数真的把剧情推走了」（tagCount 增长）并且
 // 最终通过 sysjump 切到 title.ks —— 这是真机上点击链路的等价验收。
@@ -3842,7 +3849,7 @@ static int RunCaseRealTap(const char *dir) {
 
     // 引擎必须保活，否则下面每次 tap 都是空转。
     {
-        char *probe = GalBoxTJS2AdvanceTap();
+        char *probe = GalBoxTapAdvance(960, 540);
         std::string t = probe ? probe : "";
         if (probe) GalBoxTJS2Free(probe);
         if (t.find("no retained engine") != std::string::npos) {
@@ -3861,7 +3868,7 @@ static int RunCaseRealTap(const char *dir) {
     bool reachedTitle = false;
     std::string lastTap;
     for (int i = 0; i < 40; i++) {
-        char *tj = GalBoxTJS2AdvanceTap();
+        char *tj = GalBoxTapAdvance(960, 540);
         lastTap = tj ? tj : "";
         if (tj) GalBoxTJS2Free(tj);
         const int tg = TapNumber(lastTap, "tags=");
@@ -3917,7 +3924,7 @@ static int RunCaseRealText(const char *dir) {
     int taps = 0;
     std::string lastSnap;
     for (int i = 0; i < 120 && !visibleText; i++) {
-        char *tj = GalBoxTJS2AdvanceTap();
+        char *tj = GalBoxTapAdvance(960, 540);
         std::string t = tj ? tj : "";
         GalBoxTJS2Free(tj);
         ++taps;
@@ -3941,7 +3948,7 @@ static int RunCaseRealText(const char *dir) {
     int bestFrameRows = 0;
     int totalTextOps = 0;
     for (int i = 0; i < 120; i++) {
-        char *tj = GalBoxTJS2AdvanceTap();
+        char *tj = GalBoxTapAdvance(960, 540);
         if (tj) {
             const int fo = IntField(tj, "frameTextOps");
             const int fr = IntField(tj, "frameTextRows");

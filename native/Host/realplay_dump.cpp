@@ -135,6 +135,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i <= taps; ++i) {
         // 每帧先泵时间（转场/定时器），再落快照；点击后同样补一泵。
         GalBoxTJS2Pump(400);
+        bool didTap = false;   // M292：这一帧到底有没有真点击（taps.log 只记真的）
         if (i > 0) {
             // M259：按坐标点一次（自验标题菜单的触屏命中用）：
             //   GALBOX_TAPAT="167,355" GALBOX_TAPAT_FRAME=1
@@ -145,11 +146,14 @@ int main(int argc, char **argv) {
                 double tx = 0, ty = 0;
                 std::sscanf(tat, "%lf,%lf", &tx, &ty);
                 GalBoxTJS2TapAt(tx, ty);
+                didTap = true;
                 std::printf("[rp] tapat %.0f,%.0f\n", tx, ty);
             }
             // M280：整段「玩家操作脚本」：`GALBOX_TAPS="3:167,355;40:1868,1044;..."`。
             // 一个分号一组 `帧:横,纵`，按帧号触发 —— 验收一条完整游玩流程
             // （新游戏→推进→菜单→存档→读档→历史）不可能只靠三个点。
+            // M292：`起-止:横,纵` 表示「每帧点一次」的连点段。P1 修好之后
+            // 剧情不再自己走，推进只能由真点击驱动，连点段就是「玩家一直在点」。
             if (const char *tapsAll = std::getenv("GALBOX_TAPS")) {
                 std::string all(tapsAll);
                 std::size_t pos = 0;
@@ -157,9 +161,16 @@ int main(int argc, char **argv) {
                     const std::size_t semi = all.find(';', pos);
                     const std::string item = all.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
                     pos = (semi == std::string::npos) ? all.size() : semi + 1;
-                    int fr = 0; double tx2 = 0, ty2 = 0;
-                    if (std::sscanf(item.c_str(), "%d:%lf,%lf", &fr, &tx2, &ty2) == 3 && i == fr) {
+                    int fr = 0, fr2 = -1; double tx2 = 0, ty2 = 0;
+                    if (std::sscanf(item.c_str(), "%d-%d:%lf,%lf", &fr, &fr2, &tx2, &ty2) == 4) {
+                        if (i >= fr && i <= fr2) {
+                            GalBoxTJS2TapAt(tx2, ty2);
+                            didTap = true;
+                            std::printf("[rp] tapscript %d- %d:%.0f,%.0f\n", fr, fr2, tx2, ty2);
+                        }
+                    } else if (std::sscanf(item.c_str(), "%d:%lf,%lf", &fr, &tx2, &ty2) == 3 && i == fr) {
                         GalBoxTJS2TapAt(tx2, ty2);
+                        didTap = true;
                         std::printf("[rp] tapscript %d:%.0f,%.0f\n", fr, tx2, ty2);
                     }
                 }
@@ -176,10 +187,12 @@ int main(int argc, char **argv) {
                 double x2 = 0, y2 = 0;
                 if (std::sscanf(t2, "%d:%lf,%lf", &fr, &x2, &y2) == 3 && i == fr) {
                     GalBoxTJS2TapAt(x2, y2);
+                    didTap = true;
                     std::printf("[rp] tapat%d %d:%.0f,%.0f\n", k2, fr, x2, y2);
                 }
             }
             char *t = GalBoxTJS2AdvanceTap();
+            if (t && !didTap) { GalBoxTJS2Free(t); t = nullptr; }
             if (t) {
                 FILE *tf = std::fopen((out + "/taps.log").c_str(), "a");
                 if (tf) { std::fprintf(tf, "== tap %d ==\n%s\n", i, t); std::fclose(tf); }

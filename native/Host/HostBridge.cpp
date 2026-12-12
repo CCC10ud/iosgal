@@ -7199,7 +7199,12 @@ extern "C" char *GalBoxTJS2EvalRetained(const char *script) {
 extern "C" int GalBoxTJS2TapAt(double x, double y) {
     if (!gRetainedEngine) return 0;
     std::ostringstream os;
-    os << "try { kag.mainConductor._tapChoice = \"\";"
+    os << "global.__galboxClickPulse = 1;"
+       << " global.__galboxClickModal = 0;"
+       << " try { if(kag.mainConductor._menuOpen == 1 || kag.mainConductor._slotOpen == 1"
+       << " || kag.mainConductor._histOpen == 1 || kag.mainConductor._setOpen == 1"
+       << " || kag.mainConductor._chapOpen == 1) global.__galboxClickModal = 1; } catch(epm) {}"
+       << " try { kag.mainConductor._tapChoice = \"\";"
        << " kag.mainConductor._tapAt(" << x << "," << y << "); }"
        << " catch(eta) { kag.mainConductor._titleBtnErr = \"\" + eta.message; }";
     std::string body = os.str();
@@ -7327,6 +7332,18 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " var apulse = 0;\n"
             " try { if(global.__galboxAutoPulse == 1) apulse = 1;"
             " global.__galboxAutoPulse = 0; } catch(eap) {}\n"
+            // M292：这一拍是不是「玩家真的点了一下」。TapAt 在调 _tapAt 之前
+            // 竖 __galboxClickPulse=1；dumper 每帧都会调 AdvanceTap 当帧钟，
+            // 那条路没有 pulse。以前不区分，于是「每帧 = 一次点击」，
+            // 不点也每帧喂一段 —— 剧情自己播完（附录 G 的 P1）。
+            " var clicked = 0;\n"
+            " try { if(global.__galboxClickPulse == 1) clicked = 1;"
+            " global.__galboxClickPulse = 0; } catch(ecp) {}\n"
+            // M292：点之前面板是不是开着。关面板的那一下不能顺手翻页 ——
+            // 关完再读 _menuOpen 已经是 0，所以必须用 pre-tap 快照。
+            " var preModal = 0;\n"
+            " try { if(global.__galboxClickModal == 1) preModal = 1;"
+            " global.__galboxClickModal = 0; } catch(ecm0) {}\n"
             " var menupicked = 0;\n"
             " try {"
             "  var _tm = kag.mainConductor._tapChoice;"
@@ -7367,7 +7384,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " try {"
             // M36：任何面板打开时剧情必须冻结。原来这一段「只要段没到底就续喂」，
             // 结果玩家一翻历史，游标就被偷偷往前推一句（历史总行数跟着涨）。
-            "  var _frozen = 0;"
+            "  var _frozen = preModal;"
             "  try { if(kag.mainConductor._histOpen == 1) _frozen = 1;"
             "    if(kag.mainConductor._slotOpen == 1) _frozen = 1;"
             // M282：菜单和设置漏在这条闸门外 —— 实测开着菜单/设置时每点一下
@@ -7375,7 +7392,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "    if(kag.mainConductor._menuOpen == 1) _frozen = 1;"
             "    if(kag.mainConductor._setOpen == 1) _frozen = 1;"
             "    if(kag.mainConductor._chapOpen == 1) _frozen = 1; } catch(efz) {}"
-            "  if(_frozen == 0 && apulse == 0 && kag.mainConductor._scnActive == 1"
+            "  if(_frozen == 0 && clicked == 1 && apulse == 0 && kag.mainConductor._scnActive == 1"
             "     && kag.mainConductor._scnSegEnd == 0"
             "     && kag.conductor.status != kag.conductor.mRun) {"
             "   var _sn = kag.mainConductor._scnSegPlay();"
@@ -7412,7 +7429,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             " } catch(elk) { global.__galbox_tap = \"link:\" + elk.message; }\n"
             // M275：面板是模态的。菜单/存档槽/历史任一打开时，点在面板上
             // 不该顺手把剧情推一句 —— 实测点「存档」后，背景那句跟着换了。
-            " var mnpModal = 0;\n"
+            " var mnpModal = preModal;\n"
             " try { if(kag.mainConductor._menuOpen == 1) mnpModal = 1;\n"
             "  if(kag.mainConductor._slotOpen == 1) mnpModal = 1;\n"
             "  if(kag.mainConductor._histOpen == 1) mnpModal = 1;\n"
@@ -7426,6 +7443,7 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "  else if(segfed == 1) { /* 这一拍已经由分段喂过一句，别再重跑本段 */ }"
             "  else if(apulse == 1) { /* 自动拍：交给下面的自动段，按时间闸门决定 */ }\n"
             "  else if(mnpModal == 1) { /* 面板开着：点击只归面板，不推进剧情 */ }\n"
+            "  else if(clicked == 0) { /* M292：不是玩家点击（只是帧钟），绝不推进 */ }\n"
             "  else if(before == kag.conductor.mWait) kag.onPrimaryClick();\n"
             "  else if(before != kag.conductor.mRun) kag.processGo();\n"
             " } catch(e) { global.__galbox_tap = \"advance:\" + e.message; }\n"
@@ -7471,13 +7489,13 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             // M283：这一条才是「面板开着剧情还在走」的真凶 —— 它每拍无条件
             // 喂段，上面那套 _frozen 只挡了另一条路径。面板（菜单/槽/历史/
             // 设置）任一打开就整拍不动，玩家的点击只归面板。
-            "  var _frozen2 = 0;\n"
+            "  var _frozen2 = preModal;\n"
             "  try { if(kag.mainConductor._histOpen == 1) _frozen2 = 1;"
             "   if(kag.mainConductor._slotOpen == 1) _frozen2 = 1;"
             "   if(kag.mainConductor._menuOpen == 1) _frozen2 = 1;"
             "   if(kag.mainConductor._setOpen == 1) _frozen2 = 1;"
             "   if(kag.mainConductor._chapOpen == 1) _frozen2 = 1; } catch(efz2) {}\n"
-            "  if(_frozen2 == 0 && kag.mainConductor._scnActive == 1\n"
+            "  if(_frozen2 == 0 && (clicked == 1 || fast == 1) && kag.mainConductor._scnActive == 1\n"
             "     && kag.mainConductor._scnSegEnd == 0) {\n"
             "   var _sn2 = 0;\n"
             "   try { _sn2 = kag.mainConductor._scnSegPlay(); } catch(esg2) {}\n"

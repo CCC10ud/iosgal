@@ -65,6 +65,92 @@ def texts(frame):
     return [o["text"] for l in frame["layers"] for o in l["ops"] if o.get("kind") == "drawText"]
 
 
+def history_body(frame):
+    """历史面板正文行：按 y 坐标归行（面板内 y ≥ 100，行高 36）。"""
+    rows = {}
+    for l in frame["layers"]:
+        for o in l["ops"]:
+            if o.get("kind") != "drawText":
+                continue
+            y = o.get("y")
+            if y is None or y < 100:
+                continue
+            rows[y] = o["text"]
+    return rows
+
+
+def tap_frames(path):
+    """从真跑器的 taps.log 读「哪几帧真的点过」（`== tap N ==`）。"""
+    out = set()
+    if not path or not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = re.match(r"== tap (\d+) ==", line.strip())
+            if m:
+                out.add(int(m.group(1)))
+    return out
+
+
+def dialog_deltas(frames):
+    """逐帧看 dialogLines 的变化：{帧号: 增量}（只留非零）。"""
+    prev = None
+    deltas = {}
+    for k in sorted(frames):
+        v = frames[k].get("dialogLines")
+        if v is None:
+            continue
+        n = int(k[1:])
+        if prev is not None and v != prev:
+            deltas[n] = v - prev
+        prev = v
+    return deltas
+
+
+def click_gate(frames, taps_path):
+    """M292（附录 G 的 P1）：剧情只能被**真点击**推动。
+
+    判据不猜脚本，直接拿真跑器写下的 taps.log 当事实来源：
+      1. 每一处 dialogLines 变化，都必须落在一个真点过的帧上；
+      2. 一次点击最多推一段（|增量| ≤ 4，实测一句 = 2）；
+      3. 整包至少发生过 1 次推进（否则「不推进」也能空过）。
+    """
+    print("\n== 点击闸门（P1：不点不动）")
+    taps = tap_frames(taps_path)
+    if not taps:
+        warn(f"没有可读的 taps.log（{taps_path or '未给'}），跳过点击闸门")
+        return
+    deltas = dialog_deltas(frames)
+    ok(len(deltas) > 0, f"整包有剧情推进（{len(deltas)} 处）")
+    stray = sorted(n for n in deltas if n not in taps)
+    ok(not stray, "每次推进都发生在真点击的帧上", f"没点就动了 {stray[:8]}")
+    big = {n: d for n, d in deltas.items() if abs(d) > 4}
+    ok(not big, "一次点击最多推一段（|Δ| ≤ 4）", f"一次跳多段 {list(big.items())[:5]}")
+    noop = sorted(n for n in taps if n not in deltas)
+    print(f"  · 点过 {len(taps)} 帧，其中 {len(noop)} 帧没有推进（面板/关面板/重复点）")
+
+
+def idle_freeze(frames, label):
+    """无点击的连拍必须一动不动（P1 的反面）。"""
+    print(f"\n== 无点击冻结（{label}）")
+    ks = sorted(frames)
+    vals = [(k, frames[k].get("dialogLines")) for k in ks]
+    ok(all(v is not None for _, v in vals), "帧含 dialogLines 字段")
+    started = [(k, v) for k, v in vals if v]
+    if not started:
+        ok(False, "帧集里出现过剧情（否则无从判冻结）")
+        return
+    first = started[0][0]
+    tail = [(k, v) for k, v in vals if k >= first]
+    ok(len(set(v for _, v in tail)) == 1,
+       f"{first}..{ks[-1]} 无点击期间对白行号一字未动",
+       f"变化 {dict(tail)}")
+    last = [(k, frames[k].get("lastDialog")) for k, _ in tail]
+    ok(len(set(v for _, v in last)) == 1, f"{first}..{ks[-1]} 最后一句也未被改写",
+       f"{set(v for _, v in last)}")
+
+
+
 def images(frame):
     return sum(1 for l in frame["layers"]
                if l.get("image") or any(o.get("kind") == "drawImage" for o in l["ops"]))
@@ -136,6 +222,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("frames")
     ap.add_argument("--modal", default="")
+    ap.add_argument("--idle", default="")
+    ap.add_argument("--taps", default="")
     ap.add_argument("--csv", default="")
     args = ap.parse_args()
 
@@ -164,9 +252,15 @@ def main():
         idx = sorted({int(m.group(1)) for x in t for m in [SLOT_ROW.match(x)] if m})
         ok(idx == [1, 2, 3], "槽 1 / 2 / 3 三行齐全（按槽号）", f"实得 {idx}")
     if "f059" in frames:
-        rows = [x for x in texts(frames["f059"]) if DIALOG_ROW.search(x)]
+        # M292：历史面板一屏 10 行（112px 起、行高 36）。原来的「≥12」是把
+        # 面板外那条 message box 也算进去了 —— 对白在面板后面有没有画，取决于
+        # 当时那句话有没有「」。改成数面板正文行（y ≥ 100），再要求其中
+        # 至少 8 行是带「」的对白。
+        body = history_body(frames["f059"])
+        quoted = [x for x in body.values() if DIALOG_ROW.search(x)]
         ok(any(x.startswith("历史 ") for x in texts(frames["f059"])), "历史面板（含页码）")
-        ok(len(rows) >= 12, f"历史对白行 ≥ 12（{len(rows)}）")
+        ok(len(body) >= 10, f"历史面板铺满（{len(body)} 行 / 一屏 10 行）")
+        ok(len(quoted) >= 8, f"历史对白行 ≥ 8（{len(quoted)}）")
     if "f065" in frames:
         t = texts(frames["f065"])
         ok(sum(1 for x in t if x == "返回") == 1 and any(x == "设置" for x in t)
@@ -174,12 +268,19 @@ def main():
            "设置三行齐全（设置 / 自动间隔 / 字号 / 返回）")
 
     modal_check(frames, "本目录")
+    click_gate(frames, args.taps)
     if args.modal:
         mframes = load_dir(args.modal)
         if not mframes:
             ok(False, f"--modal 目录为空（{args.modal}）")
         else:
             modal_check(mframes, args.modal)
+    if args.idle:
+        iframes = load_dir(args.idle)
+        if not iframes:
+            ok(False, f"--idle 目录为空（{args.idle}）")
+        else:
+            idle_freeze(iframes, args.idle)
 
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as fh:
