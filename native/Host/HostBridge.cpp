@@ -3741,6 +3741,15 @@ void RegisterGalBoxSoundClass(tTJS *engine) {
 static std::map<std::string, std::vector<std::vector<std::string>>> gKselGroups;
 // M26：标签名 → 节点下标。Choice 的目标是 "*标签"，要落到游标上只能查这张表。
 static std::map<std::string, size_t> gScnLabels;
+// M293：**章节是否读过**。开播一章就记一笔（内存 + 落盘一个占位 visited），
+// 这样章节回览能区分「读过可跳」与「没读不能跳」，重启后也还在。
+static std::set<std::string> gScnReadStorages;
+// M293：**存档落点必须带「从哪个标签跳过来的」**。`[jump target=*label]` 会让
+// 游标跳跃前进，于是「线性下标 52」在重开同一本剧本后指向的是另一条分支 ——
+// 实测读档差 1–3 句、甚至跳到了别的分支。这里记下最近一次落脚的标签与
+// 该标签之后的下标，存档写「标签 + 相对偏移」，读档就能精确回到同一句。
+static std::string gScnAnchorLabel;
+static size_t gScnAnchorBase = 0;
 // M49：章节回览要按**剧本顺序**列章节，map 是字典序 —— 单独存一份排序好的。
 static std::vector<std::pair<size_t, std::string>> gScnLabelList;
 
@@ -3948,6 +3957,8 @@ static bool LoadScnIntoCache(const std::string &storage) {
         }
         gScnLabels.clear();
         for (auto &kv : r.script.labels) gScnLabels[kv.first] = (size_t)kv.second;
+        gScnAnchorLabel.clear();
+        gScnAnchorBase = 0;
         ScnRebuildLabelList();
         gScnCursor = 0;
         gScnSegCount = 0;
@@ -4790,6 +4801,8 @@ public:
                     if (it == gScnLabels.end()) it = gScnLabels.find(tgt0);
                     if (it == gScnLabels.end() || ++jumps > 64) { i = gScnNodes.size(); break; }
                     if (said > 0) break;              // 本段已有对白：跳转留给下一段
+                    gScnAnchorLabel = tgt;
+                    gScnAnchorBase = it->second + 1;
                     i = it->second + 1;               // 跨过 label 节点自身
                     continue;
                 }
@@ -4893,6 +4906,34 @@ public:
         }
         TJS_END_NATIVE_METHOD_DECL(loadScnScriptSeg)
 
+        // M293：读档落点。游标是「下一段起点」，`_scnBegin` 会先把第 0 段
+        // 画到屏幕上；光标虽然拨回去了，屏幕还停在章节开头那句 —— 玩家看到
+        // 的就是「读档差好几句」。这里按游标倒查最后一句对白并直接重画，
+        // 让屏幕内容和游标严格对齐。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnRestoreLine)
+        {
+            if (gScnNodes.empty() || gScnCursor == 0) {
+                if (result) *result = tTJSVariant((tjs_int)0);
+                return TJS_S_OK;
+            }
+            size_t k = (gScnCursor > gScnNodes.size()) ? gScnNodes.size() : gScnCursor;
+            while (k > 0) {
+                --k;
+                const auto &n = gScnNodes[k];
+                if (n.type == galbox::KagType::Say || n.type == galbox::KagType::Narr) {
+                    if (std::getenv("GALBOX_LINE_DEBUG"))
+                        std::fprintf(stderr, "[restore] cursor=%zu back=%zu who=%s text=%s\n",
+                                     gScnCursor, k, n.who.c_str(), n.text.c_str());
+                    GbRenderDialogue(n.who, n.text);
+                    if (result) *result = tTJSVariant((tjs_int)1);
+                    return TJS_S_OK;
+                }
+            }
+            if (result) *result = tTJSVariant((tjs_int)0);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnRestoreLine)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(scnSpriteCount)
         {
             if (result) *result = tTJSVariant((tjs_int)gScnSprites);
@@ -4910,8 +4951,12 @@ public:
             }
             int slot = 0;
             if (numparams >= 1) slot = (int)(tjs_int)(*param[0]);
+            const long long rel = (gScnCursor >= gScnAnchorBase)
+                                  ? (long long)(gScnCursor - gScnAnchorBase) : -1;
             std::string body = gScnPlayStorage + "\n" +
-                               std::to_string((long long)gScnCursor) + "\n";
+                               std::to_string((long long)gScnCursor) + "\n" +
+                               gScnAnchorLabel + "\n" +
+                               std::to_string(rel) + "\n";
             if (!galbox::host::WriteTextStorage(ScnSlotFile(slot), body)) {
                 if (result) *result = tTJSVariant((tjs_int)-1);
                 return TJS_S_OK;
@@ -5185,6 +5230,42 @@ public:
 
         // 「这一章读过没有」= 该 label 节点之后的第一句对白被读过。
         // 直接用 label 节点本身当判据会太早：label 常出现在换场之后、对白之前。
+        // M293：章节回览要能问「这一章读过没有」。已读记录是**按 storage
+        // 落盘**的（ScnVisitedFile），读过的章才会有这个文件。
+        TJS_BEGIN_NATIVE_METHOD_DECL(markStorageRead)
+        {
+            std::string st;
+            if (numparams >= 1) st = WideToUtf8(ttstr(*param[0]).c_str());
+            if (!st.empty()) {
+                gScnReadStorages.insert(st);
+                std::vector<unsigned char> raw;
+                std::string err;
+                if (!(ReadStorageBytes(ScnVisitedFile(st), raw, err) && !raw.empty()))
+                    galbox::host::WriteTextStorage(ScnVisitedFile(st), "0");
+            }
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(markStorageRead)
+
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnStorageRead)
+        {
+            std::string st;
+            if (numparams >= 1) st = WideToUtf8(ttstr(*param[0]).c_str());
+            long long v = 0;
+            if (!st.empty()) {
+                if (gScnReadStorages.count(st)) v = 1;
+                else {
+                    std::vector<unsigned char> raw;
+                    std::string err;
+                    if (ReadStorageBytes(ScnVisitedFile(st), raw, err) && !raw.empty()) v = 1;
+                }
+            }
+            if (result) *result = tTJSVariant((tjs_int)v);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnStorageRead)
+
         TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelSeen)
         {
             int i = 0;
@@ -5425,7 +5506,31 @@ public:
                 return TJS_S_OK;
             }
             gScnLoadedStorage = storage;   // M281：读档要换播哪一本，TJS 侧需要知道
+            // 第三、四行是 M293 加的「标签锚 + 相对偏移」；老存档没有这两行。
+            std::string anchorLbl;
+            long long anchorOff = -1;
+            {
+                std::size_t p2 = body.find('\n', nl + 1);
+                if (p2 != std::string::npos) {
+                    anchorLbl = body.substr(nl + 1, p2 - nl - 1);
+                    std::string offs = body.substr(p2 + 1);
+                    while (!offs.empty() && (offs.back() == '\n' || offs.back() == '\r'))
+                        offs.pop_back();
+                    anchorOff = std::atoll(offs.c_str());
+                }
+            }
             gScnCursor = (want < 0) ? 0 : (size_t)want;
+            if (!anchorLbl.empty() && anchorOff >= 0) {
+                auto ita = gScnLabels.find(anchorLbl);
+                if (ita != gScnLabels.end())
+                    gScnCursor = ita->second + 1 + (size_t)anchorOff;
+                gScnAnchorLabel = anchorLbl;
+                gScnAnchorBase = ita == gScnLabels.end()
+                    ? 0 : ita->second + 1;
+            } else {
+                gScnAnchorLabel.clear();
+                gScnAnchorBase = 0;
+            }
             if (gScnCursor > gScnNodes.size()) gScnCursor = gScnNodes.size();
             ++gScnLoads;
             gScnSaveCursor = (long long)gScnCursor;
@@ -5566,6 +5671,8 @@ TJS_BEGIN_NATIVE_METHOD_DECL(loadWebp)
             // M271：TJS 侧的 UI 状态走这条已有的 note 通道上报（不打印，免得
             // 每开一次菜单多一行日志）：`@@ui:menuopen=1` / `=0`。
             if (msg.size() >= 10 && msg.compare(0, 10, "@@ui:panel") == 0) {
+                if (std::getenv("GALBOX_UI_DEBUG"))
+                    std::fprintf(stderr, "[uip] %s\n", msg.c_str());
                 GbUiPanelParse(msg.size() > 11 ? msg.substr(11) : std::string());
                 GbUiPanelSync();
                 return TJS_S_OK;
@@ -7717,7 +7824,9 @@ extern "C" char *GalBoxTJS2AdvanceTap(void) {
             "   + \",\" + kag.mainConductor._chapCount\n"
             "   + \",\" + kag.mainConductor._chapActs\n"
             "   + \",\" + kag.mainConductor._chapLast\n"
-            "   + \",\" + kag.mainConductor._chapNode;\n"
+            "   + \",\" + kag.mainConductor._chapNode\n"
+            "   + \";cur=\" + kag.mainConductor._chapCur\n"
+            "   + \";\" + kag.mainConductor._chapDbg;\n"
             " } catch(echp) { global.__galbox_tap += \"|chap=?\"; }\n"
             " // M4r：排版诊断 —— 消息层在 kag.fore.messages[i]（MainWindow.tjs:2887）\n"
             " try {\n"

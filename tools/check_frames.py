@@ -79,6 +79,75 @@ def history_body(frame):
     return rows
 
 
+def chapter_rows(frame):
+    """章节回览面板的条目行（`○ 001・…` / `● …` / `▶ …` / `× 关闭`）。"""
+    out = []
+    for l in frame["layers"]:
+        for o in l["ops"]:
+            if o.get("kind") != "drawText":
+                continue
+            t = (o.get("text") or "").strip()
+            if t[:1] in ("○", "●", "▶", "×", "○", "●", "▶") or t.startswith("×"):
+                out.append(t)
+    return out
+
+
+def dialogue_of(frame):
+    """当前对白/旁白的文本（面板行不算）。"""
+    for l in frame["layers"]:
+        for o in l["ops"]:
+            if o.get("kind") != "drawText":
+                continue
+            if (o.get("y") or 0) < 8:
+                continue
+            t = (o.get("text") or "").strip()
+            if t and t not in ("菜单", "章节回览"):
+                return t
+    return ""
+
+
+def chapter_check(frames, tag):
+    """M293：章节回览必须是**真章节名**，且当前章有 ▶ 标记。
+
+    **逐帧判**：面板开着的那几帧里只要有一帧还留着 `com_part_2:2` 这类
+    内部 chunk 标签就红。只挑最后一帧判会漏掉「大部分帧都对、个别帧错」
+    的形态（本轮反例就是这么漏的）。
+    """
+    # 「菜单里有一行叫章节回览」不等于「面板开着」—— 只认真的画出了
+    # ○/●/▶/× 条目行的那几帧。
+    hit = [k for k in sorted(frames)
+           if "章节回览" in texts(frames[k]) and chapter_rows(frames[k])]
+    if not hit:
+        ok(False, f"章节回览面板打开（{tag}）")
+        return
+    allrows = [chapter_rows(frames[k]) for k in hit]
+    rows = allrows[-1]
+    ok(all(len(r) >= 9 for r in allrows),
+       f"章节回览列出 ≥9 章（{len(hit)} 帧，最少 {min(len(r) for r in allrows)} 行）")
+    ok(any(r[:1] == "▶" for r in rows), "章节回览标出当前章（▶）")
+    ok(all(any("・" in x for x in r) for r in allrows),
+       "章节回览用的是真章节名（含「・」标题）")
+    bad = [x for r in allrows for x in r if "com_part" in x or "dummy" in x]
+    ok(not bad, "章节回览不再列内部 chunk 标签（com_part/dummy）",
+       f"{len(bad)} 行仍有（如 {bad[0][:20]}）" if bad else "")
+    ok(all(any(x.startswith("×") for x in r) for r in allrows),
+       "章节回览末行是「× 关闭」")
+
+
+def slot_check(frames, tag):
+    """M293：读档必须落在**存档那一刻那一句**上。"""
+    keys = sorted(frames)
+    if len(keys) <= 40:
+        ok(False, f"存读档帧不足（{tag}）")
+        return
+    before = dialogue_of(frames[keys[24]])
+    after = dialogue_of(frames[keys[40]])
+    ok(bool(before) and before == after,
+       f"读档落点＝存档那一句（{tag}）", f"存「{before[:16]}」/读「{after[:16]}」")
+    nxt = dialogue_of(frames[keys[42]])
+    ok(bool(nxt) and nxt != after, f"读档后下一次点击才前进（{tag}）")
+
+
 def tap_frames(path):
     """从真跑器的 taps.log 读「哪几帧真的点过」（`== tap N ==`）。"""
     out = set()
@@ -224,6 +293,8 @@ def main():
     ap.add_argument("--modal", default="")
     ap.add_argument("--idle", default="")
     ap.add_argument("--taps", default="")
+    ap.add_argument("--chap", default="")
+    ap.add_argument("--slot", default="")
     ap.add_argument("--csv", default="")
     args = ap.parse_args()
 
@@ -281,6 +352,19 @@ def main():
             ok(False, f"--idle 目录为空（{args.idle}）")
         else:
             idle_freeze(iframes, args.idle)
+
+    if args.chap:
+        cframes = load_dir(args.chap)
+        if not cframes:
+            ok(False, f"--chap 目录为空（{args.chap}）")
+        else:
+            chapter_check(cframes, args.chap)
+    if args.slot:
+        sframes = load_dir(args.slot)
+        if not sframes:
+            ok(False, f"--slot 目录为空（{args.slot}）")
+        else:
+            slot_check(sframes, args.slot)
 
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as fh:

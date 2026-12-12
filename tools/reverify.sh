@@ -80,6 +80,24 @@ GALBOX_TAPS="3:167,355" GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PRO
 IN=$(ls "$IDLE"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
 need "无点击连拍 = 21 帧（实得 $IN）" "[ $IN -ge 20 ]"
 
+echo "== 3d. 章节回览（M293：真章节名 + 当前章 ▶ + 未读不可跳）"
+CHAP="$OUT/chap"
+mkdir -p "$CHAP"
+GALBOX_TAPS="3:167,355;4-20:960,540;22:1868,1044;24:960,684" \
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
+  "$DUMPER" "$PACK" "$CHAP" 26 1920 1080 > /dev/null 2>&1
+CN=$(ls "$CHAP"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
+need "章节回览帧 = 26（实得 $CN）" "[ $CN -ge 24 ]"
+
+echo "== 3e. 存读档落点（M293：读档落在存档那一句）"
+SLOT="$OUT/slot"
+mkdir -p "$SLOT"
+GALBOX_TAPS="3:167,355;4-20:960,540;22:1868,1044;24:960,332;26:960,496;28-34:960,540;36:1868,1044;38:960,376;40:960,496;42:960,540" \
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
+  "$DUMPER" "$PACK" "$SLOT" 46 1920 1080 > /dev/null 2>&1
+SN=$(ls "$SLOT"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
+need "存读档帧 = 46（实得 $SN）" "[ $SN -ge 44 ]"
+
 echo "== 4. 帧内容"
 python3 - "$OUT/frames" <<'PY'
 import glob, json, sys
@@ -99,10 +117,18 @@ for f in 2 30 41 53 59 65; do
 done
 
 echo "== 5b. 离线判据（check_frames.py，含多帧模态）"
-if python3 tools/check_frames.py "$OUT/frames" --modal "$MODAL/frames" --idle "$IDLE/frames" --taps "$OUT/taps.log" --csv "$OUT/manifest.csv" > "$OUT.check.log" 2>&1; then
+if python3 tools/check_frames.py "$OUT/frames" --modal "$MODAL/frames" --idle "$IDLE/frames" --taps "$OUT/taps.log" --chap "$CHAP/frames" --slot "$SLOT/frames" --csv "$OUT/manifest.csv" > "$OUT.check.log" 2>&1; then
   ok "check_frames.py（见 $OUT.check.log）"
 else
   bad "check_frames.py，见 $OUT.check.log"
+fi
+
+echo "== 5c. 判据自身的反例（改坏数据必须判红）"
+if python3 tools/selftest_check_frames.py "$OUT/frames" --modal "$MODAL/frames" --idle "$IDLE/frames" \
+     --taps "$OUT/taps.log" --chap "$CHAP/frames" --slot "$SLOT/frames" > "$OUT.selftest.log" 2>&1; then
+  ok "selftest_check_frames.py（见 $OUT.selftest.log）"
+else
+  bad "selftest_check_frames.py，见 $OUT.selftest.log"
 fi
 
 echo "== 6. 静态判据"

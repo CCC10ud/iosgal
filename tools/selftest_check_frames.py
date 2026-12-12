@@ -48,6 +48,8 @@ def main():
     ap.add_argument("--modal", default="")
     ap.add_argument("--idle", default="")
     ap.add_argument("--taps", default="")
+    ap.add_argument("--chap", default="")
+    ap.add_argument("--slot", default="")
     args = ap.parse_args()
     modal = args.modal or args.frames
 
@@ -130,6 +132,40 @@ def main():
                 return
         raise SystemExit("主集里没有 f001/f002")
 
+    def m_chap_title(tmp):
+        # 把真章节名换成内部 chunk 标签：这正是复验方报的那个现象
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            hit = False
+            for l in d["layers"]:
+                for o in l["ops"]:
+                    t = o.get("text", "")
+                    if o.get("kind") == "drawText" and "・" in t and t[:1] in ("○", "●", "▶"):
+                        o["text"] = "▶ com_part_2:2" if t[:1] == "▶" else "○ dummy1"
+                        hit = True
+            if hit:
+                dump(d, p)
+                return
+        raise SystemExit("找不到章节回览帧，反例构造失败")
+
+    def m_slot_line(tmp):
+        # 读档后那一帧把对白换掉 —— 「落点差一句」的最直接造假
+        p = os.path.join(tmp, "f040.json")
+        if not os.path.exists(p):
+            raise SystemExit("slot 帧集里没有 f040")
+        d = load(p)
+        done = False
+        for l in d["layers"]:
+            for o in l["ops"]:
+                if (o.get("kind") == "drawText" and (o.get("y") or 0) >= 8
+                        and o.get("text") and o["text"] != "菜单"):
+                    o["text"] = "【读档落点被改】"
+                    done = True
+        if not done:
+            raise SystemExit("f040 里没有对白行")
+        dump(d, p)
+
     def taps_drop_one(path):
         # 把「点过第 20 帧」这条记录删掉：帧数据没动，但点击与推进对不上了
         if not path or not os.path.exists(path):
@@ -153,6 +189,10 @@ def main():
     case("改写面板期屏上对白", m_dialog, "屏上对白行未被改写")
     if args.idle:
         case("无点击连拍里偷推一句", m_idle, "无点击期间对白行号一字未动")
+    if args.chap:
+        case("章节回览换成内部 chunk 标签", m_chap_title, "不再列内部 chunk")
+    if args.slot:
+        case("读档落点偷换一句", m_slot_line, "读档落点")
     if args.taps:
         case("没点过的帧偷推剧情", m_stray, "没点就动了")
         case("删掉一条点击记录", lambda tmp: None, "没点就动了", taps_drop_one)
@@ -167,7 +207,9 @@ def main():
         try:
             dst = os.path.join(tmp, "frames")
             shutil.copytree(args.frames, dst)
-            mutate(dst)
+            # 章节/存读档这两条反例只作用在各自那份帧集上，主集保持原样。
+            if mutate not in (m_chap_title, m_slot_line):
+                mutate(dst)
             extra = []
             if args.modal:
                 if os.path.abspath(modal) == os.path.abspath(args.frames):
@@ -175,7 +217,8 @@ def main():
                 else:
                     mdir = os.path.join(tmp, "modal")
                     shutil.copytree(modal, mdir)
-                    mutate(mdir)
+                    if mutate not in (m_chap_title, m_slot_line):
+                        mutate(mdir)
                     extra += ["--modal", mdir]
             if args.idle:
                 idir = os.path.join(tmp, "idle")
@@ -183,6 +226,18 @@ def main():
                 if mutate is m_idle:
                     mutate(idir)
                 extra += ["--idle", idir]
+            if args.chap:
+                cdir = os.path.join(tmp, "chap")
+                shutil.copytree(args.chap, cdir)
+                if mutate is m_chap_title:
+                    mutate(cdir)
+                extra += ["--chap", cdir]
+            if args.slot:
+                sdir = os.path.join(tmp, "slot")
+                shutil.copytree(args.slot, sdir)
+                if mutate is m_slot_line:
+                    mutate(sdir)
+                extra += ["--slot", sdir]
             if args.taps:
                 tpath = os.path.join(tmp, "taps.log")
                 shutil.copyfile(args.taps, tpath)

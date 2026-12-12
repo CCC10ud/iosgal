@@ -144,7 +144,10 @@ def render(scene, cache, scale):
                     continue
                 fs = op.get("size") or 0
                 if fs <= 0:
-                    fs = max(12, lh // 4)
+                    # 与 VisualSceneView.swift 的 fontSize(for:) 一致（层高/14）。
+                    # 旧值 `层高/4` 在 200 高的消息层上会给 50 px —— 预览图
+                    # 因此看起来比真机大 ~1.5 倍，被当成引擎字号问题报过一轮。
+                    fs = max(6, lh / 14.0)
                 d.text((op.get("x", 0), op.get("y", 0)), txt,
                        font=font(fs), fill=rgb(op.get("color", 0xFFFFFF)) + (255,))
                 drawn["text"] += 1

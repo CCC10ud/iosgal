@@ -4504,8 +4504,9 @@ ok("RunCaseRealUnread" in _i9_cpp and "REALUNREAD" in _i9_cpp,
 # 同上：两个项名现在只在面板描述串里出现。
 ok('快速存档' in kagparser_shim and '快速读档' in kagparser_shim,
    "M40：菜单里有「快速存档 / 快速读档」两行")
-ok("saveScnProgress(9)" in kagparser_shim and "loadScnProgress(9)" in kagparser_shim,
-   "M40：快速存读档走专用槽 9，不占玩家三个槽")
+ok("saveScnProgress(9)" in kagparser_shim and "_applyLoad(9)" in kagparser_shim and
+   "loadScnProgress(i)" in kagparser_shim,
+   "M40：快速存读档走专用槽 9，不占玩家三个槽（读档统一走 _applyLoad）")
 ok("pick == 130 || pick == 131" in kagparser_shim,
    "M40：负坐标 130/131 一键快存/快读")
 ok("|qs=" in _h11,

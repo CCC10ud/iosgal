@@ -455,11 +455,15 @@ class KAGParser
 	var _chapOpen = 0;
 	var _chapLayer = void;
 	var _chapX = 0; var _chapY = 0;
-	var _chapW = 520; var _chapH = 408; var _chapRowH = 32;
+	var _chapW = 520; var _chapH = 408; var _chapRowH = 32; var _chapTop = 48;
 	var _chapCount = 0;
+	var _chapStor = [];
+	var _chapName = [];
 	var _chapActs = 0;
 	var _chapLast = -1;
 	var _chapNode = -1;
+	var _chapCur = -1;
+	var _chapDbg = "";
 	var _fgKeys = void;
 	var _fgTwoHits = 0;
 	var _fgSlotUsed = 0;
@@ -516,6 +520,18 @@ class KAGParser
 		return "";
 	}
 
+	// scenelist 里写 `001・アーサー王ver1.07.ks`，运行时 _scnPlayStorage 是
+	// `scn/001・アーサー王ver1.07.ks.scn` —— 比之前先归一成「去目录、去 .scn」。
+	function _chapKey(st)
+	{
+		var s0 = "" + st;
+		var seg = s0.split("/");
+		if(seg.count > 0) s0 = seg[seg.count - 1];
+		if(s0.length > 4 && s0.substring(s0.length - 4, 4) == ".scn")
+			s0 = s0.substring(0, s0.length - 4);
+		return s0;
+	}
+
 	function _scnBegin(st)
 	{
 		_scnPlayCalls++;
@@ -541,6 +557,8 @@ class KAGParser
 		}
 		var hitp = _scnResolve(st);
 		if(hitp != "") st = hitp;
+		// M293：章节回览要用「现在播到哪一章」，在这里统一记一次。
+		if(st != "") _flowCurStorage = st;
 		else
 		{
 			// M129d：真包的图鉴名是 CJK（「001・アーサー王ver1.07.ks」），
@@ -591,6 +609,8 @@ class KAGParser
 			_scnPlayLen = len;
 			_scnActive = 1;
 			_scnInChapter = 1;
+			// 开播即「读过」：章节回览据此区分可跳/不可跳。
+			try { GalBoxVisual.markStorageRead(_chapKey(st)); } catch(eMSR) {}
 			_scnSegCalls = 0;
 			_scnSegEnd = 0;
 			try { __menuButton(); } catch(eMB) {}
@@ -2566,17 +2586,11 @@ class KAGParser
 				if(qc > 0) { _menuSaves = _menuSaves + 1; _quickSaves = _quickSaves + 1; _quickCursor = GalBoxVisual.scnSegCursor(); }
 				return 1;
 			}
-			var qr = -1;
-			try { qr = GalBoxVisual.loadScnProgress(9); } catch(eQ2) { _menuErr = "qload:" + eQ2.message; }
+			var qr = _applyLoad(9);
 			if(qr >= 0)
 			{
-				_menuLoads = _menuLoads + 1;
 				_quickLoads = _quickLoads + 1;
 				_quickCursor = qr;
-				try { _restoreVisual(9); } catch(eRs2) {}
-				_scnSegEnd = 0;
-				_scnSegErr = "";
-				try { _scnSegPlay(); } catch(eQ3) { _scnSegErr = "qload:" + eQ3.message; }
 			}
 			return 1;
 		}
@@ -2958,42 +2972,106 @@ class KAGParser
 
 	// M48：读档前把三层立绘全部撤掉。不清的话「存档时只有一个人」的档
 	// 读回来，屏幕上还留着后来进来的那个 —— 场景切了，人没走。
-	// M49：章节回览面板。一列，每行「●/○ 章节名」。
+	// M293：章节回览重做。旧版列的是 KAG 内部的 chunk 标签
+	// （`com_part_1:2`、`dummy1`），玩家看到的就是 `com_part_2:2` 这种鬼名字；
+	// 而且这一版面板一个字都没画（没有 @@ui:panel），只有一块空板。
+	// 现在列 scenelist 里的**真章节**，名字取 scenelist 的 title。
+	function _chapTitleOf(e)
+	{
+		var ti = "";
+		try { if(e.title !== void) ti = "" + e.title; } catch(eT0) { ti = ""; }
+		if(ti == "")
+		{
+			var st0 = "";
+			try { if(e.storage !== void) st0 = "" + e.storage; } catch(eT1) { st0 = ""; }
+			// TJS2 的 String 没有 lastIndexOf —— 用 split 取最后一段。
+			var seg = st0.split("/");
+			if(seg.count > 0) st0 = seg[seg.count - 1];
+			// 只砍 .ks / .scn 后缀 —— 版本号（ver1.07）是玩家用来认章的，别砍掉。
+			if(st0.length > 3 && st0.substring(st0.length - 3, 3) == ".ks")
+				st0 = st0.substring(0, st0.length - 3);
+			else if(st0.length > 4 && st0.substring(st0.length - 4, 4) == ".scn")
+				st0 = st0.substring(0, st0.length - 4);
+			ti = st0;
+		}
+		return ti;
+	}
+
 	function _chapOpenPanel()
 	{
 		if(_chapOpen == 1) return 1;
 		try
 		{
-			var n = 0;
-			try { n = GalBoxVisual.scnLabelCount(); } catch(eCP0) { n = 0; }
+			if(_scnFlowLoad() != 1) { _menuErr = "chap:no list"; return 0; }
+			// scenelist 是「一个一个场景块」（已实测 869 条），不是章节 ——
+			// 直接列会把 869 个 `chapter 1-1` 全摊出来。章节按**剧本文件**归并：
+			// 一本 .scn = 一章，名字取文件名。
+			_chapStor = [];
+			_chapName = [];
+			var i = 0;
+			while(i < _flowList.count)
+			{
+				var e = _flowList[i];
+				var st = (e.storage === void) ? "" : "" + e.storage;
+				if(st != "")
+				{
+					var dup = 0;
+					var j = 0;
+					while(j < _chapStor.count)
+					{
+						if(_chapStor[j] == st) { dup = 1; break; }
+						j = j + 1;
+					}
+					if(dup == 0)
+					{
+						var nm = _chapTitleOf(e);
+						if(nm == "") nm = "第 " + (_chapStor.count + 1) + " 章";
+						_chapStor.push(st);
+						_chapName.push(nm);
+					}
+				}
+				i = i + 1;
+			}
+			var n = _chapStor.count;
 			_chapCount = n;
-			if(n <= 0) { _menuErr = "chap:no labels"; return 0; }
+			if(n <= 0) { _menuErr = "chap:no entries"; return 0; }
 			var bg = this.owner.fore.base;
 			var bw = this.owner.width;
 			var bh = this.owner.height;
 			if(bw <= 0) bw = bg.width;
 			if(bh <= 0) bh = bg.height;
-			var px = (bw - _chapW) / 2;
-			var py = (bh - _chapH) / 2;
-			var pl = new Layer(this.owner, bg);
-			_chapLayer = pl;
-			pl.setPos(px, py, _chapW, _chapH);
-			pl.visible = true;
-			pl.opacity = 235;
-			var rows = 9;
-			var i = 0;
-			while(i < n && i < rows)
+			_chapX = (bw - _chapW) / 2;
+			_chapY = (bh - _chapH) / 2;
+			var cur = -1;
+			var k = 0;
+			// 正在播的那一本以 `_scnPlayStorage` 为准（_scnBegin 里落的值，
+			// 带 .scn 后缀、和 scenelist 里的写法一致）；没有就退回 flow 游标。
+			var keyCur = _chapKey(_scnPlayStorage != "" ? _scnPlayStorage : _flowCurStorage);
+			while(k < n)
 			{
-				var nm = "";
-				var seen = 0;
-				try { nm = "" + GalBoxVisual.scnLabelName(i); } catch(eCP1) { nm = "?"; }
-				try { seen = GalBoxVisual.scnLabelSeen(i); } catch(eCP2) { seen = 0; }
-				if(nm.length > 26) nm = nm.substring(0, 26);
-				i = i + 1;
+				if(_chapKey(_chapStor[k]) == keyCur) { cur = k; break; }
+				k = k + 1;
 			}
-			pl._syncVisual();
-			_chapX = px; _chapY = py;
+			var desc = "";
+			var m = 0;
+			while(m < n && m < 9)
+			{
+				var nm2 = _chapName[m];
+				if(nm2.length > 30) nm2 = nm2.substring(0, 30) + "…";
+				if(m == cur) nm2 = "▶ " + nm2;
+				else nm2 = ((cur >= 0 && m < cur) ? "● " : "○ ") + nm2;
+				desc = desc + ";" + nm2;
+				m = m + 1;
+			}
+			desc = desc + ";× 关闭";
+			_chapCur = cur;
+			_chapDbg = "play=" + _scnPlayStorage + "|s0=" + _chapStor[0] + "|flow=" + _flowCurStorage;
 			_chapOpen = 1;
+			// 行几何与命中矩形共用同一组数：正文首行 y=12、行高 32。
+			// 标题固定在 y=8（宿主画 30 号字），正文首行必须让开标题 —— 上一版
+			// 首行 y=12 与标题重叠，面板上「章节回览」和第一章糊在一起。
+			try { GalBoxVisual.note("@@ui:panel=" + _chapW + "x" + _chapH + ";" + _chapRowH + ";" + _chapTop + ";章节回览" + desc); }
+			catch(eCn) { _menuErr = "cn:" + eCn.message; }
 			return 1;
 		}
 		catch(eCP) { _menuErr = "chap:" + eCP.message; return 0; }
@@ -3002,30 +3080,41 @@ class KAGParser
 	function _chapClose()
 	{
 		_chapOpen = 0;
+		try { GalBoxVisual.note("@@ui:panel=0"); } catch(eCc0) {}
 		try { if(_chapLayer !== null && _chapLayer !== void) _chapLayer.visible = false; }
 		catch(eCC) {}
 		return 1;
 	}
 
-	// 点第 i 章：游标拨到该 label 的节点，关面板，接着分段播。
+	// 点第 i 章：跳到那本剧本的开头（一本 .scn = 一章）。
 	function _chapAct(i)
 	{
 		if(i < 0) return _chapClose();
-		var node = -1;
+		if(_chapStor === void || i >= _chapStor.count) return _chapClose();
+		var st = _chapStor[i];
+		if(st == "") return _chapClose();
+		// 原版语义：**没读过的章不能跳**（否则回览就是个剧透传送门）。
 		var seen = 0;
-		try { node = GalBoxVisual.scnLabelNode(i); } catch(eCA0) { node = -1; }
-		try { seen = GalBoxVisual.scnLabelSeen(i); } catch(eCA1) { seen = 0; }
-		if(node < 0) return _chapClose();
+		try { seen = GalBoxVisual.scnStorageRead(_chapKey(st)); } catch(eCSeen) { seen = 0; }
+		if(_chapKey(st) == _chapKey(_scnPlayStorage)) seen = 1;   // 正在播的这一章当然算读过
 		if(seen != 1) { _menuErr = "chap:unread"; return _chapClose(); }
 		_chapLast = i;
-		_chapNode = node;
 		_chapActs = _chapActs + 1;
+		var same = (st == _scnPlayStorage) ? 1 : 0;
 		_chapClose();
-		try { GalBoxVisual.seekScnCursor(node); } catch(eCA2) { return 0; }
-		_scnSegEnd = 0;
-		_scnSegErr = "";
-		try { _scnSegPlay(); } catch(eCA3) { _scnSegErr = "chap:" + eCA3.message; }
-		return 1;
+		_chapNode = 0;
+		if(same == 1 && _scnActive == 1)
+		{
+			// 同一本：游标拨回开头，接着分段播。
+			try { GalBoxVisual.seekScnCursor(0); } catch(eCA0) { _scnSegErr = "chap:" + eCA0.message; }
+			_scnSegEnd = 0;
+			try { _scnSegPlay(); } catch(eCA1) { _scnSegErr = "chap:" + eCA1.message; }
+			return 1;
+		}
+		// 换本：把 scenelist 游标对齐到这一本的第一条，之后播完才接得上下章。
+		try { _scnFlowSeek(st); } catch(eCA2) {}
+		if(_scnBegin(st) == 1) return 1;
+		return 0;
 	}
 
 	function _fgClear()
@@ -3038,6 +3127,44 @@ class KAGParser
 		try { GalBoxVisual.noteFgShown("", "", "", 0); } catch(eC4) {}
 		try { GalBoxVisual.noteFgShown("", "", "", 1); } catch(eC5) {}
 		try { GalBoxVisual.noteFgShown("", "", "", 2); } catch(eC6) {}
+	}
+
+	// M293：**读档只有一条路**。面板读档、快速读档此前各写一份，快速读档那份
+	// 漏掉了「换成本 + 拨回游标 + 补画存档那句」，于是读回来文字还接着原剧本。
+	function _applyLoad(i)
+	{
+		var rc = -1;
+		try { rc = GalBoxVisual.loadScnProgress(i); } catch(eLd) { _menuErr = "load:" + eLd.message; }
+		if(rc < 0) return -1;
+		_menuLoads = _menuLoads + 1;
+		_menuLoadCursor = rc;
+		_menuSlot = i;
+		_scnSegEnd = 0;
+		_scnSegErr = "";
+		var sst = "";
+		try { sst = "" + GalBoxVisual.scnLoadedStorage(); } catch(eLs) { sst = ""; }
+		if(sst != "")
+		{
+			try { _scnFlowSeek(sst); } catch(eFs) {}
+			var keepsame = _scnPlayStorage;
+			_scnPlayStorage = "";
+			_scnSameBegins = 0;
+			var okb = 0;
+			try { okb = _scnBegin(sst); } catch(eSb) { _scnSegErr = "slotbegin:" + eSb.message; }
+			if(okb != 1) _scnPlayStorage = keepsame;
+			// `_scnBegin` 里的 loadScnScript 从 0 开始，这里把游标拨回存档位。
+			try { rc = GalBoxVisual.loadScnProgress(i); } catch(eLs2) {}
+		}
+		// 先恢复背景/立绘（bg handler 会清文字层），再把存档那句补回屏幕。
+		try { _restoreVisual(i); } catch(eRs1) {}
+		try { GalBoxVisual.scnRestoreLine(); } catch(eRl) {}
+		// 换本成功就不要再喂一段：游标停在「下一句」，再喂一段等于把屏幕推进
+		// 到下一句，玩家看到的就是「读档落点偏了一句」。
+		if(sst == "")
+		{
+			try { _scnSegPlay(); } catch(eSp2) { _scnSegErr = "slot:" + eSp2.message; }
+		}
+		return rc;
 	}
 
 	function _restoreVisual(slot)
@@ -3124,37 +3251,7 @@ class KAGParser
 			_slotClose();
 			return 1;
 		}
-		var rc2 = -1;
-		try { rc2 = GalBoxVisual.loadScnProgress(i); } catch(eSl) { _menuErr = "load:" + eSl.message; }
-		// loadScnProgress 返回**光标**（<0 才是失败）。
-		if(rc2 >= 0)
-		{
-			_menuLoads = _menuLoads + 1;
-			_menuLoadCursor = rc2;
-			_menuSlot = i;
-			try { _restoreVisual(i); } catch(eRs1) {}
-			_scnSegEnd = 0;
-			_scnSegErr = "";
-			// M281：**读档必须换剧本**。loadScnProgress 只是把「那本 .scn」读进
-			// 宿主缓存并把光标拨到存档位置，当前播放流还挂在旧剧本上 ——
-			// 于是实测「读档成功」但文字接着原剧本往下走（存档形同虚设）。
-			// 先把 flow 移到存档所属那本、再 _scnBegin 换流，最后把光标拨回。
-			var sst = "";
-			try { sst = "" + GalBoxVisual.scnLoadedStorage(); } catch(eLs) { sst = ""; }
-			if(sst != "")
-			{
-				try { _scnFlowSeek(sst); } catch(eFs) {}
-				var keepsame = _scnPlayStorage;
-				_scnPlayStorage = "";
-				_scnSameBegins = 0;
-				var okb2 = 0;
-				try { okb2 = _scnBegin(sst); } catch(eSb) { _scnSegErr = "slotbegin:" + eSb.message; }
-				if(okb2 != 1) _scnPlayStorage = keepsame;
-				// _scnBegin 里的 loadScnScript 会从 0 开始，这里再把光标拨回存档位。
-				try { rc2 = GalBoxVisual.loadScnProgress(i); } catch(eLs2) {}
-			}
-			try { _scnSegPlay(); } catch(eSp2) { _scnSegErr = "slot:" + eSp2.message; }
-		}
+		var rc2 = _applyLoad(i);
 		_slotClose();
 		return 1;
 	}
@@ -3395,9 +3492,9 @@ class KAGParser
 		{
 			if(x >= _chapX && x <= _chapX + _chapW && y >= _chapY && y <= _chapY + _chapH)
 			{
-				var ri = (y - (_chapY + 12)) / _chapRowH;
-				if(ri >= 1 && ri <= 9) { _tapChoice = "chap" + (ri - 1); return 1; }
-				if(ri >= 10) { _tapChoice = "chap-1"; return 1; }
+				var ri = (y - (_chapY + _chapTop)) \ _chapRowH;
+				if(ri >= 0 && ri <= 8) { _tapChoice = "chap" + ri; return 1; }
+				if(ri >= 9) { _tapChoice = "chap-1"; return 1; }
 			}
 			// 面板外点一下也算「关掉」：模态面板不该有「点哪儿都没反应」的死角。
 			_tapChoice = "chap-1";

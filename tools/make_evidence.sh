@@ -18,7 +18,7 @@ cd "$ROOT"
 
 SRC="${SRC:-/tmp/galbox-reverify}"
 OUT="${OUT:-/tmp/ev-m292}"
-ZIP="${ZIP:-$ROOT/../galbox-evidence-m292.zip}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-m293.zip}"
 
 [ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
 
@@ -26,6 +26,9 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 cp -r "$SRC/frames"        "$OUT/frames"
 cp -r "$SRC/modal/frames"  "$OUT/modal_frames"
 [ -d "$SRC/idle/frames" ] && cp -r "$SRC/idle/frames" "$OUT/idle_frames"
+# M293：章节回览 / 存读档落点两套帧（新增判据的证据）
+if [ -d "$SRC/chap/frames" ]; then cp -r "$SRC/chap/frames" "$OUT/chap_frames"; fi
+if [ -d "$SRC/slot/frames" ]; then cp -r "$SRC/slot/frames" "$OUT/slot_frames"; fi
 # 只带六屏那 6 张图（71 张全带会让包从 13 MB 涨到 70 MB）
 mkdir -p "$OUT/png"
 for n in 002 030 041 053 059 065; do
@@ -39,20 +42,22 @@ mkdir -p "$OUT/tools"
 cp tools/check_frames.py tools/selftest_check_frames.py "$OUT/tools/"
 
 cat > "$OUT/README.txt" <<'TXT'
-GalBox 原生 · 证据包（M292）
+GalBox 原生 · 证据包（M293）
 
 判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
 
-  unzip galbox-evidence-m292.zip && cd bundle
+  unzip galbox-evidence-m293.zip && cd bundle
   sha256sum -c SHA256SUMS
-  python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames --taps taps.log
+  python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames \
+      --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：78 PASS / 0 FAIL。
+期望：85 PASS / 0 FAIL。
 反向（证明判据不是走过场，会把坏数据判红）：
 
-  python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames --taps taps.log
+  python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames \
+      --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：9 PASS / 0 FAIL（1 条正向 + 8 条反例）。
+期望：11 PASS / 0 FAIL（1 条正向 + 10 条反例）。
 
 三个帧集的来源见 docs/PROJECT.md 6.1 / 附录 G；taps.log 只记「真的点过」的帧。
 TXT
