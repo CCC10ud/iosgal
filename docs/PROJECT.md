@@ -417,3 +417,31 @@ Windows 侧（WinLibs clang + POSIX 兼容桩）已经做到的事实（实测�
 2. **离线证据包（没有 Linux 也能判）**：用交付的 `frames/*.json`（71 帧画布快照）+ `python3 tools/check_frames.py <frames>`，纯 JSON 判据、不需要 clang / Pillow / 真包，期望 **18 PASS / 0 FAIL**。
 
 `tools/check_frames.py` 判的就是手册 6.1 六屏与 6.4 #2 模态冻结：菜单十行齐全、存档槽三行、历史 ≥12 行、设置三行、面板打开期间对白不前进。
+
+---
+
+## 附录 E · 判据脚本自己也要被判（M290）
+
+`tools/check_frames.py` 第一版用 `any(m in x)` 判菜单十行，复验方 2026-12-12 抓到一个真漏洞：**「快速存档」含「存档」、「快速读档」含「读档」**，所以删掉「存档」那一行仍然 18 PASS。已改成逐行精确匹配（`x == m` 或 `x` 以 `m + "："` 开头，后者只给「快进」「自动」这类带值的行动态）。
+
+修完必须双向验，只验正向等于没验：
+
+| 方向 | 输入 | 期望 | 实测 |
+| --- | --- | --- | --- |
+| 正向 | 本包 71 帧 | 18 PASS / 0 FAIL | 18 / 0 ✅ |
+| 反向 A | 拷一份，删掉 `f041` 的「存档」行 | 必须 FAIL 并点名缺「存档」 | 17 / 1，报 `缺 ['存档']` ✅ |
+| 反向 B | Windows 空帧（有层、无绘制 op） | 大面积 FAIL | 7 / 11 ✅ |
+
+任何后续改动判据的提交，都要把这三条重跑一遍再报绿。反向 B 的样本就是「Windows 能建层但没有 drawText」那种帧——它同时也是附录 D 边界的证据。
+
+## 附录 F · 证据包怎么拿到（避开登录墙）
+
+证据包 = `frames/` 71 帧 JSON + 六屏 PNG + `frames.tsv` + `audio_cues.tsv` + `boot.json` + `tools/check_frames.py`（自包含，解压即可跑）。
+
+三条获取路径，按可靠性排序：
+
+1. **直接落到本机**：在目标机器上 `curl -L -o evidence.zip "<交付链接>"`，再 `unzip`。链接是 CDN 直链，不带登录态；用浏览器点开若要求登录，是浏览器侧的问题，用命令行取。
+2. **仓库内的等价物**：`docs/previews/01-title.png … 06-settings.png` 是同一批帧的渲染结果（内容一致，不含 JSON）。要 JSON 就在有 Linux 的机器上按第 4 节重拍 71 帧，命令与 tap 脚本都在 6.1。
+3. **只判文本层**：`frames.tsv` 已经含每帧 `layers / imgs / textOps / dialog / cues`，用它对照 6.3 的阈值即可，不必解 JSON。
+
+校验：`sha256sum -c SHA256SUMS`（包里自带，83 个文件全部 OK）。

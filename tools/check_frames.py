@@ -74,8 +74,13 @@ def main():
         ok(key in frames, f"{key} 存在")
     if "f041" in frames:
         t = texts(frames["f041"])
-        miss = [m for m in MENU_ITEMS if not any(m in x for x in t)]
-        ok(not miss, "菜单十行齐全", f"缺 {miss}")
+        # 逐行精确匹配：不能用 `m in x` —— 「快速存档」含「存档」、「快速读档」含「读档」，
+        # 删掉存档行也会被顶替成 PASS（复验方 2026-12-12 抓到的真漏洞）。
+        # 动态行（快进/自动）只允许 "标签：值" 这种后缀。
+        def hit(m):
+            return any(x == m or x.startswith(m + "：") for x in t)
+        miss = [m for m in MENU_ITEMS if not hit(m)]
+        ok(not miss, "菜单十行齐全（逐行精确）", f"缺 {miss}")
     if "f053" in frames:
         t = " ".join(texts(frames["f053"]))
         ok("存档到哪个槽" in t, "存档槽面板标题")
