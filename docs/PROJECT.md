@@ -452,13 +452,13 @@ Windows 侧（WinLibs clang + POSIX 兼容桩）已经做到的事实（实测�
 
 复验方压「模态判据」时暴露出一个比判据更严重的问题：**不给任何点击，剧情也会自己走完**。
 
-证据（`dialogLines` 逐帧，`GALBOX_TAPS` 只在第 3ij 帧点了一次「新游戏」）：
+证据（`dialogLines` 逐帧，`GALBOX_TAPS` 只在第 3 帧点了一次「新游戏」）：
 
 ```
-f003=2  f004=3  f005=4  f006=5  …  f040=76  … <｜｜begin▁of▁sentence｜｜>
+f003=2  f004=3  f005=4  f006=5  …  f040=76  f041=76（开菜单）… f045=80  f046=82
 ```
 
-每帧 +1～2 句，没有任何输入<｜｜begin▁of▁sentence｜｜>都具能推进。也就是说：之前所有「玩家点一下走一句<｜｜begin▁of▁sentence｜｜>##」的证据，实际<｜｜begin▁of▁sentence｜｜>坚持是自动播放，点击只是恰好叠加在上面。
+每帧 +1～2 句，没有任何输入也能推进。也就是说：之前所有「玩家点一下、走一句」的证据，实际都是自动播放，点击只是恰好叠加在上面。
 
 根因初判（未修）：宿主 idle pump 每帧 `timerCallback` 最多 8 拍，`while(b < 8 && status == mRun)`；而我们的骨架路径里 `[wait]/[s]` 没有把导体真按住（`status` 不落 `mWait`），于是每帧都被当真「空闲重发」继续跑。`global.__galboxAutoAdvance` 只控制「超时后兜底 click」，管不到这条。
 
