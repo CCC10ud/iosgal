@@ -60,6 +60,15 @@ need "帧数 ≥ 70（实得 $N）" "[ $N -ge 70 ]"
 need "无崩溃/断言" "! grep -qi 'segmentation\\|assert\\|abort' '$OUT/run.log'"
 need "无资源读取失败" "! grep -q 'open failed\\|read failed' '$OUT/run.log'"
 
+echo "== 3b. 面板多帧（模态判据用：每个面板连开 4 帧）"
+MODAL="$OUT/modal"
+mkdir -p "$MODAL"
+GALBOX_TAPS="3:167,355;40:1868,1044;45:200,900;50:1868,1044;52:960,332;57:200,900;61:1868,1044;63:960,420;68:200,900;72:1868,1044;74:960,640;79:200,900" \
+GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE="$OUT/probe.tjs" \
+  "$DUMPER" "$PACK" "$MODAL" 85 1920 1080 > /dev/null 2>&1
+MN=$(ls "$MODAL"/frames/*.json 2>/dev/null | wc -l | tr -d ' ')
+need "模态多帧 = 86（实得 $MN）" "[ $MN -ge 80 ]"
+
 echo "== 4. 帧内容"
 python3 - "$OUT/frames" <<'PY'
 import glob, json, sys
@@ -77,6 +86,13 @@ python3 tools/render_visual.py "$OUT/frames" "$OUT/png" --scale 0.75 > /dev/null
 for f in 2 30 41 53 59 65; do
   [ -s "$OUT/png/f$(printf %03d $f).png" ] && ok "f$(printf %03d $f).png" || bad "f$(printf %03d $f).png 缺失"
 done
+
+echo "== 5b. 离线判据（check_frames.py，含多帧模态）"
+if python3 tools/check_frames.py "$OUT/frames" --modal "$MODAL/frames" --csv "$OUT/manifest.csv" > "$OUT.check.log" 2>&1; then
+  ok "check_frames.py（见 $OUT.check.log）"
+else
+  bad "check_frames.py，见 $OUT.check.log"
+fi
 
 echo "== 6. 静态判据"
 if python3 tests/native.test.py > "$OUT/native.test.log" 2>&1; then ok "tests/native.test.py"; else bad "tests/native.test.py，见 $OUT.native.test.log"; fi
