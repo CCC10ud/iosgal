@@ -390,3 +390,30 @@ clang++ --version && python3 -c "import PIL; print(PIL.__version__)"
 在 Windows 上不要试图用 MSVC 跑 `build_tjs2_test.sh` / `build_dumper.sh`——那会得到「clang++ not found」的一串红，和代码无关。走 WSL Ubuntu，或在有 clang++ 的 Linux 机器上跑。
 
 `GALBOX_PROBE`、`GALBOX_TAPS` 里的路径用 POSIX 写法；包目录可以是 Windows 路径挂载后的 `/mnt/d/galbox/...`，但**切片目录必须在 WSL 本地盘**（`/mnt` 的 9p 文件系统读 800+ 小文件会把 70 帧跑成几分钟）。
+
+---
+
+## 附录 D · 在 Windows 上能复验到哪、不能到哪
+
+Windows 侧（WinLibs clang + POSIX 兼容桩）已经做到的事实（实测，2026-12-12）：
+
+| 项 | 结果 |
+| --- | --- |
+| `tests/native.test.py` | 1594 PASS / 0 FAIL（与 Linux 完全一致） |
+| `tests/ci.test.py` | 48 PASS / 0 FAIL |
+| M0–M2h 矩阵（`M2H_SOFT=1`） | exit 0，`libtjs2.a` 36 个 obj / 10.6 MB |
+| `tools/build_dumper.sh` | `realplay_dump.exe` 9.6 MB 编出，启动链 ok、UI 建层（可见层 0 → 82）、35 条音频 cue |
+| **绘制指令** | **0 条**；日志 `custom.ks Cannot convert ((int)13 to Object)` |
+
+**结论：Windows 可以判「编译 / 启动 / 建层 / 剧本推进」，不能判「画面」。**
+
+原因是硬契约，不是缺陷：`native/TJS2/tjs2_compat.h:38` 明写 `tjs_char` 由 `tjsTypes.h` 定为 `wchar_t`（4 字节），`TJS_W(X)=L##X`。Windows 的 `wchar_t` 是 2 字节（MSVC / MinGW ABI 都如此），文字测量与 `drawText` 路径在宽字符宽度上换算错位，于是层建起来了、绘制 op 全部抛掉。
+
+一个可交叉验证的旁证：Linux 上这条良性异常打在 `custom.ks:97`（`[begintrans]`/`[endtrans]`），Windows 上打在 `custom.ks:199`。同一份脚本、抛点不同，说明走的不是同一条转换路径。
+
+所以像素级判据只有两条路：
+
+1. **Linux（官方口径）**：按第 4 节跑 71 帧，`bash tools/reverify.sh quick` → 17 PASS / 0 FAIL；
+2. **离线证据包（没有 Linux 也能判）**：用交付的 `frames/*.json`（71 帧画布快照）+ `python3 tools/check_frames.py <frames>`，纯 JSON 判据、不需要 clang / Pillow / 真包，期望 **18 PASS / 0 FAIL**。
+
+`tools/check_frames.py` 判的就是手册 6.1 六屏与 6.4 #2 模态冻结：菜单十行齐全、存档槽三行、历史 ≥12 行、设置三行、面板打开期间对白不前进。
