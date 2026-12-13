@@ -728,10 +728,27 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 > 解析失败会让后面几条断言被**静默跳过**（总数从 59 掉到 55，却只报 2 FAIL）。
 > 已改成「解析失败就把这条链上的判断一次性判红」，避免再出现「少了检查却看不出来」。
 
-### K.4 诚实边界
+### K.4 编译证据（macOS runner，补上了「Swift 没编过」这个洞）
 
-- **没有真机验证。**本机没有 Xcode／iOS SDK，`swiftc` 也不在，Swift 改动只做了静态断言与人工读；
-  「`.xp3` 在选择器里不再灰」这句必须上真机才敢说成立。
+本机没有 Xcode／iOS SDK，但仓库的 GitHub Actions 在**每次 push 时**都会在 macOS runner 上
+`xcodebuild archive` 并 ad-hoc 签名出 ipa。M298 这次直接用了它：
+
+| 项 | 结果 |
+| --- | --- |
+| 运行 | `build-native-ipa.yml`，commit `eb4edc3`（M298），**completed / success** |
+| macOS 侧步骤 | 工具链体检 → XP3 夹具 → C++ 内核自检 → TJS2 交叉编译 → **原生工程静态校验** → **xcodebuild archive** 全部 success |
+| 产物 | `GalBoxNative-unsigned.ipa`（1,818,439 B，sha256 `61554841…d09eb8`）、`GalBoxNative-adhoc.ipa`（1,840,314 B，sha256 `f3b0ec9d…a640e`） |
+| `tools/verify_ipa.py` | **15 PASS / 0 FAIL**（bundle id / Mach-O arm64 / 非空壳 / 隐私清单 / 内置 xp3 / 零 WebView） |
+| ipa 内 Info.plist | `GalBoxBuild=eb4edc3`、`UTImportedTypeDeclarations=['com.galbox.xp3']`、`CFBundleDocumentTypes=['GalBox 游戏包（XP3）','GalBox 导入包（ZIP）']`、`MinimumOSVersion=15.0` |
+
+也就是说：**Swift 改动在 arm64 上真的编过了，声明也真的进了 ipa 的 Info.plist** ——
+这两条不再是「只在静态断言里成立」。
+
+### K.5 仍然没验证的（真机）
+
+- 「`.xp3` 在选择器里不再灰」「文件里点开 → 用 GalBox 打开真的落到导入流程」这两条
+  **必须上真机**才算成立；本机能给的最强证据是 ipa 里的声明 + 编译通过。
+- `asCopy: true` 仍然是默认，2.31 GB 的包会被系统整包拷进容器（慢，且可能被 provider 拒绝）。
 - `asCopy: true` 仍然是默认：2.31 GB 的包会被系统整包拷进容器，慢且可能被 provider 拒绝。
   原地读取（`asCopy:false` + security scope）的代码路径这次已经铺好（M193 曾因外部容器
   不支持 in-place 而退出），但**要不要切回去取决于真机实测**，这轮不动默认值。
