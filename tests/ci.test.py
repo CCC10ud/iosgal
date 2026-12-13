@@ -245,6 +245,23 @@ ok(lib.find("stopAccessingSecurityScopedResource") >
    lib.find("DispatchQueue.global(qos: .userInitiated).async"),
    "security scope 在异步拷贝块里才释放（不是函数一返回就丢）")
 
+print("\n[8] 大包怎么进来（M299：原位连接 vs 拷进 App）")
+# 症状：2.31 GB 的 data.xp3 用「拷进 App」等于再占 2.31 GB，系统整包拷还常失败。
+# 原位连接只存 security-scoped bookmark，一个字节都不拷。应用两样都有选择。
+ok("asCopy: !inPlace" in lib,
+   "选择器按模式切换 asCopy（原位模式必须 false，否则系统先拷一份）")
+ok("private func linkPicked(_ urls: [URL])" in lib and
+   "PackageBookmarks.shared.add(LinkedPackage(" in lib and
+   "PackageBookmarks.shared.makeBookmark(url)" in lib,
+   "原位连接会建书签并写进书签库（不是只弹个提示）")
+ok('inPlace: true' in lib and 'inPlace: false' in lib,
+   "两条路都摆进了「添加游戏」菜单（文件夹/文件 × 原位/拷贝）")
+ok("startAccessingSecurityScopedResource" in lib and
+   lib.find("linkPicked") < lib.find("PackageBookmarks.shared.add("),
+   "先拿到 security scope 再建书签（顺序反了会拿到无效书签）")
+ok("这个位置不支持原地打开" in lib,
+   "原位模式被系统 cancelled 时有可操作提示（不然就是「点了没反应」）")
+
 app = open(os.path.join(ROOT, "ios-native", "GalBoxNative",
                         "AppDelegate.swift"), encoding="utf-8").read()
 ok("func application(_ app: UIApplication, open url: URL" in app and

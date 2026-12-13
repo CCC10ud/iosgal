@@ -671,22 +671,32 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         // 关键：iPad 上「.item + .folder」混在一起等于「打开」模式 —— 点文件夹会
         // 导航进去，而不是选中它，delegate 永远不回调，看起来就是「点了没反应」。
         // 选文件夹必须用纯 .folder（这时点文件夹=选中，导航栏出现「打开」按钮）。
+        // M299：拷贝 / 原位两条路都摆出来。2.31 GB 的 data.xp3 用「拷进 App」
+        // 等于再占 2.31 GB，而且是系统整包拷（慢、网盘还可能中途断）；
+        // 原位连接只存一个 security-scoped bookmark，一个字节都不拷。
         let sheet = UIAlertController(
             title: "添加游戏",
-            message: "选文件夹：原地读取，一个字节都不用拷。\n选文件：适合 .xp3 / .zip。",
+            message: "原位连接：不拷贝，直接读原位置（适合大包）。\n"
+                   + "拷进 App：把包搬进来（最稳，网盘位置必须走这条）。",
             preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "选择游戏文件夹", style: .default) { [weak self] _ in
-            self?.presentPicker(folders: true)
+        sheet.addAction(UIAlertAction(title: "游戏文件夹 · 原位连接（不拷贝）", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: true, inPlace: true)
         })
-        sheet.addAction(UIAlertAction(title: "选择 .xp3 / .zip 文件", style: .default) { [weak self] _ in
-            self?.presentPicker(folders: false)
+        sheet.addAction(UIAlertAction(title: "游戏文件夹 · 拷进 App", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: true, inPlace: false)
+        })
+        sheet.addAction(UIAlertAction(title: ".xp3 / .zip 文件 · 原地读取（不拷贝）", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: false, inPlace: true)
+        })
+        sheet.addAction(UIAlertAction(title: ".xp3 / .zip 文件 · 拷进 App", style: .default) { [weak self] _ in
+            self?.presentPicker(folders: false, inPlace: false)
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
         present(sheet, animated: true)
     }
 
-    private func presentPicker(folders: Bool) {
+    private func presentPicker(folders: Bool, inPlace: Bool = false) {
         // 文件夹模式有个反直觉的坑：选择器会直接停在**上次进过的那一层**（比如
         // 已经身在 open. 里面），这时点右上「打开」是没有选中项、所以什么都不会
         // 发生 —— 看起来就是「点了没反应」。所以先讲清楚：
@@ -696,16 +706,19 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             message: "1. 如果已经进到游戏目录里，先点左上角返回上一级；\n"
                    + "2. 单点文件夹本身（变蓝＝已选中），再点右上「打开」。\n"
                    + "在目录**里面**点「打开」不会有反应，因为那时没有选中任何文件夹。\n\n"
-                   + "点「打开」后系统会先把整包拷进 App（这一段由系统画进度条），"
-                   + "拷完 App 里会立刻出现条目。",
+                   + (inPlace
+                      ? "这条路**不拷贝**：只记一个书签，读的是原位置。"
+                        + "所以文件别挪走、别改名。"
+                      : "点「打开」后系统会先把整包拷进 App（这一段由系统画进度条），"
+                        + "拷完 App 里会立刻出现条目。"),
             preferredStyle: .alert)
         tips.addAction(UIAlertAction(title: "知道了", style: .default) { [weak self] _ in
-            self?.showSystemPicker(folders: folders)
+            self?.showSystemPicker(folders: folders, inPlace: inPlace)
         })
         present(tips, animated: true)
     }
 
-    private func showSystemPicker(folders: Bool) {
+    private func showSystemPicker(folders: Bool, inPlace: Bool) {
         // asCopy: true 不是「我们想多拷一份」，而是**唯一能拿到交付的模式**：
         // asCopy: false（原地打开）要求来源支持 in-place，而游戏目录常常在别的
         // App 的容器里（百度网盘 HD / 其它模拟器），系统会直接判失败并回调
@@ -716,9 +729,13 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         // 时，某些 provider（尤其目录在别的 App 容器里、文件又特别大）会把
         // data.xp3 显示成灰色不可点 —— 系统认为「没有 App 认领这个类型」。
         // 文件夹模式仍然只认 .folder（选目录是另一条路）。
+        // M299：inPlace 时 asCopy 必须是 false —— 那样拿到的才是原始 URL
+        // （带 security scope），我们存书签、直接 fopen；true 会先让系统拷一份，
+        // 2.31 GB 的包在网盘位置基本等于必然失败。
+        pendingInPlace = inPlace
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: folders ? [.folder] : GalBoxFileTypes.importable,
-            asCopy: true)
+            asCopy: !inPlace)
         picker.allowsMultipleSelection = true
         picker.delegate = self
         Self.log("present picker folders=\(folders)")
@@ -733,13 +750,24 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        Self.log("picker cancelled")
+        Self.log("picker cancelled inPlace=\(pendingInPlace)")
         dismissOverlay()
+        if pendingInPlace {
+            // 原位模式最常见的就是这个：来源不支持原地打开（网盘/别的 App 容器），
+            // 系统直接回 cancelled，一句提示都没有。
+            showMessage("这个位置不支持原地打开",
+                        "系统没有把文件交出来（常见于网盘、别的 App 容器里的文件）。\n"
+                        + "换成「拷进 App」那条路再试一次。")
+        }
     }
 
     // MARK: - 添加游戏：先试原地读取，读不出来才拷贝（拷贝走带进度条那条路）
 
     private var importOverlay: ImportHUD?
+
+    /// 本次选择器是「原位连接」还是「拷进 App」。delegate 回调里拿不到这个信息，
+    /// 只能在弹选择器时记下来（同一时刻只有一个选择器在跑）。
+    private var pendingInPlace = false
 
     private func addOverlay(_ hud: ImportHUD, cancel token: ImportCancelToken) {
         hud.onCancel = {
@@ -763,8 +791,44 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
-        Self.log("didPick n=\(urls.count) first=\(urls.first?.lastPathComponent ?? "-")")
-        importPicked(urls)
+        Self.log("didPick n=\(urls.count) first=\(urls.first?.lastPathComponent ?? "-") inPlace=\(pendingInPlace)")
+        if pendingInPlace { linkPicked(urls) } else { importPicked(urls) }
+    }
+
+    /// M299：原位连接 —— 只存 security-scoped bookmark，一个字节都不拷。
+    /// 之后每次打开都靠 `PackageBookmarks.resolve` 重新解析（文件被挪走就失效，
+    /// 那时会提示重新添加）。
+    private func linkPicked(_ urls: [URL]) {
+        let fm = FileManager.default
+        var added: [String] = []
+        var failed: [String] = []
+        for url in urls where !url.lastPathComponent.hasPrefix(".") {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            let name = url.lastPathComponent
+            let engine = isDir.boolValue ? GBEngineBridge.detectEngine(atPath: url.path) : "kirikiri"
+            guard let bm = PackageBookmarks.shared.makeBookmark(url) else {
+                Self.log("link fail \(name)（系统没给书签）")
+                failed.append(name)
+                continue
+            }
+            PackageBookmarks.shared.add(LinkedPackage(id: UUID().uuidString, name: name,
+                                                      bookmark: bm, engine: engine,
+                                                      isFolder: isDir.boolValue, addedAt: Date()))
+            Self.log("link ok \(name) dir=\(isDir.boolValue) engine=\(engine)")
+            added.append(name)
+        }
+        reload()
+        if !failed.isEmpty {
+            showMessage("有几项没连上",
+                        "系统没给这些位置书签：\n" + failed.joined(separator: "\n")
+                        + "\n\n常见于网盘/别的 App 容器。换成「拷进 App」那条再试一次。")
+        } else if !added.isEmpty {
+            showMessage("已连接（未拷贝）",
+                        added.joined(separator: "\n") + "\n\n以后直接从列表点开，读的是原位置。")
+        }
     }
 
     /// 真正干活的那条路：选择器选中、以及「文件里点开 → 用 GalBox 打开」共用。
