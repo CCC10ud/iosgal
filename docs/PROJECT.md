@@ -779,6 +779,11 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 | `documentPickerWasCancelled` | 原位模式被系统 `cancelled`（网盘/别的 App 容器最常见）时弹「这个位置不支持原地打开 / 换成拷进 App」—— 不再「点了没反应」 |
 | 提示页文案 | 按模式改写：原位说「文件别挪走、别改名」，拷贝说「系统会先整包拷」 |
 
+> 顺手抓到一条 M298 就带进来的真缺陷：界面文案里混着 Markdown 强调符号——
+> 「在目录\*\*里面\*\*点」这种会**原样**显示给玩家（`**` 在 UILabel 里不是语法）。
+> 这轮改成纯中文，并加判据第 9 条：用正则扫 Swift 里的字符串字面量，
+> 出现 `**` 就判红（反例实测 `64 PASS / 1 FAIL`，恢复后 `65 PASS / 0 FAIL`）。
+
 ### L.3 判据（静态 5 条 + 反例）
 
 `tests/ci.test.py` 新增第 8 组：（1）`asCopy: !inPlace` 存在；（2）`linkPicked` 里**真的**建了书签并写进书签库；
@@ -788,7 +793,8 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 
 **反例**：把 `PackageBookmarks.shared.add(LinkedPackage(` 改成不写库（只 new 一个对象丢掉），
 `ci.test.py` 立刻 `62 PASS / 2 FAIL`（建书签 / 顺序两条），exit 1；恢复后 `64 PASS / 0 FAIL`。
-`native.test.py` 1,594、`ci.test.py` 64 全绿。
+第 9 条（文案里的 `**`）同样造过反例：塞回 `**不拷贝**` 就 `64 PASS / 1 FAIL`。
+最终 `native.test.py` **1,594 / 0**、`ci.test.py` **65 / 0**。
 
 ### L.4 这轮**没有**验证的
 
@@ -796,3 +802,5 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
   网盘占位文件是不是可读，本机没有 iOS 设备/SDK）。
 - 「原位被拒 → 提示 → 用户改用拷贝」这条人机闭环，同样只在代码层面成立。
 - 列表里 `P3` 那条：书签失效（文件被挪走）后的提示文案未实测。
+- 真机 ipa 这次只证明「Swift 编过 + 字符串进了二进制」（`GalBoxBuild` / 五条原位文案都在 Mach-O 里），
+  不能证明「点开真的读到原位置」。
