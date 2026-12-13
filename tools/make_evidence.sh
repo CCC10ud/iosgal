@@ -102,4 +102,5 @@ rm -f "$ZIP"
 rm -rf "$STAGE"
 echo "OK: $ZIP"
 ls -l "$ZIP"
-sha256sum "$ZIP" | tee "$ZIP.sha256"
+# 旁车清单只写文件名（用户可能在不同目录下 sha256sum -c）
+(cd "$(dirname "$ZIP")" && sha256sum "$(basename "$ZIP")") | tee "$ZIP.sha256"
