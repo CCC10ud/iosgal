@@ -796,6 +796,20 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 第 9 条（文案里的 `**`）同样造过反例：塞回 `**不拷贝**` 就 `64 PASS / 1 FAIL`。
 最终 `native.test.py` **1,594 / 0**、`ci.test.py` **65 / 0**。
 
+### L.3b 编译证据（macOS runner）
+
+| 项 | 结果 |
+| --- | --- |
+| 运行 | `build-native-ipa.yml`，commit `45bc65b`（M299），**completed / success**（run 49119844551，Linux + macOS 两个 job 全绿） |
+| macOS 步骤 | 工具链体检 → XP3 夹具 → C++ 内核自检 → ImageIO WebP → TJS2 宿主 → iOS arm64 交叉编译 → 音频交叉编译 → 原生工程静态校验 → CI 出包自检 → **`xcodebuild archive`** 全 success |
+| 产物 | `GalBoxNative-unsigned.ipa` 1,823,043 B（sha256 `01203339…cbcbde`）、`GalBoxNative-adhoc.ipa` 1,844,725 B（sha256 `c195848d…f9d364`） |
+| `tools/verify_ipa.py` | **15 PASS / 0 FAIL** |
+| ipa 内 Info.plist | `GalBoxBuild=45bc65b`、`UTImportedTypeDeclarations=['com.galbox.xp3']`、两条 `CFBundleDocumentTypes`、`MinimumOSVersion=15.0` |
+| 原位文案真的进了二进制 | `原位连接（不拷贝）` / `原地读取（不拷贝）` / `这个位置不支持原地打开` / `这条路不拷贝` / `在目录里面点` 五条都在 Mach-O 里 |
+
+> 二进制里搜 `**` 会命中 442 处，但逐处看都是指令字节（`0x2A2A`），**不是**文案 ——
+> 也就是说「文案里没有 Markdown」这条在打出来的包里也成立。
+
 ### L.4 这轮**没有**验证的
 
 - 能不能真的在原地读出 2.31 GB 的 `data.xp3` —— **必须真机**（provider 是不是给 scope、
