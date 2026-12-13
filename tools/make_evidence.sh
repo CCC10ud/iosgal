@@ -2,7 +2,7 @@
 # make_evidence.sh — 把一次 reverify 的产物打成「复验方解压就能跑」的证据包
 #
 #   bash tools/reverify.sh quick        # 先拍帧（约 3–5 分钟）
-#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m298.zip
+#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-<MILESTONE>.zip（默认取脚本里的 MILESTONE）
 #
 # 包内结构（自包含，不需要 clang、不需要 Pillow、不需要游戏包）：
 #   frames/         六屏那套 71 帧 JSON
@@ -18,7 +18,8 @@ cd "$ROOT"
 
 SRC="${SRC:-/tmp/galbox-reverify}"
 OUT="${OUT:-/tmp/ev-m292}"
-ZIP="${ZIP:-$ROOT/../galbox-evidence-m298.zip}"
+MILESTONE="${MILESTONE:-m299}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-$MILESTONE.zip}"
 
 [ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
 
@@ -49,9 +50,9 @@ GalBox 原生 · 证据包（M298）
 
 判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
 
-  unzip galbox-evidence-m298.zip && cd bundle
+  unzip galbox-evidence-<MILESTONE>.zip && cd bundle
   python3 tools/accept.py            # 一条命令：包自校验 + 判据 + 反例，全绿才 0
-  python3 tools/accept.py --zip ../galbox-evidence-m298.zip   # 也可以直接对着 zip
+  python3 tools/accept.py --zip ../galbox-evidence-<MILESTONE>.zip   # 也可以直接对着 zip
 
 想分开看，就是下面这两条：
 
