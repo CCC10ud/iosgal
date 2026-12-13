@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：M298（系统认领 .xp3：导入类型 +「用 GalBox 打开」入口 / M296：转场默认开、89 个 M2h 场景 0 未过）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
+> 版本基线：M299（大包「原位连接」进来，一个字节不拷｜M298：系统认领 `.xp3` +「用 GalBox 打开」入口｜M296：转场默认开、89 个 M2h 场景 0 未过）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
 
 ---
 
@@ -308,6 +308,7 @@ git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.
 | P3 | 切片集缺后段章节（如 `523・サブ－芦花（after）`） | **数据缺口**：切片只带 `001/002/003` 三本 `.scn`（`work/rp/scn` 共 6 个文件），scenelist 里另外 89 本不在包里。播到章尾停在最后一句，不报错不崩；完整包的 `data.xp3` 里有全本 |
 | P2 | BGM 名对不上（`bgm01` vs 包里的 `BGM46.opus`） | 剧本里是 `[playbgm storage="bgm01"]`，切片里只有 `BGM46/52/54.opus.sli` 三个文件。**M297 更正**：先前写的「别名表在 TJS2100 字节码里」**没有证据** —— 把整个切片按 UTF-8 与 UTF-16LE 各搜了一遍，`bgm01` 只出现在 `scn/001・アーサー王ver1.07.ks.scn` 里，`BGM46` 在任何文件里都搜不到，`system/BGM.tjs`（TJS2100 字节码）里也没有 `bgm0x`/`BGMxx` 字符串。也就是说**切片里根本不存在这张映射表**，那 3 个 `BGM*.opus` 是切片时挑的，剧本从没引用它们；完整包里有没有别名表**未验证**（要拿到 `data.xp3` 才能查）。宿主侧把 storage 原样交给平台（`GBEngineBridge.mm` 的 `gArchive.resolveResource`），补扩展名/别名的逻辑在 iOS 侧，本机无法测 |
 | P3 | 切片集没有 `bgm/`、`sound/` 音频本体 | 只有 `.sli` 索引（16 K / 84 K）。`voice/` 里带 33 个 `.ogg` 样本，解码链路已实测出声（见附录 H）；要整包出声必须用完整包 |
+| P3 | 原位连接的文件被挪走/改名后打不开 | 书签指向的是路径本身，移动即失效。列表里点开时会重新探测，读不到就退回「拷贝进 App」；**不会**自动修书签（真机未验证「挪走后提示是否正确」） |
 | P3 | E-mote 立绘动效未实现 | 该作 `Plugins.link("motionplayer.dll")`，动效数据（`.psb`）不在切片里；静态立绘（`.tlg` 合成）正常 |
 
 > M293 已修并移出本表：**读档落点差 1–3 句**、**章节回览显示 `com_part_2:2`**、**预览图字号偏大（旧结论不成立，见 4.3）**。修法与实测见附录 H。
@@ -748,8 +749,50 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 
 - 「`.xp3` 在选择器里不再灰」「文件里点开 → 用 GalBox 打开真的落到导入流程」这两条
   **必须上真机**才算成立；本机能给的最强证据是 ipa 里的声明 + 编译通过。
-- `asCopy: true` 仍然是默认，2.31 GB 的包会被系统整包拷进容器（慢，且可能被 provider 拒绝）。
-- `asCopy: true` 仍然是默认：2.31 GB 的包会被系统整包拷进容器，慢且可能被 provider 拒绝。
-  原地读取（`asCopy:false` + security scope）的代码路径这次已经铺好（M193 曾因外部容器
-  不支持 in-place 而退出），但**要不要切回去取决于真机实测**，这轮不动默认值。
+- 原位读取的**创建入口**在 M298 当时还没有（`makeBookmark` 是死代码），已由 **M299** 补上：
+  两条路都摆进菜单，「拷进 App」仍是其中之一，默认不再强制整包拷。见附录 L。
 - 已声明的扩展名只有 `xp3`；`.ks`/`.tjs`/`.xp3` 之外的散装文件仍靠 `.item` 兜底。
+
+---
+
+## 附录 L · M299：2.31 GB 的包不该整包拷（原位连接）
+
+### L.1 缺的到底是什么
+
+`LinkedPackage` / `PackageBookmarks`（`makeBookmark(url:timeout:)` / `resolve` / `add` / `remove`）、
+`reload()` 里的 `.bookmark` 行、`didSelectRow` 的 `.bookmark` 分支（解析 → `startAccessing`
+→ `PackageProbe.playableRoot` 探测 → 不可读就 `offerCopy` 走 `runCopy`）——**读的一侧全都在**。
+
+缺的只有**写的一侧**：`PackageBookmarks.makeBookmark` **零调用点**，是死代码；
+`importPackage()` 的 action sheet 只有「选文件夹 / 选 .xp3 .zip」两项，
+两者最后都落到 `asCopy: true`。也就是说：不管包多大，系统都会先整包拷进容器。
+2.31 GB 的 `data.xp3` 在网盘位置基本等于必然失败（先下载再拷，中途断就白等）。
+
+### L.2 改了什么
+
+| 位置 | 改动 |
+| --- | --- |
+| `importPackage()` | action sheet 从 2 项变 4 项：文件夹 ×（原位 / 拷贝）、`.xp3`·`.zip` ×（原位 / 拷贝），文案里直接写「不拷贝」「适合大包」 |
+| `presentPicker(folders:inPlace:)` → `showSystemPicker(folders:inPlace:)` | `asCopy: !inPlace`：原位模式必须 `false`，拿到的才是原始 URL（带 security scope） |
+| 新增 `linkPicked(_:)` | 对每个 URL：`startAccessing` → 判目录/引擎 → `makeBookmark` → `PackageBookmarks.add(LinkedPackage(...))` → `stopAccessing`；**一个字节都不拷** |
+| `pendingInPlace` | delegate 回调拿不到模式，弹选择器时记下来，`didPickDocumentsAt` 据此分流 `linkPicked` / `importPicked` |
+| `documentPickerWasCancelled` | 原位模式被系统 `cancelled`（网盘/别的 App 容器最常见）时弹「这个位置不支持原地打开 / 换成拷进 App」—— 不再「点了没反应」 |
+| 提示页文案 | 按模式改写：原位说「文件别挪走、别改名」，拷贝说「系统会先整包拷」 |
+
+### L.3 判据（静态 5 条 + 反例）
+
+`tests/ci.test.py` 新增第 8 组：（1）`asCopy: !inPlace` 存在；（2）`linkPicked` 里**真的**建了书签并写进书签库；
+（3）4 个入口文案里原位/拷贝各出现；（4）`startAccessing` 在 `add` 之前（顺序反了会拿到无效书签）；
+（5）cancelled 分支有可操作提示。`native.test.py` 原来钉死的 `asCopy: false` 改成 `asCopy: !inPlace`
+（否则「加拷贝路」会被旧断言判红——那正是这次必须改的）。
+
+**反例**：把 `PackageBookmarks.shared.add(LinkedPackage(` 改成不写库（只 new 一个对象丢掉），
+`ci.test.py` 立刻 `62 PASS / 2 FAIL`（建书签 / 顺序两条），exit 1；恢复后 `64 PASS / 0 FAIL`。
+`native.test.py` 1,594、`ci.test.py` 64 全绿。
+
+### L.4 这轮**没有**验证的
+
+- 能不能真的在原地读出 2.31 GB 的 `data.xp3` —— **必须真机**（provider 是不是给 scope、
+  网盘占位文件是不是可读，本机没有 iOS 设备/SDK）。
+- 「原位被拒 → 提示 → 用户改用拷贝」这条人机闭环，同样只在代码层面成立。
+- 列表里 `P3` 那条：书签失效（文件被挪走）后的提示文案未实测。
