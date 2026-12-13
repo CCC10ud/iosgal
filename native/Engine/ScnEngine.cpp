@@ -1162,9 +1162,15 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             // setupTrans → KAGEnvBase.addAction，这条链在我们骨架上必抛
             // 「致命的なエラー」（__scn_seg.ks:63），而且一抛就把整段剧本杀掉：
             // 进正文后 17 帧全是白屏、dialogLines 恒 0，根因就在这里。
-            // 转场只是视觉效果，硬切不影响「画面/文字正确」。要复验转场时
-            // 用 GALBOX_TRANS=1 打开。
-            if (std::getenv("GALBOX_TRANS")) {
+            // 转场只是视觉效果，硬切不影响「画面/文字正确」。
+            // M296：**默认改成开**。M295 那轮实测过：转场真的走起来之后，
+            // transCalls>5、REALSCN 整本 181 句喂到底、REALSCNTAP 400 下推进
+            // 136 帧（M292 换 TapAt 之后才成立，之前「推不动」是判据在用帧钟
+            // 冒充点击）。整跑 89 个 M2h 场景 0 FAIL、真切片 86 帧判据 0 FAIL、
+            // 对白一路走到 74 行 —— 也就是说 addAction 这条历史死路已经通了。
+            // 想回到硬切做对照，用 GALBOX_NOTRANS=1（GALBOX_TRANS 保留兼容，
+            // 显式打开也仍然算开）。
+            if (!std::getenv("GALBOX_NOTRANS")) {
                 if (n.transMs > 0) out += " time=" + std::to_string(n.transMs);
                 if (!n.transMethod.empty()) out += " trans=" + n.transMethod;
             }

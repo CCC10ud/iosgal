@@ -3807,10 +3807,10 @@ ok("__titleButton" in _kp14 and "_titleBegin" in _kp14 and
 
 ok("trans=" in _se14 and "_transCalls" in _kp14 and
    "kag.mainConductor._transCalls > 5" in _io14 and
-   'getenv("GALBOX_TRANS") ? 111111110LL : 11111110LL' in _io14,
-   "M19/M295：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数；"
-   "默认（不发 time/trans）只要求到 11111110，GALBOX_TRANS=1 时才要求一亿位"
-   "（111111110，实测打开后确为 111111110）")
+   'getenv("GALBOX_NOTRANS") ? 11111110LL : 111111110LL' in _io14,
+   "M19/M296：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数；"
+   "M296 起**默认开着**（要求一亿位 111111110），GALBOX_NOTRANS=1 做硬切对照时"
+   "只要求到 11111110")
 
 ok("voice/\" + voice + \".ogg" in _se14 and "voices pile up" in _io14,
    "M18：语音 storage 补成 voice/<id>.ogg（裸名平台打不开），"

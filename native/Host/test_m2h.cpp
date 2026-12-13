@@ -6690,7 +6690,9 @@ static int RunCaseRealScn(const char *dir) {
     // 但紧接着的 REALSCNTAP 就「400 次点击推不动下一句」—— 也就是说转场本身
     // 不再是死路，但和喂句子的泵还没对齐。所以：默认必须**没有**转场位，
     // 打开开关时才要求它真的走过。
-    const long long wantPv = std::getenv("GALBOX_TRANS") ? 111111110LL : 11111110LL;
+    // M296：转场默认开（ScnEngine 只有在 GALBOX_NOTRANS=1 时才硬切），
+    // 所以默认就要求一亿位；硬切对照时只要求到 11111110。
+    const long long wantPv = std::getenv("GALBOX_NOTRANS") ? 11111110LL : 111111110LL;
     if (IntField(j, "probeValue") < wantPv) {
         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),

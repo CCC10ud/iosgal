@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：M295（M2h 全绿：hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜上一出包基线 `90492b6`（M292）｜最后更新：2026-12-13
+> 版本基线：M296（换场转场默认打开并已验证：89 个 M2h 场景 0 未过 / 真切片 86 帧判据 0 FAIL）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
 
 ---
 
@@ -297,11 +297,14 @@ git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.
 | P2 | BGM 名是**别名**，宿主没解析 | 剧本里是 `[playbgm storage="bgm01"]`，包里文件叫 `BGM46.opus`；别名表在游戏的 TJS2100 字节码里（`system/BGM.tjs` 等），可读脚本里搜不到 `bgm01`。所以**即使拿完整包，BGM 也不会出声**；SE 用的是字面名（`sound\≪エフェクト21.ogg`），能直接命中。补法：解析字节码里的别名表，或按 `bgmNN` 与 `BGMnn` 的编号规则兜底试名 |
 | P3 | 切片集没有 `bgm/`、`sound/` 音频本体 | 只有 `.sli` 索引（16 K / 84 K）。`voice/` 里带 33 个 `.ogg` 样本，解码链路已实测出声（见附录 H）；要整包出声必须用完整包 |
 | P3 | E-mote 立绘动效未实现 | 该作 `Plugins.link("motionplayer.dll")`，动效数据（`.psb`）不在切片里；静态立绘（`.tlg` 合成）正常 |
-| P2 | 换场转场默认关闭（`GALBOX_TRANS=1` 才发 `time=`） | M260 起 `ScnEngine` 不给 `[bg]` 写 `time/trans`：带 time 的 bg 会走 `KAGEnvBase.addAction`，历史上直接把剧本掐断（进正文 17 帧全白）。M295 复测：打开后转场真的走起来（`transCalls>5`，probeValue 111111110），但**点击喂句子的泵还没和转场对齐**（400 次点击推不动下一句）。所以默认硬切，开关留给下一步 |
 
 > M293 已修并移出本表：**读档落点差 1–3 句**、**章节回览显示 `com_part_2:2`**、**预览图字号偏大（旧结论不成立，见 4.3）**。修法与实测见附录 H。
 >
-> M295 起 **M2h 里程碑套件全绿**（88 个场景 0 未过）。原先挂着的 7 条里有 3 条是真缺陷、4 条是判据本身写错，逐条见附录 I。
+> M296 已修并移出本表：**换场转场默认关闭**。M295 那句「400 次点击推不动下一句」不成立 ——
+> 是判据拿帧钟冒充点击（M292 已改 `TapAt`，但结论没跟着改）。转场现在**默认开**，
+> 硬切对照用 `GALBOX_NOTRANS=1`。见附录 J。
+>
+> M295 起 **M2h 里程碑套件全绿**（89 个场景 0 未过）。原先挂着的 7 条里有 3 条是真缺陷、4 条是判据本身写错，逐条见附录 I。
 
 ---
 
@@ -613,10 +616,60 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 
 | 项 | 结果 |
 | --- | --- |
-| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | **88 个场景 0 未过**（原来 7 条红），exit 0 |
+| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | **89 个场景 0 未过**（原来 7 条红），exit 0（M296 更正：先前写 88 是数漏了 `A` 这一条不带 `M2H_RESULT` 的） |
 | `python3 tests/native.test.py` | 1594 / 0 |
 | `python3 tests/ci.test.py` | 48 / 0 |
 | `python3 tools/verify_native.py` | 53 / 0 |
 | `bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0 |
 
 单场景复跑（不用整条构建链）：`tools/m2h_case.sh SYSHOOK`，可一次给多个场景名。
+
+---
+
+## 附录 J · M296：换场转场默认打开（旧结论「转场喂不动句子」不成立）
+
+### J.1 先撤回一句旧话
+
+§8 原来挂着一条 P2：「`GALBOX_TRANS=1` 时转场能走，但 400 次点击推不动下一句」。
+这句话**不成立**，来源是把两件事混在一起：
+
+- M260 写下这条时，REALSCNTAP 还在用 `GalBoxTJS2AdvanceTap()` 冒充点击。那个函数从 M292 起
+  只当帧钟用（喂句子要求 `clicked==1`，只有带坐标的 `TapAt` 才竖 `__galboxClickPulse`），
+  所以「推不动」纯粹是**一下都没点进去**，跟转场没关系。
+- M292 换 `TapAt` 之后这一条其实已经好了，但 §8 那行没跟着改，一直留到 M295 复验时被照抄。
+
+### J.2 这次做的验证（打开转场，全链路重跑）
+
+| 项 | 结果 |
+| --- | --- |
+| `GALBOX_TRANS=1` 整跑 M2h | **89 个场景全部 exit 0**，0 条 `M2H_RESULT=FAIL`；REALSCN `probeValue=111111110`（转场位真的亮） |
+| `GALBOX_TRANS=1 bash tools/reverify.sh quick` | 23 / 0；`check_frames` **86 / 0**；`selftest` **11 / 0** |
+| 真切片帧 | 71 帧里 **66 帧带 `transReports`**，对白一路到 **74 行**，`png` 三张关键帧色数 6.3–7.6 万（不是白屏） |
+| `GALBOX_TRANS=1 tools/m2h_case.sh REALSCN` | REALSCNTAP 400 下推进 **3 → 136 帧**，与关闭转场时一致 |
+
+结论：`KAGEnvBase.addAction` 这条历史死路早通了（M260 之后再没触发「致命的なエラー」），
+转场只是把换场做成渐变，既不掐剧本也不卡喂句。
+
+### J.3 改了什么
+
+- `native/Engine/ScnEngine.cpp`：`[bg]` 的 `time=`/`trans=` 从「`GALBOX_TRANS` 才发」改成
+  「**默认发**，`GALBOX_NOTRANS` 才硬切」；`GALBOX_TRANS` 保留兼容（显式打开仍然是开）。
+- `native/Host/test_m2h.cpp`：REALSCN 的转场位改成 `GALBOX_NOTRANS ? 11111110 : 111111110`。
+- `tests/native.test.py`：M19 静态断言同步成 `GALBOX_NOTRANS` 三元式。
+
+### J.4 改完的实测
+
+| 项 | 结果 |
+| --- | --- |
+| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh`（默认，转场开） | **89 场景 / 0 未过**，exit 0 |
+| `GALBOX_NOTRANS=1 tools/m2h_case.sh REALSCN` | PASS，`probeValue` 回落到 11111110（硬切对照仍然可用） |
+| `python3 tests/native.test.py` | 1594 / 0 |
+| `python3 tests/ci.test.py` | 48 / 0 |
+| `python3 tools/verify_native.py` | 53 / 0 |
+| `bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0 |
+
+### J.5 仍然不做的
+
+转场只做「按时长渐变」，不做 KAGEX 的 `trans=universal/crossfade` 各方法差异
+（`trans=` 名会原样传下去，但宿主按统一淡入淡出处理）。真机上观感够用；要逐方法复刻
+属于观感打磨，不影响「真跑」判定。
