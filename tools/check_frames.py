@@ -122,8 +122,12 @@ def chapter_check(frames, tag):
         return
     allrows = [chapter_rows(frames[k]) for k in hit]
     rows = allrows[-1]
-    ok(all(len(r) >= 9 for r in allrows),
-       f"章节回览列出 ≥9 章（{len(hit)} 帧，最少 {min(len(r) for r in allrows)} 行）")
+    # 面板只列**包里真有的章**：切片带 3 本就该 3 行 + 关闭行。行数下限按
+    # 「至少 2 章 + 关闭」判，同时要求没有空行。
+    ok(all(len(r) >= 3 for r in allrows),
+       f"章节回览行数 = 章数+关闭（{len(hit)} 帧，最少 {min(len(r) for r in allrows)} 行）")
+    ok(all(0 < len(r) == len([x for x in r if x]) for r in allrows),
+       "章节回览无空行")
     ok(any(r[:1] == "▶" for r in rows), "章节回览标出当前章（▶）")
     ok(all(any("・" in x for x in r) for r in allrows),
        "章节回览用的是真章节名（含「・」标题）")

@@ -18,7 +18,7 @@ cd "$ROOT"
 
 SRC="${SRC:-/tmp/galbox-reverify}"
 OUT="${OUT:-/tmp/ev-m292}"
-ZIP="${ZIP:-$ROOT/../galbox-evidence-m293.zip}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-m294.zip}"
 
 [ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
 
@@ -42,7 +42,7 @@ mkdir -p "$OUT/tools"
 cp tools/check_frames.py tools/selftest_check_frames.py "$OUT/tools/"
 
 cat > "$OUT/README.txt" <<'TXT'
-GalBox 原生 · 证据包（M293）
+GalBox 原生 · 证据包（M294）
 
 判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
 
@@ -51,7 +51,7 @@ GalBox 原生 · 证据包（M293）
   python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：85 PASS / 0 FAIL。
+期望：86 PASS / 0 FAIL。
 反向（证明判据不是走过场，会把坏数据判红）：
 
   python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames \

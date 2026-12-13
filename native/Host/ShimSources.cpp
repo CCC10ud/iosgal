@@ -4750,6 +4750,23 @@ class KAGParser
 				}
 				i = i + 1;
 			}
+			// **只列包里真有的章**。切片只带 001–003 三本时，scenelist 里另外
+			// 89 本根本不存在 —— 列出来就是「一屏打不开的章」，复习方点哪个都
+			// 没反应。`_scnResolve` 为空的直接剔掉，章号按剩下的一本本编。
+			var kp2 = 0;
+			var fs2 = [];
+			var fn2 = [];
+			while(kp2 < _chapStor.count)
+			{
+				var sst2 = _chapStor[kp2];
+				var have2 = 0;
+				if(_scnResolve(sst2) != "") have2 = 1;
+				else if(_chapKey(sst2) == _chapKey(_scnPlayStorage)) have2 = 1;
+				if(have2 == 1) { fs2.push(sst2); fn2.push(_chapName[kp2]); }
+				kp2 = kp2 + 1;
+			}
+			_chapStor = fs2;
+			_chapName = fn2;
 			var n = _chapStor.count;
 			_chapCount = n;
 			if(n <= 0) { _menuErr = "chap:no entries"; return 0; }
@@ -4758,6 +4775,9 @@ class KAGParser
 			var bh = this.owner.height;
 			if(bw <= 0) bw = bg.width;
 			if(bh <= 0) bh = bg.height;
+			// 板子高度跟着章数走：标题 + n 章 + 「× 关闭」。固定 408 在只剩
+			// 3 章的切片上会留一大片空白，看着像「没画完」。
+			_chapH = _chapTop + _chapRowH * (n + 1) + 16;
 			_chapX = (bw - _chapW) / 2;
 			_chapY = (bh - _chapH) / 2;
 			var cur = -1;
@@ -5211,8 +5231,8 @@ class KAGParser
 			if(x >= _chapX && x <= _chapX + _chapW && y >= _chapY && y <= _chapY + _chapH)
 			{
 				var ri = (y - (_chapY + _chapTop)) \ _chapRowH;
-				if(ri >= 0 && ri <= 8) { _tapChoice = "chap" + ri; return 1; }
-				if(ri >= 9) { _tapChoice = "chap-1"; return 1; }
+				if(ri >= 0 && ri < _chapCount) { _tapChoice = "chap" + ri; return 1; }
+				if(ri >= _chapCount) { _tapChoice = "chap-1"; return 1; }
 			}
 			// 面板外点一下也算「关掉」：模态面板不该有「点哪儿都没反应」的死角。
 			_tapChoice = "chap-1";
