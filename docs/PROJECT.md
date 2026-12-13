@@ -93,6 +93,18 @@ python3 tools/xp3_extract.py slice  /path/data.xp3 ../work/rp 60   # 60 MB 预�
 
 ## 4. 复现路径（三个命令）
 
+> **只想验收，不想照着下面一步步跑**：解压证据包后一条命令就够，它把「包完整性 + 全部判据 + 全部反例」
+> 串起来，任何一项红就返回非 0：
+>
+> ```bash
+> unzip galbox-evidence-m297.zip && cd bundle
+> python3 tools/accept.py                       # 已经在 bundle 里
+> python3 tools/accept.py --zip ../galbox-evidence-m297.zip   # 或直接对着 zip
+> ```
+>
+> 仓库里可以对静态校验三件套跑同一条：`python3 tools/accept.py --repo`。
+> 下面 4.1–4.3 是从零自己拍一套帧时才需要的。
+
 ### 4.1 编真跑器
 
 ```bash

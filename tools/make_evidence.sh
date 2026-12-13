@@ -2,7 +2,7 @@
 # make_evidence.sh — 把一次 reverify 的产物打成「复验方解压就能跑」的证据包
 #
 #   bash tools/reverify.sh quick        # 先拍帧（约 3–5 分钟）
-#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m296.zip
+#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m297.zip
 #
 # 包内结构（自包含，不需要 clang、不需要 Pillow、不需要游戏包）：
 #   frames/         六屏那套 71 帧 JSON
@@ -18,7 +18,7 @@ cd "$ROOT"
 
 SRC="${SRC:-/tmp/galbox-reverify}"
 OUT="${OUT:-/tmp/ev-m292}"
-ZIP="${ZIP:-$ROOT/../galbox-evidence-m296.zip}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-m297.zip}"
 
 [ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
 
@@ -42,14 +42,19 @@ done
 M2H_DIR="${M2H_DIR:-/tmp/m2h-m295}"
 if [ -d "$M2H_DIR" ]; then mkdir -p "$OUT/m2h"; cp -r "$M2H_DIR"/. "$OUT/m2h/"; fi
 mkdir -p "$OUT/tools"
-cp tools/check_frames.py tools/selftest_check_frames.py "$OUT/tools/"
+cp tools/check_frames.py tools/selftest_check_frames.py tools/accept.py "$OUT/tools/"
 
 cat > "$OUT/README.txt" <<'TXT'
-GalBox 原生 · 证据包（M296）
+GalBox 原生 · 证据包（M297）
 
 判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
 
-  unzip galbox-evidence-m296.zip && cd bundle
+  unzip galbox-evidence-m297.zip && cd bundle
+  python3 tools/accept.py            # 一条命令：包自校验 + 判据 + 反例，全绿才 0
+  python3 tools/accept.py --zip ../galbox-evidence-m297.zip   # 也可以直接对着 zip
+
+想分开看，就是下面这两条：
+
   sha256sum -c SHA256SUMS
   python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
@@ -96,4 +101,4 @@ rm -f "$ZIP"
 rm -rf "$STAGE"
 echo "OK: $ZIP"
 ls -l "$ZIP"
-sha256sum "$ZIP"
+sha256sum "$ZIP" | tee "$ZIP.sha256"
