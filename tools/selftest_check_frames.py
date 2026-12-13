@@ -182,10 +182,32 @@ def main():
         with open(path, "w", encoding="utf-8") as fh:
             fh.writelines(out)
 
+    def m_notrans(tmp):
+        # 把每帧的 transReports 清零 = 偷偷退回硬切（转场根本没发生）
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            d["transReports"] = 0
+            dump(d, p)
+
+    def m_trans_blank(tmp):
+        # 转场那一帧把画面对白抹成 0 = M260 的老故障形态（转了但剧本被杀）
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            if (d.get("transReports") or 0) > 0:
+                d["dialogLines"] = 0
+                d["lastDialog"] = ""
+                dump(d, p)
+                return
+        raise SystemExit("帧集里没有带 transReports 的帧，反例构造失败")
+
     case("删「槽 3（空）」一行", m_slot3, "槽 1 / 2 / 3")
     case("删 4 行历史对白", m_hist, "历史对白行")
     case("删「设置」标题行", m_set, "设置三行")
     case("删菜单「存档」一行", m_menu, "菜单十行")
+    case("把转场退回硬切（transReports 清零）", m_notrans, "换场转场真的发生")
+    case("转场期间画面被抹空", m_trans_blank, "转场期间不是白屏")
     case("改写面板期屏上对白", m_dialog, "屏上对白行未被改写")
     if args.idle:
         case("无点击连拍里偷推一句", m_idle, "无点击期间对白行号一字未动")

@@ -2,7 +2,7 @@
 # make_evidence.sh — 把一次 reverify 的产物打成「复验方解压就能跑」的证据包
 #
 #   bash tools/reverify.sh quick        # 先拍帧（约 3–5 分钟）
-#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m295.zip
+#   bash tools/make_evidence.sh         # 再打包 -> ../galbox-evidence-m296.zip
 #
 # 包内结构（自包含，不需要 clang、不需要 Pillow、不需要游戏包）：
 #   frames/         六屏那套 71 帧 JSON
@@ -18,7 +18,7 @@ cd "$ROOT"
 
 SRC="${SRC:-/tmp/galbox-reverify}"
 OUT="${OUT:-/tmp/ev-m292}"
-ZIP="${ZIP:-$ROOT/../galbox-evidence-m295.zip}"
+ZIP="${ZIP:-$ROOT/../galbox-evidence-m296.zip}"
 
 [ -d "$SRC/frames" ] || { echo "缺 $SRC/frames，先跑 bash tools/reverify.sh quick"; exit 2; }
 
@@ -45,22 +45,22 @@ mkdir -p "$OUT/tools"
 cp tools/check_frames.py tools/selftest_check_frames.py "$OUT/tools/"
 
 cat > "$OUT/README.txt" <<'TXT'
-GalBox 原生 · 证据包（M295）
+GalBox 原生 · 证据包（M296）
 
 判据（纯标准库，python3 即可，不需要 clang / Pillow / 游戏包）：
 
-  unzip galbox-evidence-m295.zip && cd bundle
+  unzip galbox-evidence-m296.zip && cd bundle
   sha256sum -c SHA256SUMS
   python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：86 PASS / 0 FAIL。
+期望：89 PASS / 0 FAIL。
 反向（证明判据不是走过场，会把坏数据判红）：
 
   python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：11 PASS / 0 FAIL（1 条正向 + 10 条反例）。
+期望：13 PASS / 0 FAIL（1 条正向 + 12 条反例）。
 
 三个帧集的来源见 docs/PROJECT.md 6.1 / 附录 G；taps.log 只记「真的点过」的帧。
 

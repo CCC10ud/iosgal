@@ -224,6 +224,23 @@ def idle_freeze(frames, label):
 
 
 
+def transition_check(frames, label):
+    """M296：换场转场真的发生了、而且没把剧本掐死。
+
+    历史故障形态不是「转场没做」，而是「转了，但转场期间剧本被杀」——进正文
+    17 帧全白、`dialogLines` 恒 0（M260 的原始记录）。所以这条既要求转场真的
+    发生过（带 `transReports` 的帧足够多），也要求这些帧上对白行号非 0、
+    并且整本走到了尾。默认现在就是开着的；关掉转场（GALBOX_NOTRANS=1）
+    这一条会红——那正是「换回硬切」的对照信号。
+    """
+    tr = {k: v for k, v in frames.items() if (v.get("transReports") or 0) > 0}
+    ok(len(tr) >= 30, f"{label} 换场转场真的发生（{len(tr)} 帧带 transReports，门槛 30）")
+    blank = sorted(k for k, v in tr.items() if not (v.get("dialogLines") or 0))
+    ok(not blank, f"{label} 转场期间不是白屏（这几帧对白行号 > 0）", f"空白帧 {blank[:5]}")
+    top = max([v.get("dialogLines") or 0 for v in tr.values()] or [0])
+    ok(top >= 70, f"{label} 转场开着也能把整本走完（对白到 {top} 行，门槛 70）")
+
+
 def images(frame):
     return sum(1 for l in frame["layers"]
                if l.get("image") or any(o.get("kind") == "drawImage" for o in l["ops"]))
@@ -341,6 +358,9 @@ def main():
         ok(sum(1 for x in t if x == "返回") == 1 and any(x == "设置" for x in t)
            and any(x.startswith("自动间隔：") for x in t) and any(x.startswith("字号：") for x in t),
            "设置三行齐全（设置 / 自动间隔 / 字号 / 返回）")
+
+    print("\n== 换场转场（M296）")
+    transition_check(frames, "本目录")
 
     modal_check(frames, "本目录")
     click_gate(frames, args.taps)

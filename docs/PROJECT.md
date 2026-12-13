@@ -643,7 +643,7 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 | 项 | 结果 |
 | --- | --- |
 | `GALBOX_TRANS=1` 整跑 M2h | **89 个场景全部 exit 0**，0 条 `M2H_RESULT=FAIL`；REALSCN `probeValue=111111110`（转场位真的亮） |
-| `GALBOX_TRANS=1 bash tools/reverify.sh quick` | 23 / 0；`check_frames` **86 / 0**；`selftest` **11 / 0** |
+| `GALBOX_TRANS=1 bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0（加转场判据之前的数，加完是 89 / 13） |
 | 真切片帧 | 71 帧里 **66 帧带 `transReports`**，对白一路到 **74 行**，`png` 三张关键帧色数 6.3–7.6 万（不是白屏） |
 | `GALBOX_TRANS=1 tools/m2h_case.sh REALSCN` | REALSCNTAP 400 下推进 **3 → 136 帧**，与关闭转场时一致 |
 
@@ -666,7 +666,7 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 | `python3 tests/native.test.py` | 1594 / 0 |
 | `python3 tests/ci.test.py` | 48 / 0 |
 | `python3 tools/verify_native.py` | 53 / 0 |
-| `bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0 |
+| `bash tools/reverify.sh quick` | 23 / 0；`check_frames` **89 / 0**；`selftest` **13 / 0** |
 
 ### J.5 仍然不做的
 
