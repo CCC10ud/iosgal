@@ -19,6 +19,7 @@
 //    macOS 自测和 iOS arm64 app（app 侧已有 XP3Archive.o，勿重复打包）。
 
 #include "HostInterface.hpp"
+#include <cstdio>
 
 #include "tjsCommHead.h"   // 已包含 tjs.h，并提供官方平台配置
 #include "XP3Archive.hpp"
@@ -637,6 +638,16 @@ void SetGameSystemFirst(bool on) { gGameSystemFirst = on; }
 
 // M4y：把 UTF-8 文本写成一份 storage（内部走 WriteAll，和官方 Storages 同一条路径）。
 XP3Archive* InstalledArchive() { return gArchive; }
+
+// M295：删掉一个 storage（存在则删，不存在也算成功）。路径解析与 WriteAll 同源
+// （gStorageRoot + ScopedName），否则删的是别处的同名文件。用于清「章节已读」标记。
+bool RemoveStorage(const std::string& name) {
+    std::string n = Normalize(name);
+    if (n.empty() || gStorageRoot.empty()) return false;
+    std::string p = gStorageRoot + "/" + ScopedName(n);
+    std::remove(p.c_str());
+    return true;
+}
 
 bool WriteTextStorage(const std::string& name, const std::string& utf8) {
     std::vector<uint8_t> bytes(utf8.begin(), utf8.end());

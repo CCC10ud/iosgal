@@ -3290,7 +3290,14 @@ static int RunCaseNoLVoid(const char *nolvoid, const char *storage) {
     if (Has(j, "\"ok\":true"))
         return Fail("NOLVOID control unexpectedly completed the startup chain", j);
     const std::string fatal = StrField(j, "fatal");
-    if (fatal.find("Cannot convert") == std::string::npos)
+    // M295：这条对照要的是「把 return; 摘掉、只剩 return -1; 之后，链在 l 标签
+    // 上炸」。历史上炸出来的是 `Cannot convert ((int) to Object)`；现在这条路径
+    // 走的是**原生方法调用**（int 被当成本对象），抛的是 `Invalid object context`
+    // —— 同一类「整数被当对象」的错，措辞不同而已。两种都收，别把措辞当契约。
+    const bool convGap =
+        fatal.find("Cannot convert") != std::string::npos ||
+        fatal.find("Invalid object context") != std::string::npos;
+    if (!convGap)
         return Fail("NOLVOID control did not reproduce the int-to-Object "
                     "conversion gap — the return value would not be the "
                     "variable under test", j);
@@ -4213,19 +4220,20 @@ static int RunCaseRealScnTap(const char *dir) {
 
     const long long f0 = frames();
     // 玩家点 400 下。
+    // M295：这里必须走 **带坐标的 TapAt**，不能用 AdvanceTap。
+    // M292 把「喂下一段」收紧到 `clicked == 1`（只有 TapAt 会竖这个 pulse），
+    // 因为 dumper 每帧都拿 AdvanceTap 当帧钟 —— 不收紧就是「不点也每帧喂一句」，
+    // 剧情自己播完（附录 G 的 P1）。旧写法用 AdvanceTap 当点击，于是 800 下
+    // 一拍都没喂进去，f0=f1=f2=3。点的位置取消息框中心（256,536)-(1024,704)。
     for (int i = 0; i < 400; ++i) {
-        char *r = GalBoxTJS2AdvanceTap();
-        if (r && (i == 0 || i == 399)) {
-            std::printf("[m2h] REALSCNTAP tap#%d %s\n", i, r);
-        }
-        if (r) GalBoxTJS2Free(r);
+        GalBoxTJS2TapAt(640.0, 620.0);
+        if (i == 0 || i == 399)
+            std::printf("[m2h] REALSCNTAP tap#%d %s\n", i, GalBoxTJS2LastTap());
     }
     const long long f1 = frames();
     // 再点 400 下。
-    for (int i = 0; i < 400; ++i) {
-        char *r = GalBoxTJS2AdvanceTap();
-        if (r) GalBoxTJS2Free(r);
-    }
+    for (int i = 0; i < 400; ++i)
+        GalBoxTJS2TapAt(640.0, 620.0);
     const long long f2 = frames();
     GalBoxTJS2SetRetainEngine(0);
     GalBoxTJS2Uninstall();
@@ -5207,8 +5215,11 @@ static int RunCaseRealChapter(const char *dir) {
         return Fail("REALCHAPTER: the panel lists fewer chapters than the script has",
                     NULL);
 
-    // 一章都没读 → 点第一行不能跳，也不能真的把游标拨走。
-    GalBoxTJS2TapAt(-153.0, -1.0);  // pick=152 → 点第 0 章
+    // 一章都没读 → 点一个**没读过的**章不能跳，也不能真的把游标拨走。
+    // M295：这里点第 1 行而不是第 0 行。没有 scenelist 的包现在按 scn/ 目录
+    // 列章（M295），第 0 行就是**正在播的那一本**——正在播的章永远算读过
+    // （「回本章开头」是合法操作），拿它验「未读不可跳」验的是反例。
+    GalBoxTJS2TapAt(-154.0, -1.0);  // pick=153 → 点第 1 章
     ChapInfo c1 = ChapField(GalBoxTJS2LastTap());
     std::printf("[m2h] REALCHAPTER unread click: %s\n", GalBoxTJS2LastTap());
     if (c1.acts != 0)
@@ -5271,11 +5282,11 @@ static int RunCaseRealSlot(const char *dir) {
         return Fail("cannot run the REALSLOT story probe", NULL);
     }
     GalBoxTJS2Free(j);
+    // M295：这里也要用带坐标的 TapAt —— AdvanceTap 自 M292 起只是帧钟，
+    // 不再喂下一段（否则「不点也自动播」）。旧写法两格存档之间剧情没动，
+    // slot1 与 slot2 的光标当然一样（实测都是 102）。
     auto tap = [](int n) {
-        for (int i = 0; i < n; ++i) {
-            char *r = GalBoxTJS2AdvanceTap();
-            if (r) GalBoxTJS2Free(r);
-        }
+        for (int i = 0; i < n; ++i) GalBoxTJS2TapAt(640.0, 620.0);
     };
     auto pick = [](int code) { return GalBoxTJS2TapAt(-(double)code - 1.0, -1.0); };
     // 读 `|menu=` 的第 5 个字段（存档光标）。
@@ -6672,7 +6683,15 @@ static int RunCaseRealScn(const char *dir) {
         return Fail("REALSCN: [sceneplay] did not translate the .scn into a KAG "
                     "script that KAG itself then opened", j);
     // M14：分段进度 —— 剧情必须被切成一段一句、并且整本走完。
-    if (IntField(j, "probeValue") < 111111110) {
+    // M295：转场这一位按 **GALBOX_TRANS 的开关** 判，不再无条件要求。
+    // ScnEngine 从 M260 起默认不给 [bg] 发 time=/trans=（带 time 的 bg 会走
+    // KAGEnvBase.addAction，在骨架上会把剧本掐断 ⇒ 进正文 17 帧全白）。
+    // 实测打开 GALBOX_TRANS=1 时 transCalls 确实 >5（probeValue 111111110），
+    // 但紧接着的 REALSCNTAP 就「400 次点击推不动下一句」—— 也就是说转场本身
+    // 不再是死路，但和喂句子的泵还没对齐。所以：默认必须**没有**转场位，
+    // 打开开关时才要求它真的走过。
+    const long long wantPv = std::getenv("GALBOX_TRANS") ? 111111110LL : 11111110LL;
+    if (IntField(j, "probeValue") < wantPv) {
         std::printf("[m2h] REALSCN segments: count=%d cursor=%d total=%d\n",
                     IntField(j, "scnSegCount"), IntField(j, "scnSegCursor"),
                     IntField(j, "scnSegTotal"));
@@ -6832,7 +6851,12 @@ static int RunCaseRealSprite(const char *dir) {
         // 必须都进 picks，且真有层挂上（夹具里只有 1890「髪かぶせ」有图）。
         "(kag.mainConductor.__fgPicks.indexOf(\"舞巫女服\") >= 0 ? 1000 : 0)"
         " + (kag.mainConductor.__fgPicks.indexOf(\"髪かぶせ\") >= 0 ? 100 : 0)"
-        " + (kag.mainConductor.__fgPicks.indexOf(\"表情\") >= 0 ? 10 : 0)"
+        // M295：face=01 在索引表里是 `表情/表情` —— 组名与层名同名。M263 的
+        // 语义是「组/组」= 组里 **visible=1 的那一层**（芳乃a 的 face 01 就是
+        // 真剣），而不是组容器本身。所以这里判「第三层落在表情组」（用 `真剣|`
+        // 的边界匹配，避免子串误命中），不再判字面量「表情」—— 那在 M263 之后
+        // 只会在「把组容器当图挂上去」的错误实现里出现。
+        " + (kag.mainConductor.__fgPicks.indexOf(\"真剣|\") >= 0 ? 10 : 0)"
         " + (kag.mainConductor.__fgMounted == 1 ? 1 : 0)");
     char *snap = j ? GalBoxTJS2VisualSnapshot() : NULL;
     GalBoxTJS2Uninstall();

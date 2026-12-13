@@ -4720,14 +4720,39 @@ class KAGParser
 		if(_chapOpen == 1) return 1;
 		try
 		{
-			if(_scnFlowLoad() != 1) { _menuErr = "chap:no list"; return 0; }
+			// M295：没有 scenelist 的包（切片 / 用户拖进来的目录包很常见）不该
+			// 一开面板就说 "chap:no list"。退回**枚举归档里真实存在的 scn/*.scn**
+			// —— 与「只列包里真有的章」同一条原则，只是数据源从索引换成目录本身。
+			var __noList = 0;
+			if(_scnFlowLoad() != 1) { __noList = 1; }
 			// scenelist 是「一个一个场景块」（已实测 869 条），不是章节 ——
 			// 直接列会把 869 个 `chapter 1-1` 全摊出来。章节按**剧本文件**归并：
 			// 一本 .scn = 一章，名字取文件名。
 			_chapStor = [];
 			_chapName = [];
+			if(__noList == 1)
+			{
+				try
+				{
+					var _fl = GalBoxVisual.scnFiles();
+					var _fi = 0;
+					while(_fi < _fl.count)
+					{
+						var _fe = _fl[_fi];
+						var _fs = (_fe.storage === void) ? "" : "" + _fe.storage;
+						if(_fs != "")
+						{
+							_chapStor.push(_fs);
+							var _ft = (_fe.title === void) ? "" : "" + _fe.title;
+							_chapName.push(_ft);
+						}
+						_fi = _fi + 1;
+					}
+				}
+				catch(eNL) { _menuErr = "chap:no list:" + eNL.message; return 0; }
+			}
 			var i = 0;
-			while(i < _flowList.count)
+			while(__noList == 0 && i < _flowList.count)
 			{
 				var e = _flowList[i];
 				var st = (e.storage === void) ? "" : "" + e.storage;
@@ -5022,9 +5047,37 @@ class KAGParser
 			return _fgSynth(+tag.substring(5, tag.length - 5));
 		if(tag.length > 3 && tag.substring(0, 3) == "set") return _setAct(+tag.substring(3, tag.length - 3));
 		// M41：测试用 —— 把整本标成已读（模拟二周目）。不弹面板、不动游标。
-		if(tag == "mnuall") { try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {} return 1; }
+		if(tag == "mnuall")
+		{
+			try { GalBoxVisual.markVisitedTo(1000000); } catch(eAll) {}
+			// M295：「已读」现在有两层 —— 节点级（gScnVisited，供快进）和章节级
+			// （__scn_visited_<hash>.txt，供「未读章不可跳」）。只标节点级的话，
+			// 面板上每一章仍是「未读」，点下去照样被拦。
+			try
+			{
+				if(_chapStor !== void)
+				{
+					var _ai = 0;
+					while(_ai < _chapStor.count)
+					{
+						GalBoxVisual.markStorageRead(_chapKey(_chapStor[_ai]));
+						_ai = _ai + 1;
+					}
+				}
+			}
+			catch(eAll2) {}
+			return 1;
+		}
 		if(tag == "mnufile") { try { GalBoxVisual.visitedFileText(); } catch(eVF) {} return 1; }
-		if(tag == "mnuclear") { try { GalBoxVisual.clearVisited(); } catch(eCV) {} return 1; }
+		// M295：清零要把**章节级「读过」**也清掉（clearStorageRead）。只清节点级
+		// （clearVisited）的话，「未读章不可跳」的判据在同一个存档目录里跑第二次
+		// 就会因为上一轮留下的 __scn_visited_*.txt 而失效。
+		if(tag == "mnuclear")
+		{
+			try { GalBoxVisual.clearVisited(); } catch(eCV) {}
+			try { GalBoxVisual.clearStorageRead(); } catch(eCV2) {}
+			return 1;
+		}
 		if(tag == "mnubtn") { if(_menuOpen == 1) return _menuClose(); return _menuOpenPanel(); }
 		var s = tag.substring(3, tag.length - 3);
 		if(s == "") return 0;
@@ -6456,7 +6509,11 @@ class KAGParser
 										// 动作落地」，标题菜单一个按钮都不出。
 										// 改成 incontextof kag：和游戏自己 SystemHook.call
 										// 的上下文一致（hook 都是挂在 kag 的 window 上的）。
-										try { hv[hi] incontextof kag; }
+										// M295：`f incontextof o;` **只绑定上下文、不调用**。
+										// 官方写法是 `(f incontextof this)();`（见 AnimationLayer.tjs:1024、
+										// BGM.tjs:170）。少这对括号 = 整条 hook 一次都没执行过，而
+										// try/catch 不报错 —— 表现是「命中数在涨、画面全无」。
+										try { (hv[hi] incontextof kag)(); }
 										catch(eH1)
 										{
 											__syshookErrs++;
@@ -6469,7 +6526,8 @@ class KAGParser
 								}
 								else
 								{
-									hv incontextof kag;
+									// M295：同上 —— 单个 hook 也要带括号才真调用。
+									(hv incontextof kag)();
 								}
 							}
 							catch(e5)

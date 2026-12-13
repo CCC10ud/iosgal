@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：M294（章节回览只列真有的章）｜上一出包基线 `90492b6`（M292）｜最后更新：2026-12-13
+> 版本基线：M295（M2h 全绿：hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜上一出包基线 `90492b6`（M292）｜最后更新：2026-12-13
 
 ---
 
@@ -297,8 +297,11 @@ git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.
 | P2 | BGM 名是**别名**，宿主没解析 | 剧本里是 `[playbgm storage="bgm01"]`，包里文件叫 `BGM46.opus`；别名表在游戏的 TJS2100 字节码里（`system/BGM.tjs` 等），可读脚本里搜不到 `bgm01`。所以**即使拿完整包，BGM 也不会出声**；SE 用的是字面名（`sound\≪エフェクト21.ogg`），能直接命中。补法：解析字节码里的别名表，或按 `bgmNN` 与 `BGMnn` 的编号规则兜底试名 |
 | P3 | 切片集没有 `bgm/`、`sound/` 音频本体 | 只有 `.sli` 索引（16 K / 84 K）。`voice/` 里带 33 个 `.ogg` 样本，解码链路已实测出声（见附录 H）；要整包出声必须用完整包 |
 | P3 | E-mote 立绘动效未实现 | 该作 `Plugins.link("motionplayer.dll")`，动效数据（`.psb`）不在切片里；静态立绘（`.tlg` 合成）正常 |
+| P2 | 换场转场默认关闭（`GALBOX_TRANS=1` 才发 `time=`） | M260 起 `ScnEngine` 不给 `[bg]` 写 `time/trans`：带 time 的 bg 会走 `KAGEnvBase.addAction`，历史上直接把剧本掐断（进正文 17 帧全白）。M295 复测：打开后转场真的走起来（`transCalls>5`，probeValue 111111110），但**点击喂句子的泵还没和转场对齐**（400 次点击推不动下一句）。所以默认硬切，开关留给下一步 |
 
 > M293 已修并移出本表：**读档落点差 1–3 句**、**章节回览显示 `com_part_2:2`**、**预览图字号偏大（旧结论不成立，见 4.3）**。修法与实测见附录 H。
+>
+> M295 起 **M2h 里程碑套件全绿**（88 个场景 0 未过）。原先挂着的 7 条里有 3 条是真缺陷、4 条是判据本身写错，逐条见附录 I。
 
 ---
 
@@ -551,3 +554,69 @@ f003=2  f004=3  f005=4  f006=5  …  f040=76  f041=76（开菜单）… f045=80 
 ### H.4 仍未收口的（数据缺口，不是代码缺口）
 
 `bgm/`、`sound/` 在切片里只有 `.sli` 索引，`.opus`/`.ogg` 本体不在；`scn/` 只有 001–003 三本。解码与播放链路本身是通的：`tools/audio_build.py` 编译的 `audio_test --decode` 解真游戏语音 `work/rp/voice/akh108_001.ogg` 得到 252 531 帧（5.261 s）PCM，iOS 侧 `GameAudioOutput`（AVAudioEngine）负责出声。要整包有声、章节全须走完整 `data.xp3` 重建切片。
+
+## 附录 I · M295：M2h 那 7 条到底坏在哪（3 条真缺陷 + 4 条判据写错）
+
+起点是一句旧结论：「7 个 M2h 场景跑不了，脱离 `build_tjs2_test.sh` 单独跑起不来」。
+M295 把调用参数按构建脚本的**同一顺序**重排（`tools/m2h_case.sh`，58 个位置参数一个个对上）
+之后，7 条全部能复现 —— 旧结论是**拼错 argv 造成的假失败**，不是夹具链不可用。
+
+### I.1 真缺陷：`f incontextof o;` 只绑上下文、不调用（hooks 一次都没执行过）
+
+`ShimSources.cpp`/`GalBoxKAGParser.tjs` 里，`[syshook]` 派发写的是
+
+```
+hv incontextof kag;
+```
+
+TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用。官方自己的写法始终带括号：
+`(Dictionary.assign incontextof taginfo)(elm, false)`（AnimationLayer.tjs:473）、
+`(BGM_config incontextof this)();`（BGM.tjs:170）。
+
+后果：`SystemHook` 命中计数一路在涨（`hit=1`），但 hook 体一次都没跑，而 try/catch 也不会报错
+—— 表现就是「标题页命中数正常、画面全靠兜底」。真包的标题页 100% 由 hook 画，这条等于把
+游戏自己的 UI 层整段旁路掉。
+
+修法：两处都改成 `(hv[hi] incontextof kag)();` / `(hv incontextof kag)();`，并同步到
+`native/KAG/src/system/GalBoxKAGParser.tjs`（`ShimSources.cpp` 是 `gen_shim_sources.py`
+的生成物，改它等于白改）。
+
+### I.2 真缺陷：章节回览在没有 `scenelist` 的包里打不开
+
+切片/目录包常常没有 `scn/scenelist.scn`，`_scnFlowLoad()` 一失败就 `chap:no list`，
+玩家点「章节回览」没有任何反应。新增宿主方法 `GalBoxVisual.scnFiles()`（枚举归档里真实的
+`scn/*.scn`），面板在无索引时按目录列章 —— 与「只列包里真有的章」同一条原则，只换数据源。
+
+配套两处：「清零已读」原来只清节点级 `gScnVisited`，清不到章节级
+`__scn_visited_<hash>.txt`，于是「未读章不可跳」的判据在同一个存档目录跑第二次就失效；
+新增 `clearStorageRead()`（内存表 + 落盘标记一起删，走 `galbox::host::RemoveStorage`，
+路径解析与 `WriteAll` 同源）。「标记整本已读」也补上章节级。
+
+### I.3 真缺陷（判据侧）：字节码加载计数只加在一条路径上
+
+`execStorage` 有两条字节码入口：文件头嗅探（正常路径）和「源码编译失败后回退」。
+嗅探那条只加 `gByteCodeScripts`（没人读的计数器），没加 `gByteCodeLoads`，
+于是 BC / BCCHAIN / BCENTRY 三条场景明明**跑通了**（`lastText` 就是「字节码OK。」），
+快照里却写着 `byteCodeLoads=0`。修法：嗅探路径也加 `++gByteCodeLoads`。
+
+### I.4 判据写错的三处（都是「用旧接口验新语义」）
+
+| 场景 | 旧断言 | 为什么必错 | 改成 |
+| --- | --- | --- | --- |
+| REALSCNTAP / REALSLOT | 用 `GalBoxTJS2AdvanceTap()` 当「玩家点了」 | M292 把喂段收紧到 `clicked==1`（只有带坐标的 `TapAt` 竖这个 pulse），因为 dumper 每帧都拿 AdvanceTap 当帧钟 —— 不收紧就是「不点也自动播」 | 改用 `GalBoxTJS2TapAt(640,620)`（消息框中心）。实测 idle=3 → 400 下后 136 帧；两格存档光标 116/145 各自读回 |
+| REALSCN（转场位） | 无条件要求 `transCalls>5` | M260 起默认不发 `time/trans`（发了会把剧本掐断） | 按 `GALBOX_TRANS` 取值：默认要求 11111110，开关打开才要求 111111110（实测确为 111111110） |
+| NOLVOID（负向对照） | fatal 必须含 `Cannot convert` | 现在是原生方法调用把 int 当 this，抛的是 `Invalid object context` —— 同一类「整数被当对象」 | 两种转换类错误都收，仍然要求「链在 `l` 标签炸 + 走 idle pump」 |
+| REALSPRITE（表情位） | picks 里要有字面量 `表情` | M263 的语义是「`表情/表情` = 组里 visible=1 的那一层」（芳乃a face 01 → `真剣`），组容器本身不该挂 | 改判 picks 含 `真剣|`（边界匹配），命中即「脸真的换了」 |
+| REALCHAPTER（未读行） | 点第 0 行必须跳不动 | 无 scenelist 时第 0 行就是**正在播的那一本**，「回本章开头」本来就允许 | 点第 1 行（`pick=153`） |
+
+### I.5 修完的实测（同一台机，连续跑）
+
+| 项 | 结果 |
+| --- | --- |
+| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | **88 个场景 0 未过**（原来 7 条红），exit 0 |
+| `python3 tests/native.test.py` | 1594 / 0 |
+| `python3 tests/ci.test.py` | 48 / 0 |
+| `python3 tools/verify_native.py` | 53 / 0 |
+| `bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0 |
+
+单场景复跑（不用整条构建链）：`tools/m2h_case.sh SYSHOOK`，可一次给多个场景名。

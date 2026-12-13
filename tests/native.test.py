@@ -2463,9 +2463,10 @@ ok('if (fatal.find("Cannot convert") != std::string::npos ||\n'
 ok('"drawText", "Cannot convert"' in m2h_test,
    "M2e-51：XP3 场景的「已关闭缺口」清单加上了 Cannot convert")
 ok("RunCaseNoLVoid" in m2h_test and
-   'if (fatal.find("Cannot convert") == std::string::npos)\n'
-   '        return Fail("NOLVOID control did not reproduce the int-to-Object ' in m2h_test,
-   "M2e-51：NOLVOID 翻转对照用 fatal 精确复现判据（判断语句 + Fail 连续文本）")
+   'fatal.find("Cannot convert") != std::string::npos ||' in m2h_test and
+   'fatal.find("Invalid object context") != std::string::npos' in m2h_test and
+   'return Fail("NOLVOID control did not reproduce the int-to-Object ' in m2h_test,
+   "M2e-51：NOLVOID 翻转对照用 fatal 精确复现判据（转换类错误二选一 + Fail 文本）")
 ok('bareVoidReturn' in m2h_test and
    'line.substr(b, e - b + 1) == "return;"' in m2h_test and
    'if (body.find("return -1;") == std::string::npos)\n'
@@ -3805,9 +3806,11 @@ ok("__titleButton" in _kp14 and "_titleBegin" in _kp14 and
    "画的），自己补一个「开始游戏」层；点一下真的拉起 start.ks（textFrames=2）")
 
 ok("trans=" in _se14 and "_transCalls" in _kp14 and
-   "kag.mainConductor._transCalls > 5" in _io14,
-   "M19：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数，"
-   "probeValue 加一亿位（11111110 → 111111110）")
+   "kag.mainConductor._transCalls > 5" in _io14 and
+   'getenv("GALBOX_TRANS") ? 111111110LL : 11111110LL' in _io14,
+   "M19/M295：转场 —— ScnEngine 输出 trans=方法名，KAG 侧记 time>0 的换场次数；"
+   "默认（不发 time/trans）只要求到 11111110，GALBOX_TRANS=1 时才要求一亿位"
+   "（111111110，实测打开后确为 111111110）")
 
 ok("voice/\" + voice + \".ogg" in _se14 and "voices pile up" in _io14,
    "M18：语音 storage 补成 voice/<id>.ogg（裸名平台打不开），"

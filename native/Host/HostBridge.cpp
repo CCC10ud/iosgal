@@ -1097,6 +1097,11 @@ public:
                             gScriptTrace += nameU8;
                             ++gScriptsRead;
                             gByteCodeScripts++;
+                            // M295：嗅探路径以前只加 gByteCodeScripts（没人读的计数器），
+                            // 于是「字节码真跑了」在快照里仍是 byteCodeLoads=0 ——
+                            // BC / BCCHAIN / BCENTRY 三条 M2h 就是这么被误判成红的。
+                            // 两条路径（嗅探命中 / 编译失败后回退）都算一次字节码加载。
+                            ++gByteCodeLoads;
                             if (std::getenv("GALBOX_TRACE_EXEC"))
                                 std::fprintf(stderr, "[exec-bc] %s\n", nameU8.c_str());
                             delete bs;
@@ -4535,6 +4540,44 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(scnFlow)
+        // M295：包里**没有** `scn/scenelist.scn` 时（切片、用户自己拖进来的
+        // 目录包经常没有），章节回览不能一开就说 "chap:no list"。这里直接把
+        // 归档里真实存在的 `scn/*.scn` 列出来 —— 与「只列包里真有的章」同一条
+        // 原则，数据来源从 scenelist 换成目录本身。
+        TJS_BEGIN_NATIVE_METHOD_DECL(scnFiles)
+        {
+            galbox::XP3Archive *arc = galbox::host::InstalledArchive();
+            std::vector<std::string> names;
+            if (arc) {
+                for (const auto &e : arc->entries()) {
+                    std::string n = e.name;
+                    for (auto &c : n) if (c == '\\') c = '/';
+                    if (n.size() < 8) continue;
+                    if (n.compare(0, 4, "scn/") != 0) continue;
+                    if (n.size() < 4 || n.compare(n.size() - 4, 4, ".scn") != 0) continue;
+                    names.push_back(n);
+                }
+            }
+            std::sort(names.begin(), names.end());
+            iTJSDispatch2 *arr = TJSCreateArrayObject();
+            tjs_int cnt = 0;
+            for (const auto &n : names) {
+                iTJSDispatch2 *d = TJSCreateDictionaryObject();
+                tTJSVariant sv(ttstr(Utf8ToWide(n.c_str()).c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("storage"), NULL, &sv, d);
+                std::string base = n.substr(4, n.size() - 8);
+                tTJSVariant tv(ttstr(Utf8ToWide(base.c_str()).c_str()));
+                d->PropSet(TJS_MEMBERENSURE, TJS_W("title"), NULL, &tv, d);
+                tTJSVariant item(d, d);
+                arr->PropSetByNum(TJS_MEMBERENSURE, cnt++, &item, arr);
+                d->Release();
+            }
+            if (result) *result = tTJSVariant(arr, arr);
+            arr->Release();
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(scnFiles)
+
 
         // M4k：把 pimg 里第 index 个 WebP 块挂到图层上（不解码，只透传字节）。
 
@@ -5265,6 +5308,21 @@ public:
             return TJS_S_OK;
         }
         TJS_END_NATIVE_METHOD_DECL(scnStorageRead)
+
+        // M295：把「哪些章读过」整表清掉（内存表 + 落盘标记）。
+        // 背景：M293 给章节回览加了「未读不可跳」，读过的标记是**跨进程持久**的
+        // （`__scn_visited_<hash>.txt`）；而原来的 clearVisited 只清当前剧本的
+        // 节点级已读（gScnVisited），清不到这张表 —— 于是「全清之后点第一行
+        // 应该跳不动」这条判据在同一个 out 目录里跑第二次就不成立了。
+        TJS_BEGIN_NATIVE_METHOD_DECL(clearStorageRead)
+        {
+            for (const auto &st : gScnReadStorages)
+                galbox::host::RemoveStorage(ScnVisitedFile(st));
+            gScnReadStorages.clear();
+            if (result) *result = tTJSVariant((tjs_int)1);
+            return TJS_S_OK;
+        }
+        TJS_END_NATIVE_METHOD_DECL(clearStorageRead)
 
         TJS_BEGIN_NATIVE_METHOD_DECL(scnLabelSeen)
         {
