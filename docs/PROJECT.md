@@ -306,7 +306,7 @@ git push origin HEAD:main           # 触发 .github/workflows/build-native-ipa.
 | 级别 | 现象 | 说明 |
 | --- | --- | --- |
 | P3 | 切片集缺后段章节（如 `523・サブ－芦花（after）`） | **数据缺口**：切片只带 `001/002/003` 三本 `.scn`（`work/rp/scn` 共 6 个文件），scenelist 里另外 89 本不在包里。播到章尾停在最后一句，不报错不崩；完整包的 `data.xp3` 里有全本 |
-| P2 | BGM 名是**别名**，宿主没解析 | 剧本里是 `[playbgm storage="bgm01"]`，包里文件叫 `BGM46.opus`；别名表在游戏的 TJS2100 字节码里（`system/BGM.tjs` 等），可读脚本里搜不到 `bgm01`。所以**即使拿完整包，BGM 也不会出声**；SE 用的是字面名（`sound\≪エフェクト21.ogg`），能直接命中。补法：解析字节码里的别名表，或按 `bgmNN` 与 `BGMnn` 的编号规则兜底试名 |
+| P2 | BGM 名对不上（`bgm01` vs 包里的 `BGM46.opus`） | 剧本里是 `[playbgm storage="bgm01"]`，切片里只有 `BGM46/52/54.opus.sli` 三个文件。**M297 更正**：先前写的「别名表在 TJS2100 字节码里」**没有证据** —— 把整个切片按 UTF-8 与 UTF-16LE 各搜了一遍，`bgm01` 只出现在 `scn/001・アーサー王ver1.07.ks.scn` 里，`BGM46` 在任何文件里都搜不到，`system/BGM.tjs`（TJS2100 字节码）里也没有 `bgm0x`/`BGMxx` 字符串。也就是说**切片里根本不存在这张映射表**，那 3 个 `BGM*.opus` 是切片时挑的，剧本从没引用它们；完整包里有没有别名表**未验证**（要拿到 `data.xp3` 才能查）。宿主侧把 storage 原样交给平台（`GBEngineBridge.mm` 的 `gArchive.resolveResource`），补扩展名/别名的逻辑在 iOS 侧，本机无法测 |
 | P3 | 切片集没有 `bgm/`、`sound/` 音频本体 | 只有 `.sli` 索引（16 K / 84 K）。`voice/` 里带 33 个 `.ogg` 样本，解码链路已实测出声（见附录 H）；要整包出声必须用完整包 |
 | P3 | E-mote 立绘动效未实现 | 该作 `Plugins.link("motionplayer.dll")`，动效数据（`.psb`）不在切片里；静态立绘（`.tlg` 合成）正常 |
 
