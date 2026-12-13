@@ -3422,9 +3422,11 @@ ok("enum Timed" in _lib_swift and "sem.wait(timeout:" in _lib_swift and
    "Timed.run(14)" in _lib_swift and "makeBookmark" in _lib_swift,
    "导入：探针与建书签都套硬超时（网盘占位文件的 open() 会无限阻塞，那就是「一直转圈」的根因）")
 
-ok("forOpeningContentTypes: folders ? [.folder] : [.item]" in _lib_swift and
+# M298：文件模式从裸 `.item` 换成 GalBoxFileTypes.importable（里面第一项是我们
+# 自己声明的 .xp3），文件夹模式仍然**纯** `.folder` —— 混用时点文件夹只会导航进去。
+ok("forOpeningContentTypes: folders ? [.folder] : GalBoxFileTypes.importable" in _lib_swift and
    "asCopy: false" in _lib_swift and "选择游戏文件夹" in _lib_swift,
-   "添加：选文件夹用纯 .folder 模式（和 .item 混用时点文件夹只会导航进去，delegate 不回调）")
+   "添加：选文件夹用纯 .folder 模式（文件模式用声明过的类型集合，含 .xp3）")
 ok("DiagnosticsViewController" in _lib_swift and "showDiagnostics" in _lib_swift and
    "recentLog" in _lib_swift,
    "诊断：左上角「诊断」面板给构建标记 / 书签 / Documents / 日志末 40 行，并支持一键复制")

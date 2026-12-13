@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：M296（换场转场默认打开并已验证：89 个 M2h 场景 0 未过 / 真切片 86 帧判据 0 FAIL）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
+> 版本基线：M298（系统认领 .xp3：导入类型 +「用 GalBox 打开」入口 / M296：转场默认开、89 个 M2h 场景 0 未过）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
 
 ---
 
@@ -381,7 +381,7 @@ ls tools/build_dumper.sh tools/reverify.sh tools/render_visual.py tools/xp3_extr
 | 命令 | 期望 |
 | --- | --- |
 | `python3 tests/native.test.py` | 1594 PASS / 0 FAIL，exit 0 |
-| `python3 tests/ci.test.py` | 48 PASS / 0 FAIL，exit 0 |
+| `python3 tests/ci.test.py` | 59 PASS / 0 FAIL，exit 0 |
 | `bash tools/reverify.sh quick` | 17 PASS / 0 FAIL |
 
 ## 附录 B · 拿不到 GitHub 时的离线源码包
@@ -423,7 +423,7 @@ Windows 侧（WinLibs clang + POSIX 兼容桩）已经做到的事实（实测�
 | 项 | 结果 |
 | --- | --- |
 | `tests/native.test.py` | 1594 PASS / 0 FAIL（与 Linux 完全一致） |
-| `tests/ci.test.py` | 48 PASS / 0 FAIL |
+| `tests/ci.test.py` | 59 PASS / 0 FAIL |
 | M0–M2h 矩阵（`M2H_SOFT=1`） | exit 0，`libtjs2.a` 36 个 obj / 10.6 MB |
 | `tools/build_dumper.sh` | `realplay_dump.exe` 9.6 MB 编出，启动链 ok、UI 建层（可见层 0 → 82）、35 条音频 cue |
 | **绘制指令** | **0 条**；日志 `custom.ks Cannot convert ((int)13 to Object)` |
@@ -630,7 +630,7 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 | --- | --- |
 | `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | **89 个场景 0 未过**（原来 7 条红），exit 0（M296 更正：先前写 88 是数漏了 `A` 这一条不带 `M2H_RESULT` 的） |
 | `python3 tests/native.test.py` | 1594 / 0 |
-| `python3 tests/ci.test.py` | 48 / 0 |
+| `python3 tests/ci.test.py` | 59 / 0 |
 | `python3 tools/verify_native.py` | 53 / 0 |
 | `bash tools/reverify.sh quick` | 23 / 0；`check_frames` 86 / 0；`selftest` 11 / 0 |
 
@@ -676,7 +676,7 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 | `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh`（默认，转场开） | **89 场景 / 0 未过**，exit 0 |
 | `GALBOX_NOTRANS=1 tools/m2h_case.sh REALSCN` | PASS，`probeValue` 回落到 11111110（硬切对照仍然可用） |
 | `python3 tests/native.test.py` | 1594 / 0 |
-| `python3 tests/ci.test.py` | 48 / 0 |
+| `python3 tests/ci.test.py` | 59 / 0 |
 | `python3 tools/verify_native.py` | 53 / 0 |
 | `bash tools/reverify.sh quick` | 23 / 0；`check_frames` **89 / 0**；`selftest` **13 / 0** |
 
@@ -685,3 +685,54 @@ TJS2 里这条语句**只返回一个绑定好 this 的闭包**，不会调用�
 转场只做「按时长渐变」，不做 KAGEX 的 `trans=universal/crossfade` 各方法差异
 （`trans=` 名会原样传下去，但宿主按统一淡入淡出处理）。真机上观感够用；要逐方法复刻
 属于观感打磨，不影响「真跑」判定。
+
+---
+
+## 附录 K · M298：让系统认领 `.xp3`（「文件里点开 → 用 GalBox 打开」）
+
+### K.1 症状与旧解释的缺口
+
+之前的真机截图里有三种表现：`data.xp3`（2.31 GB）在「文件」里**是灰的**、选不了；
+`.zip` 能打勾但点「打开」没反应；纯文件夹模式能进去、但目录里的东西全灰。
+
+M191–M193 把「选文件夹」那条路修通了（延一个 runloop 再弹、改 `asCopy: true`），
+但**从来没有声明过 App 认识 `.xp3`**：`Info.plist` 里既没有 `UTImportedTypeDeclarations`，
+也没有 `CFBundleDocumentTypes`，`AppDelegate` 也没有 `open url` 入口。于是：
+
+- 系统层面：`.xp3` 没有任何 App 认领 ⇒「打开方式」里不会出现 GalBox，双击/长按「共享」都没落点；
+- 选择器层面：文件模式只给 `.item`，方向是对的（任何文件都能选），但 provider 侧对
+  「没有 App 认领 + 体积巨大」的文件会给灰 —— 这条**只在真机上能确认**，本机只能保证声明齐了。
+
+### K.2 改了什么
+
+| 位置 | 改动 |
+| --- | --- |
+| `ios-native/GalBoxNative/Info.plist` | 新增 `UTImportedTypeDeclarations`：`com.galbox.xp3`，`public.filename-extension = xp3`，`UTTypeConformsTo = public.data`；新增 `CFBundleDocumentTypes`：`.xp3`（role `Viewer`，rank `Owner`）与 `public.zip-archive`（rank `Alternate`） |
+| `LibraryViewController.swift` | `extension UTType { static let galboxXp3 = UTType(importedAs: "com.galbox.xp3") }`，标识符与 plist **必须一致**（用 `UTType(filenameExtension:)` 查不到自定义类型，返回 nil）；`GalBoxFileTypes.importable` 把 `.xp3` 排在最前、保留 `.item` 兜底；选择器文件模式改用这个集合，文件夹模式仍然纯 `.folder` |
+| `LibraryViewController.swift` | `didPickDocumentsAt` 拆成 `importPicked(_:)`，外部打开复用同一条导入路径；外部 URL 走 `startAccessingSecurityScopedResource()`，**scope 持有到异步拷贝结束**（放函数出口就释放会读不到文件） |
+| `LibraryViewController.swift` | `GalBoxExternalOpen`：冷启动时 URL 存 pending，`viewDidAppear` 取走；热启动靠通知 |
+| `AppDelegate.swift` | `application(_:open:options:)` + 冷启动从 `launchOptions[.url]` 取 |
+
+### K.3 判据（11 条，全部静态）
+
+`tests/ci.test.py` 新增第 7 组，逐条钉住上面这些点：plist 能解析、声明了 `com.galbox.xp3`、
+带 `xp3` 扩展名、挂在 `public.data`、`CFBundleDocumentTypes` 认领了它且 role 是 `Viewer`、
+Swift 用 `importedAs` 且标识符一致、选择器用 `GalBoxFileTypes.importable`、
+security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 入口与冷启动取值。
+
+**反例证明（这轮真跑过）**：把 plist 里两组声明删掉、把 `importedAs` 换成
+`filenameExtension`、把 `open url` 那个方法改名，`ci.test.py` 立刻
+`52 PASS / 4 FAIL`（正好对应四处），exit 1；恢复后回到 `59 PASS / 0 FAIL`。
+
+> 造反例时踩到一个自己的坑：第一版反例是用正则删 plist，结果把 XML 删坏了 ——
+> 解析失败会让后面几条断言被**静默跳过**（总数从 59 掉到 55，却只报 2 FAIL）。
+> 已改成「解析失败就把这条链上的判断一次性判红」，避免再出现「少了检查却看不出来」。
+
+### K.4 诚实边界
+
+- **没有真机验证。**本机没有 Xcode／iOS SDK，`swiftc` 也不在，Swift 改动只做了静态断言与人工读；
+  「`.xp3` 在选择器里不再灰」这句必须上真机才敢说成立。
+- `asCopy: true` 仍然是默认：2.31 GB 的包会被系统整包拷进容器，慢且可能被 provider 拒绝。
+  原地读取（`asCopy:false` + security scope）的代码路径这次已经铺好（M193 曾因外部容器
+  不支持 in-place 而退出），但**要不要切回去取决于真机实测**，这轮不动默认值。
+- 已声明的扩展名只有 `xp3`；`.ks`/`.tjs`/`.xp3` 之外的散装文件仍靠 `.item` 兜底。

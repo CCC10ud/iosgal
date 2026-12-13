@@ -480,6 +480,50 @@ final class DiagnosticsViewController: UIViewController {
     @objc private func close() { dismiss(animated: true) }
 }
 
+/// `.xp3` 是游戏自己的包格式，系统不认识。Info.plist 里把它声明成 imported
+/// type `com.galbox.xp3`，这里必须用**同一个标识符**（`importedAs:`，不能用
+/// `UTType(filenameExtension:)` —— 那是系统已知类型的查表，查不到就是 nil，
+/// 正是 M28x 之前「data.xp3 在选择器里变灰」的一半原因）。
+extension UTType {
+    static let galboxXp3 = UTType(importedAs: "com.galbox.xp3")
+}
+
+/// 选择器允许选什么。`.item` 留着兜底（任何文件都能选，老路径不变），
+/// 自定义类型排在前面，系统才会把 .xp3 当成「这个 App 能收的文件」。
+enum GalBoxFileTypes {
+    static var importable: [UTType] {
+        var types: [UTType] = [.galboxXp3]
+        if let zip = UTType("public.zip-archive") { types.append(zip) }
+        types.append(.item)
+        return types
+    }
+}
+
+/// 「在文件里点开 data.xp3 → 用 GalBox 打开」这条路：AppDelegate 收到 URL 时
+/// UI 可能还没起来，所以先存进 pending，等 Library 出现时取走。
+enum GalBoxExternalOpen {
+    static let notification = Notification.Name("GalBoxOpenExternalURLs")
+    private static var pending: [URL] = []
+    private static let lock = NSLock()
+
+    static func deliver(_ urls: [URL]) {
+        lock.lock()
+        pending.append(contentsOf: urls)
+        lock.unlock()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: notification, object: nil)
+        }
+    }
+
+    static func take() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        let urls = pending
+        pending = []
+        return urls
+    }
+}
+
 final class LibraryViewController: UIViewController, UITableViewDataSource,
                                    UITableViewDelegate, UIDocumentPickerDelegate {
 
@@ -507,6 +551,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .add, target: self, action: #selector(importPackage))
+        // M298：「在文件里点 data.xp3 → 用 GalBox 打开」这条路。
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             title: "诊断", style: .plain, target: self, action: #selector(showDiagnostics))
 
@@ -531,6 +576,25 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
             table.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         reload()
+
+        // M298：「在文件里点 data.xp3 → 用 GalBox 打开」这条路。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(drainExternalOpen),
+            name: GalBoxExternalOpen.notification, object: nil)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        drainExternalOpen()
+    }
+
+    /// 冷启动时 AppDelegate 先把 URL 存进 pending，UI 起来后这里取走；
+    /// 热启动（App 已经在后台）则靠通知直接触发。
+    @objc private func drainExternalOpen() {
+        let urls = GalBoxExternalOpen.take()
+        guard !urls.isEmpty else { return }
+        Self.log("external open n=\(urls.count) first=\(urls.first?.lastPathComponent ?? "-")")
+        importPicked(urls)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -648,8 +712,12 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         // documentPickerWasCancelled —— 真机日志里连续 5 次都是 cancelled、一次
         // didPick 都没有，就是这个原因。改成 true 后由系统负责把东西拷进临时区
         // （它自己画进度），我们再同卷 move 到 Documents，几乎不花时间。
+        // M298：文件模式下把**我们自己声明的 .xp3 类型**放进去。只给 `.item`
+        // 时，某些 provider（尤其目录在别的 App 容器里、文件又特别大）会把
+        // data.xp3 显示成灰色不可点 —— 系统认为「没有 App 认领这个类型」。
+        // 文件夹模式仍然只认 .folder（选目录是另一条路）。
         let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: folders ? [.folder] : [.item],
+            forOpeningContentTypes: folders ? [.folder] : GalBoxFileTypes.importable,
             asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = self
@@ -696,6 +764,16 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
         Self.log("didPick n=\(urls.count) first=\(urls.first?.lastPathComponent ?? "-")")
+        importPicked(urls)
+    }
+
+    /// 真正干活的那条路：选择器选中、以及「文件里点开 → 用 GalBox 打开」共用。
+    /// 外部来的 URL 带 security scope，必须先 startAccessing 才能读。
+    private func importPicked(_ urls: [URL]) {
+        // 外部打开（「用 GalBox 打开」）给的 URL 带 security scope，必须持有到
+        // **拷贝真正做完**为止 —— 所以 stop 放在异步块里，不能放在本函数出口
+        // （本函数提交完就返回了，那时还在拷）。
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
         let picked = urls.filter { !$0.lastPathComponent.hasPrefix(".") }
         guard !picked.isEmpty else { return }
 
@@ -709,6 +787,7 @@ final class LibraryViewController: UIViewController, UITableViewDataSource,
         let docs = documentsURL()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { for u in scoped { u.stopAccessingSecurityScopedResource() } }
             guard let self = self else { return }
             var imported: [String] = []
             var failure: String?

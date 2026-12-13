@@ -1,10 +1,10 @@
 *koh_part_2:2
-[bg storage="空_青空"]
+[bg storage="空_青空" time=1000 trans=crossfade]
 [playbgm storage="bgm11" volume=100 loop=1]
 将臣「蕨饼和芭菲做好了」
 [playvoice storage="voice/koh512_001.ogg"]
 小春「好的」
-[bg storage="街_甘味処モブa"]
+[bg storage="街_甘味処モブa" time=1000 trans=crossfade]
 [playvoice storage="voice/koh512_002.ogg"]
 小春「嗯，看上去很好吃的样子。哥哥厉害」
 将臣「那当然了，要是做得不好吃，可是会影响甜品屋信誉的」
@@ -53,10 +53,10 @@
 将臣「芦花姐……谢谢你」
 [playvoice storage="voice/rok512_011.ogg"]
 芦花「嗯」
-[bg storage="空_青空"]
+[bg storage="空_青空" time=1000 trans=crossfade]
 获得幸福吗……
 但是在那之前，还有一个不得不克服的障碍。
-[bg storage="空_夜空"]
+[bg storage="空_夜空" time=1000 trans=crossfade]
 [playvoice storage="voice/koh512_006.ogg"]
 小春「我开动啦」
 [bg storage="街_甘味処d"]
@@ -113,14 +113,14 @@
 将臣「总之，先找个他心情好的日子吧……？」
 [playvoice storage="voice/koh512_022.ogg"]
 小春「嗯、嗯。我觉得这是个好主意，哥哥」
-[bg storage="空_夜空"]
+[bg storage="空_夜空" time=1000 trans=crossfade]
 总而言之，这是必须克服的障碍。
 而且是必须要靠自己的力量克服的障碍。
 只要克服外公这个障碍，那么今后无论遇到什么障碍都会是小菜一碟了。
 所以我才想首先克服这个最大的障碍！！
 [jump target=*dummy2]
 *chapter84koh
-[bg storage="空_青空"]
+[bg storage="空_青空" time=1000 trans=crossfade]
 [playbgm storage="bgm34" volume=100 loop=1]
 于是我和小春做好了心理准备，前往外公那里。
 不知道他会有什么反应……我真的很害怕。
@@ -129,7 +129,7 @@
 所以我不想躲躲藏藏，而是要正大光明地迎战障碍。
 我希望我们能光明磊落地走在镇上。
 不是以表兄妹，而是以一对情侣的身份。
-[bg storage="bgimage/旅館_旅館前A.png"]
+[bg storage="bgimage/旅館_旅館前A.png" time=1000 trans=crossfade]
 [playbgm storage="bgm25" volume=100 loop=1]
 [playvoice storage="voice/koh512_023.ogg"]
 小春「哥哥」
@@ -153,11 +153,11 @@
 [playvoice storage="voice/koh512_029.ogg"]
 小春「嗯，是啊。那……我们走吧」
 将臣「好的」
-[bg storage="bgimage/画面_黒.PNG"]
+[bg storage="bgimage/画面_黒.PNG" time=1000 trans=universal]
 将臣「打扰了」
 [playvoice storage="voice/gen512_001.ogg"]
 玄十郎「嗯」
-[bg storage="旅館_客室a"]
+[bg storage="旅館_客室a" time=1000 trans=universal]
 将臣「让你久等了」
 [playvoice storage="voice/koh512_030.ogg"]
 小春「早、早上好，爷爷」
@@ -213,7 +213,7 @@
 将臣「哎？」
 [playvoice storage="voice/gen512_011.ogg"]
 玄十郎「男子汉之间的对话不需要语言」
-[bg storage="空_青空"]
+[bg storage="空_青空" time=1000 trans=crossfade]
 [playbgm storage="bgm31" volume=100 loop=1]
 [playvoice storage="voice/gen512_012.ogg"]
 玄十郎「呀啊啊啊啊啊！」
@@ -231,7 +231,7 @@
 [playvoice storage="voice/gen512_016.ogg"]
 [playse storage="sound\★高速移動.ogg" volume=100]
 玄十郎「差得远呢！」
-[bg storage="空_夕空"]
+[bg storage="空_夕空" trans=crossfade]
 [playvoice storage="voice/koh512_036.ogg"]
 [playse storage="sound\★通過６.ogg" volume=100]
 [playse storage="sound\★竹刀３【エコー】.ogg" volume=100]
@@ -296,7 +296,7 @@
 将臣「……就不能忍忍吗！哼，我偏要抱得更紧！」
 [playvoice storage="voice/koh512_044.ogg"]
 小春「哎！？啊，不要啊哥哥，臭死了臭死了！难闻死了」
-[bg storage="旅館_客室d"]
+[bg storage="旅館_客室d" time=1000 trans=universal]
 [playbgm storage="bgm05" volume=100 loop=1]
 [playvoice storage="voice/gen512_025.ogg"]
 玄十郎「我本来就不反对你们」
@@ -331,7 +331,7 @@
 将臣「我知道」
 [playvoice storage="voice/gen512_034.ogg"]
 玄十郎「那就好」
-[bg storage="旅館_旅館前c"]
+[bg storage="旅館_旅館前c" time=1000 trans=universal]
 [playbgm storage="bgm03" volume=100 loop=1]
 将臣「那么……今天天已经很晚了」
 [playvoice storage="voice/koh512_047.ogg"]
@@ -424,7 +424,7 @@
 这种关心他怎么这么熟练……想想就来气。
 [jump target=*dummy3]
 *chapterEPkoh
-[bg storage="空_青空"]
+[bg storage="空_青空" time=1000 trans=crossfade]
 [playbgm storage="bgm03" volume=100 loop=1]
 将臣「我喜欢小春，想有朝一日和小春结婚」
 将臣「所以，能不能认可我们两人的关系！」
@@ -451,7 +451,7 @@
 [playvoice storage="voice/khc512_003.ogg"]
 小春の父親「你要让小春幸福啊」
 将臣「我知道了，谢谢二位！」
-[bg storage="街_雰囲気モブa"]
+[bg storage="街_雰囲気モブa" time=1000 trans=universal]
 [playbgm storage="bgm45" volume=100 loop=1]
 将臣「好像……有点扫兴啊」
 [playvoice storage="voice/koh512_154.ogg"]

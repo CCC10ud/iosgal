@@ -190,6 +190,69 @@ with tempfile.TemporaryDirectory(prefix="galbox-ci-") as tmp:
         p, f, out = verdict(old)
         ok(f > 0, "真实旧网页壳 ipa 被原生校验拒绝", "%d FAIL" % f)
 
+print("\n[7] 外部包能不能被系统认领（M298）")
+# 症状复现路径：`data.xp3` 在「文件」里是灰的、点「打开」没反应。原因是系统
+# 不认识 .xp3，App 也没声明自己吃它 —— Info.plist 没有 UTImportedTypeDeclarations
+# / CFBundleDocumentTypes，AppDelegate 也没有 open url 的入口。
+# 这三样任一缺失都靠静态断言挡在这里。
+plist_path = os.path.join(ROOT, "ios-native", "GalBoxNative", "Info.plist")
+try:
+    with open(plist_path, "rb") as fh:
+        info = plistlib.load(fh)
+except Exception as exc:                                  # noqa: BLE001
+    info = None
+    ok(False, "Info.plist 能被解析", str(exc))
+    # 解析失败就把这条链上的判断一次性判红：否则「plist 坏了」会把后面几条
+    # 悄悄跳过，总数变少却看不出来（M298 造反例时踩到过）。
+    for name in ("声明了 .xp3 的导入类型（com.galbox.xp3）",
+                 ".xp3 的类型带了 xp3 扩展名",
+                 ".xp3 类型挂在 public.data 底下（系统才肯让选择器显示它）",
+                 "CFBundleDocumentTypes 认领了 .xp3（「打开方式」里才会出现 GalBox）",
+                 ".xp3 的角色是 Viewer（不是 Editor）"):
+        ok(False, name, "Info.plist 解析失败，无法判断")
+if info is not None:
+    utis = info.get("UTImportedTypeDeclarations") or []
+    xp3 = [u for u in utis if u.get("UTTypeIdentifier") == "com.galbox.xp3"]
+    ok(bool(xp3), "声明了 .xp3 的导入类型（com.galbox.xp3）",
+       ", ".join(u.get("UTTypeIdentifier", "?") for u in utis))
+    if xp3:
+        u = xp3[0]
+        exts = ((u.get("UTTypeTagSpecification") or {}).get("public.filename-extension") or [])
+        ok("xp3" in exts, ".xp3 的类型带了 xp3 扩展名", str(exts))
+        ok("public.data" in (u.get("UTTypeConformsTo") or []),
+           ".xp3 类型挂在 public.data 底下（系统才肯让选择器显示它）",
+           str(u.get("UTTypeConformsTo")))
+    docs = info.get("CFBundleDocumentTypes") or []
+    claimed = [c for c in docs if "com.galbox.xp3" in (c.get("LSItemContentTypes") or [])]
+    ok(bool(claimed), "CFBundleDocumentTypes 认领了 .xp3（「打开方式」里才会出现 GalBox）",
+       ", ".join(c.get("CFBundleTypeName", "?") for c in docs))
+    if claimed:
+        ok((claimed[0].get("CFBundleTypeRole") or "") == "Viewer",
+           ".xp3 的角色是 Viewer（不是 Editor）", str(claimed[0].get("CFBundleTypeRole")))
+
+lib = open(os.path.join(ROOT, "ios-native", "GalBoxNative",
+                        "LibraryViewController.swift"), encoding="utf-8").read()
+ok('UTType(importedAs: "com.galbox.xp3")' in lib,
+   "Swift 侧用的是 importedAs（和 plist 同一个标识符）",
+   "找不到 UTType(importedAs: \"com.galbox.xp3\")")
+ok("GalBoxFileTypes.importable" in lib,
+   "选择器允许的类型来自声明过的集合，不是裸 .item")
+ok("startAccessingSecurityScopedResource" in lib and
+   "stopAccessingSecurityScopedResource" in lib,
+   "外部打开的 URL 走了 security scope")
+# 关键时序：scope 必须活到异步拷贝结束，不能在本函数出口就 stop。
+ok(lib.find("stopAccessingSecurityScopedResource") >
+   lib.find("DispatchQueue.global(qos: .userInitiated).async"),
+   "security scope 在异步拷贝块里才释放（不是函数一返回就丢）")
+
+app = open(os.path.join(ROOT, "ios-native", "GalBoxNative",
+                        "AppDelegate.swift"), encoding="utf-8").read()
+ok("func application(_ app: UIApplication, open url: URL" in app and
+   "GalBoxExternalOpen.deliver" in app,
+   "AppDelegate 有 open url 入口（「用 GalBox 打开」才有人接）")
+ok("launchOptions?[.url]" in app,
+   "冷启动从 launchOptions 里取 URL（不然第一次点开会被吃掉）")
+
 print("\n========================================")
 print("CI 出包链路校验: %d PASS / %d FAIL" % (P, F))
 sys.exit(0 if F == 0 else 1)

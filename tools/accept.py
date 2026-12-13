@@ -47,7 +47,7 @@ SETS = [
 ]
 
 EXPECT = {"check_frames": 89, "selftest": 13,
-          "native.test": 1594, "ci.test": 48, "verify_native": 53}
+          "native.test": 1594, "ci.test": 59, "verify_native": 53}
 
 TOTAL = {"pass": 0, "fail": 0}
 
