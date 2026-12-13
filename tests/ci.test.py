@@ -259,6 +259,11 @@ ok('inPlace: true' in lib and 'inPlace: false' in lib,
 ok("startAccessingSecurityScopedResource" in lib and
    lib.find("linkPicked") < lib.find("PackageBookmarks.shared.add("),
    "先拿到 security scope 再建书签（顺序反了会拿到无效书签）")
+import re as _re
+_leak = _re.findall(r'"[^"\n]*\*\*[^"\n]*"', lib)
+ok(not _leak,
+   "界面文案里没有 Markdown 强调符号（`**x**` 会原样显示给玩家）%s"
+   % ("" if not _leak else "：漏了 " + str(_leak[:2])))
 ok("这个位置不支持原地打开" in lib,
    "原位模式被系统 cancelled 时有可操作提示（不然就是「点了没反应」）")
 
