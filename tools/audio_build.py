@@ -194,6 +194,9 @@ def build(cc, out_dir, log=print, win=False, cpp_sources=None, exe_name="audio_t
     if win:
         extra.append(os.path.join(TESTS, "win32_zlib_stub.cpp"))
         extra += ["-I", os.path.join(ROOT, "native", "Tests", "include")]
+        # M299b：AudioSystem 用 std::mutex；mingw-clang 不默认链 winpthreads，
+        # 链接会报 undefined reference to pthread_mutex_lock（MSVC 分支不需要）。
+        extra.append("-pthread")
     elif not win:
         extra.append("-lz")
     cmd = (list(cc_cmd) + ["-std=c++14", "-O2", "-w"] + include_flags("-I", with_zlib_shim=win) +

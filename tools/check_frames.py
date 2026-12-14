@@ -246,6 +246,82 @@ def images(frame):
                if l.get("image") or any(o.get("kind") == "drawImage" for o in l["ops"]))
 
 
+def sprite_layers(frame):
+    """立绘层（fgimage/…），按快照里的 seq（= 挂载/绘制顺序）排好。"""
+    out = [l for l in frame["layers"]
+           if ((l.get("image") or {}).get("storage") or "").startswith("fgimage/")]
+    return sorted(out, key=lambda l: l.get("seq", 0))
+
+
+def sprite_order(frames, label):
+    """M300：立绘的叠放顺序必须是「身体 → 髪かぶせ → 表情」。
+
+    层表（<stem>_0.txt）的行序把刘海和表情排在身体**前面**，照行序挂 =
+    身体最后画，把眼睛和嘴整片盖住 —— 实拍是一张没有五官的脸。
+    判据用几何特征代替看图：身体层是整张立绘（高 ≈ 窗口），刘海/表情这类
+    零碎层只有几十像素，所以**最底下那层必须显著最高**（≥ 其余最高者的 2 倍）。
+    一旦刘海/表情画在身体下面，屏幕上的脸就是一片没有五官的皮肤。
+    """
+    multi = 0
+    bad = []
+    for key in sorted(frames):
+        fg = sprite_layers(frames[key])
+        if len(fg) < 2:
+            continue
+        multi += 1
+        hs = [l.get("height", 0) for l in fg]
+        rest = max(hs[1:]) if len(hs) > 1 else 0
+        if hs[0] < rest * 2:
+            bad.append((key, [round(h) for h in hs]))
+    if multi == 0:
+        ok(False, f"{label} 有立绘的帧（至少两层）")
+        return
+    ok(multi >= 5, f"{label} 立绘真的分层挂上（{multi} 帧 ≥2 层，门槛 5）")
+    ok(not bad, f"{label} 立绘叠放顺序是「身体→刘海→表情」（身体在最底下且显著最大）",
+       f"身体被叠到上面 {bad[:3]}")
+
+    # 顺序对了还要位置对：刘海/表情是贴在身上的补片，必须落在身体矩形里。
+    # 缩放算错（canvasW/canvasH 取成 0 → sc2=1）时整张立绘会被推到屏幕外，
+    # 或补片飞到头外 —— 这类回归光看顺序判不出来。
+    out = []
+    for key in sorted(frames):
+        fg = sprite_layers(frames[key])
+        if len(fg) < 2:
+            continue
+        b = fg[0]
+        bl, bt, br, bb = b["left"], b["top"], b["left"] + b["width"], b["top"] + b["height"]
+        for l in fg[1:]:
+            if (l["left"] < bl - 2 or l["top"] < bt - 2
+                    or l["left"] + l["width"] > br + 2
+                    or l["top"] + l["height"] > bb + 2):
+                out.append((key, l["image"]["storage"].split("/")[-1]))
+    ok(not out, f"{label} 刘海/表情补片都落在身体矩形内",
+       f"补片越界 {out[:3]}")
+
+    # 背景必须垫在立绘下面（合成顺序的最外层约束）。
+    over = []
+    for key in sorted(frames):
+        bgs = [l for l in frames[key]["layers"]
+               if ((l.get("image") or {}).get("storage") or "").startswith("bgimage/")]
+        fgs = sprite_layers(frames[key])
+        if not bgs or not fgs:
+            continue
+        if max(l.get("seq", 0) for l in bgs) > min(l.get("seq", 0) for l in fgs):
+            over.append(key)
+    ok(not over, f"{label} 背景垫在立绘之下", f"立绘被背景盖住 {over[:3]}")
+    # M302：站位必须落在窗口里。PSB 的负数没做符号扩展时，`xpos=-240`
+    # 会变成 +65296（0xFF10 当无符号读），立绘整张飞出屏幕右侧 —— 顺序、
+    # 补片、背景全对，屏幕上却一个人也没有。
+    off = []
+    for key in sorted(frames):
+        f = frames[key]
+        w = int(f["window"]["width"])
+        for l in sprite_layers(f):
+            if l["left"] > w or l["left"] + l["width"] < 0:
+                off.append((key, l["image"]["storage"].split("/")[-1], round(l["left"])))
+    ok(not off, f"{label} 立绘站位落在窗口内（|left| 不越界）", f"立绘飞出窗口 {off[:3]}")
+
+
 def menu_hits(t):
     # 逐行精确：x == 标签，或 "标签：值"（快进/自动这类带值的行）
     return sum(1 for m in MENU_ITEMS if any(x == m or x.startswith(m + "：") for x in t))
@@ -358,6 +434,9 @@ def main():
         ok(sum(1 for x in t if x == "返回") == 1 and any(x == "设置" for x in t)
            and any(x.startswith("自动间隔：") for x in t) and any(x.startswith("字号：") for x in t),
            "设置三行齐全（设置 / 自动间隔 / 字号 / 返回）")
+
+    print("\n== 立绘合成（M300：身体 → 髪かぶせ → 表情）")
+    sprite_order(frames, "本目录")
 
     print("\n== 换场转场（M296）")
     transition_check(frames, "本目录")

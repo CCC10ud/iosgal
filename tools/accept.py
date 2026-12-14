@@ -16,8 +16,8 @@
 
   1. zip 的 sha256 与 README 里写的一致（只在 --zip 模式下）
   2. 包内 SHA256SUMS 逐条校验（`sha256sum -c` 的等价物，纯标准库）
-  3. check_frames.py  —— 期望 89 PASS / 0 FAIL
-  4. selftest_check_frames.py —— 期望 13 PASS / 0 FAIL（1 正向 + 12 反例）
+  3. check_frames.py  —— 期望 94 PASS / 0 FAIL（M300 起含 4 条立绘合成判据）
+  4. selftest_check_frames.py —— 期望 17 PASS / 0 FAIL（1 正向 + 16 反例）
   5. --repo 时：tests/native.test.py（1594）、tests/ci.test.py（48）、
      tools/verify_native.py（53）
 
@@ -46,8 +46,13 @@ SETS = [
     ("slot_frames", "--slot"),
 ]
 
-EXPECT = {"check_frames": 89, "selftest": 13,
-          "native.test": 1594, "ci.test": 59, "verify_native": 53}
+# M300：check_frames 89→93（+4 条立绘合成），selftest 13→16（+3 条反例），
+# native.test 1594→1601（M300 +7 条立绘断言）→1603（M301 +2 条 [image]/站位断言），
+# ci.test 59→67→68（M303 +1 条 repack 断言）。
+# ⚠️ native.test 的条数按平台不同（Linux 1603 / Windows 1606），这里写 Linux 值；
+# 不一致只告警不判红，别把它当失败。
+EXPECT = {"check_frames": 94, "selftest": 17,
+          "native.test": 1604, "ci.test": 68, "verify_native": 53}
 
 TOTAL = {"pass": 0, "fail": 0}
 
@@ -213,7 +218,7 @@ def main():
 
         say("\n== 反例（证明判据会把坏数据判红）")
         code, out = run([SELFTEST] + sets)
-        ok = judge("selftest_check_frames（1 正向 + 12 反例）", code, out,
+        ok = judge("selftest_check_frames（1 正向 + 16 反例）", code, out,
                    EXPECT["selftest"]) and ok
     ok = True if ok is None else ok
 

@@ -3942,7 +3942,15 @@ static bool LoadScnIntoCache(const std::string &storage) {
                 }
                 if (!dress.empty()) lastDress[stand] = dress;
                 if (!face.empty()) lastFace[stand] = face;
-                n.spriteParams = dress + "|" + face;
+                // M301：站位不能在这一步丢掉。ScnEngine 已经把 xpos/ypos 编进
+                // spriteParams 的第 5/6 段，这里原来只回写 dress|face，等于把
+                // 两个人的位置信息扔了 —— 屏幕上永远「居中重叠」。
+                {
+                    std::string pose = parts.size() > 3 ? parts[3] : "";
+                    std::string sx   = parts.size() > 4 ? parts[4] : "";
+                    std::string sy   = parts.size() > 5 ? parts[5] : "";
+                    n.spriteParams = dress + "|" + face + "|" + pose + "|" + sx + "|" + sy;
+                }
                 ++gScnSprites;
             }
             std::fprintf(stderr, "[host] scn sprites: img=%d stand=%d ok=%d\n",

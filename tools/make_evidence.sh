@@ -60,17 +60,22 @@ GalBox 原生 · 证据包（M298）
   python3 tools/check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：89 PASS / 0 FAIL。
+期望：94 PASS / 0 FAIL（M300 起多 4 条立绘合成判据，M302 多 1 条站位判据）。
 反向（证明判据不是走过场，会把坏数据判红）：
 
   python3 tools/selftest_check_frames.py frames --modal modal_frames --idle idle_frames \
       --taps taps.log --chap chap_frames --slot slot_frames
 
-期望：13 PASS / 0 FAIL（1 条正向 + 12 条反例）。
+期望：17 PASS / 0 FAIL（1 条正向 + 16 条反例）。
+
+立绘合成（M300）：frames/ 里带立绘的 45 帧会被查四件事 —— 真的分层挂上（≥2 层）、
+身体在最底下且显著最大（顺序 = 身体→髪かぶせ→表情）、刘海/表情补片落在身体矩形内、
+背景垫在立绘之下。四条都配了反向用例（退回层表行序 / 补片推离 / 背景压上来），
+所以「一张没有五官的脸」这种故障不会再全绿通过。
 
 三个帧集的来源见 docs/PROJECT.md 6.1 / 附录 G；taps.log 只记「真的点过」的帧。
 
-m2h/ 是里程碑套件的结论（88 个场景 0 未过）。summary.txt 写清了 M294 时红的 7 条
+m2h/ 是里程碑套件的结论（87 个判定场景 0 未过；LEAK/LEAK2 只出诊断不判定）。summary.txt 写清了 M294 时红的 7 条
 各修在哪，每条另有 <场景>.verdict.txt（判定行）。自己复跑：
 
   bash tools/build_tjs2_test.sh              # 全量（约 10 分钟）

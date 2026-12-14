@@ -202,6 +202,74 @@ def main():
                 return
         raise SystemExit("帧集里没有带 transReports 的帧，反例构造失败")
 
+    def m_sprite_order(tmp):
+        # 把立绘层序退回层表行序 = 身体最后画、把五官盖掉（M300 修的就是这个）
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            fg = [l for l in d["layers"]
+                  if ((l.get("image") or {}).get("storage") or "").startswith("fgimage/")]
+            if len(fg) < 2:
+                continue
+            fg.sort(key=lambda l: l.get("seq", 0))
+            top = max(l.get("seq", 0) for l in fg)
+            fg[0]["seq"] = top + 1          # 身体挪到最后画
+            dump(d, p)
+            return
+        raise SystemExit("帧集里没有分层立绘，反例构造失败")
+
+    def m_sprite_offset(tmp):
+        # 缩放算错：表情补片被推到身体外（验「补片越界」这条）
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            fg = [l for l in d["layers"]
+                  if ((l.get("image") or {}).get("storage") or "").startswith("fgimage/")]
+            if len(fg) < 2:
+                continue
+            fg.sort(key=lambda l: l.get("seq", 0))
+            fg[-1]["left"] = fg[0]["left"] + fg[0]["width"] + 40
+            dump(d, p)
+            return
+        raise SystemExit("帧集里没有分层立绘，反例构造失败")
+
+    case("立绘层序退回层表行序（身体压住五官）", m_sprite_order, "立绘叠放顺序")
+    def m_bg_over(tmp):
+        # 背景被画到立绘上面（合成顺序反了）
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            bgs = [l for l in d["layers"]
+                   if ((l.get("image") or {}).get("storage") or "").startswith("bgimage/")]
+            fgs = [l for l in d["layers"]
+                   if ((l.get("image") or {}).get("storage") or "").startswith("fgimage/")]
+            if not bgs or not fgs:
+                continue
+            top = max(l.get("seq", 0) for l in d["layers"])
+            bgs[0]["seq"] = top + 1
+            dump(d, p)
+            return
+        raise SystemExit("帧集里没有「背景 + 立绘」同框，反例构造失败")
+
+    def m_sprite_fly(tmp):
+        # M302 反例：负数没做符号扩展 → xpos=-240 变 +65296，立绘飞出屏幕
+        for nm in sorted(os.listdir(tmp)):
+            p = os.path.join(tmp, nm)
+            d = load(p)
+            fg = [l for l in d["layers"]
+                  if ((l.get("image") or {}).get("storage") or "").startswith("fgimage/")]
+            if not fg:
+                continue
+            fg.sort(key=lambda l: l.get("seq", 0))
+            fg[0]["left"] = 65296.0
+            dump(d, p)
+            return
+        raise SystemExit("帧集里没有立绘，反例构造失败")
+
+    case("表情补片被推离身体（缩放算错）", m_sprite_offset, "补片都落在身体矩形内")
+    case("立绘站位变成 +65296（负数没符号扩展）", m_sprite_fly, "立绘站位落在窗口内")
+    case("背景被画到立绘上面", m_bg_over, "背景垫在立绘之下")
+
     case("删「槽 3（空）」一行", m_slot3, "槽 1 / 2 / 3")
     case("删 4 行历史对白", m_hist, "历史对白行")
     case("删「设置」标题行", m_set, "设置三行")

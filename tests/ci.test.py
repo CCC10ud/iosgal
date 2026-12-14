@@ -95,6 +95,13 @@ for token, desc in [("tools/verify_ipa.py", "出包后强制做 ipa 结构校验
                     ('"$(uname -s)" != "Darwin"', "非 macOS 明确拒绝而不是假装成功")]:
     ok(token in bs, desc)
 
+# M303：没有 macOS 时也能把新骨架换进已编好的 ipa。前面那条 `!= "Darwin"`
+# 明确拒绝假成功，这条给出一条**真能落地**的替代路径，免得只能干等 runner。
+rp = read("tools/repack_ipa.py")
+ok("Payload" in rp and "GalBoxSkeleton" in rp and
+   "GalBoxBuild" in rp and "Mach-O" in rp,
+   "M303：repack_ipa.py 只换骨架、不冒充二进制（GalBoxBuild 保持不变、另记 GalBoxSkeleton）")
+
 print("\n[3] 出包所需文件齐备（可被整包上传 GitHub）")
 required = [
     "native/Engine/ByteUtils.hpp", "native/Engine/XP3Archive.hpp",
@@ -266,6 +273,18 @@ ok(not _leak,
    % ("" if not _leak else "：漏了 " + str(_leak[:2])))
 ok("这个位置不支持原地打开" in lib,
    "原位模式被系统 cancelled 时有可操作提示（不然就是「点了没反应」）")
+
+print("\n[9] Windows 本机也能真编译（M299b：自验收时抓到的两个工具链缺陷）")
+# 症状：Windows 上先找到 clang++（WinLibs/mingw）时，verify_native 报
+# 'XP3Archive.hpp' file not found；修好头文件后又报 undefined reference to
+# pthread_mutex_lock。两条都只在 Windows + clang 组合下出现，Linux/macOS 一直绿。
+_vn = open(os.path.join(ROOT, "tools", "verify_native.py"), encoding="utf-8").read()
+_ab = open(os.path.join(ROOT, "tools", "audio_build.py"), encoding="utf-8").read()
+ok('cmd += ["-I", os.path.join(ROOT, "native/Engine")]' in _vn and
+   _vn.find('"-I", os.path.join(ROOT, "native/Engine")') < _vn.find('if WIN:', _vn.find("else:")),
+   "verify_native：native/Engine 头文件目录对所有平台都传（不再只在非 Windows 分支）")
+ok('"-pthread"' in _vn and '"-pthread"' in _ab,
+   "两个构建脚本在 Windows 上都链 winpthreads（AudioSystem 的 std::mutex）")
 
 app = open(os.path.join(ROOT, "ios-native", "GalBoxNative",
                         "AppDelegate.swift"), encoding="utf-8").read()

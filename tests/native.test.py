@@ -3726,12 +3726,31 @@ ok("for _f in sorted(os.listdir(_bgfix))" in
 ok("a picture failed to decode" in read("native/Host/test_m2h.cpp"),
    "M9：判据收紧到 imageError 必须为空 —— 一张图解错就等于黑卡")
 
-ok("var _fgSlots = void;" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
-   "if(this._fgSlots === void) this._fgSlots = [];" in
+ok("var _fgSlotPools = void;" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "this._fgSlotPools[poolKey] = slots;" in
    read("native/KAG/src/system/GalBoxKAGParser.tjs") and
    "for(var z = mounted; z < slots.length; z++) slots[z].forceVisible(0);" in
    read("native/KAG/src/system/GalBoxKAGParser.tjs"),
-   "M10：立绘层池化 —— 同一角色复用同一批层，跑完 181 句只留 1 背景 + 3 立绘")
+   "M10/M301：立绘层池化且**按角色槽分开** —— 同一角色换装换表情复用同一批层，"
+   "第二个人进来不会抢走第一个人的层")
+ok("else if(nm == \"image\")" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "\t\t\t\"image\"," in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "lay.loadImages(st);" in read("native/KAG/src/system/GalBoxKAGParser.tjs"),
+   "M13/M301：`[image]` 真的接上了 —— handler 存在、**名字进了 handlers 表**、"
+   "按 storage 字符串加载；少任何一条，事件 CG / 上下黑边 bar 就是静默空屏")
+
+ok("if (n < 8 && (r.d[p + n - 1] & 0x80)) v -= (int64_t)1 << (8 * n);" in
+   read("native/Engine/ScnEngine.cpp") and
+   "t > 0x08 && n < 8" not in read("native/Engine/ScnEngine.cpp"),
+   "M9/M302：PSB 有符号整数的符号扩展对**所有** n<8 生效 —— 少这一条，"
+   "真包 xpos=-240 会读成 +65296，双人同屏整张飞出屏幕")
+
+ok("poseList" in read("native/KAG/src/system/GalBoxKAGParser.tjs") and
+   "+ \"|\" + pose" in read("native/Host/HostBridge.cpp") and
+   "xpos" in read("native/Engine/ScnEngine.cpp"),
+   "M10/M301：立绘服装回退 + 站位链路 —— 没有 diff 1 时退到第一个差异，"
+   "pose|x|y 一路带到挂载点")
+
 ok("picturedInWindow" in read("native/Host/HostBridge.cpp") and
    "pictured layers keep piling up" in read("native/Host/test_m2h.cpp"),
    "M10：快照统计「落在窗口内的有图层」，判据卡住 3~8 层（多一层就是泄漏）")
@@ -4678,6 +4697,27 @@ ok('nm == "backlay"' in _parser_tjs and '__gbK3Mask & 8' in _parser_tjs
    "M184f：单页模型下 `[backlay]` 与 `[layopt page=back]` 消费掉（没有背面页）")
 ok('if (id >= 0) return TJS_E_INVALIDPARAM;' in _hb_cpp,
    "M184e：setLayerTransition 接受 id<0 的「无具体层」上报，真错层 id 仍报错")
+
+print("\n[24] M300：立绘合成顺序（身体 → 髪かぶせ → 表情）")
+# 层表把「髪かぶせ / 笑顔1」排在「私服（身体）」前面。照行序挂 = 身体最后画，
+# 眼睛和嘴被整片盖住 —— 实拍是一张没有五官的脸（f029/f030、docs/previews/02-play.png）。
+ok("// M300" in _parser_tjs,
+   "M300：__fgMountSprite 挂载顺序按 picks（语义顺序）而不是层表行序")
+ok("for(var pi = 0; pi < picks.length; pi++)" in _parser_tjs
+   and 'if(f[1] != want) continue;' in _parser_tjs,
+   "M300：外层按 picks 逐层找行，内层扫层表（身体先挂、表情最后）")
+ok('if(cf[1] != "") continue;' in _parser_tjs and "gotCanvas" in _parser_tjs,
+   "M300：画布尺寸单独先扫，且跳过表头行（表头第 5 列是字面量 width，当画布会得 0）")
+_chk = read("tools/check_frames.py")
+ok("def sprite_order(" in _chk and "def sprite_layers(" in _chk,
+   "M300：check_frames 有立绘合成判据（层序 / 补片位置 / 背景垫底）")
+ok("刘海/表情补片都落在身体矩形内" in _chk,
+   "M300 判据：刘海、表情补片必须落在身体矩形内（缩放算错会飞出去）")
+ok("背景垫在立绘之下" in _chk,
+   "M300 判据：背景必须在立绘之下")
+_self = read("tools/selftest_check_frames.py")
+ok("m_sprite_order" in _self and "m_sprite_offset" in _self and "m_bg_over" in _self,
+   "M300：三条合成判据各有反向用例（退回行序 / 补片推离 / 背景压上来）")
 
 print("\n========================================")
 print("原生引擎静态+闭环校验: %d PASS / %d FAIL" % (P, F))

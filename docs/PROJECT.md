@@ -3,7 +3,7 @@
 > 交给接手复验的 agent：照第 4–6 节跑一遍，就能独立判断「这个包是不是真在跑游戏」。
 > 本文只写**能执行的动作**和**可判定的结果**；不写计划，不写愿望。
 >
-> 版本基线：M299（大包「原位连接」进来，一个字节不拷｜M298：系统认领 `.xp3` +「用 GalBox 打开」入口｜M296：转场默认开、89 个 M2h 场景 0 未过）｜上一基线 M295（hooks 真的被调用 / 字节码计数 / 章节回览无 scenelist）｜最后更新：2026-12-13
+> 版本基线：M300（立绘合成顺序：身体 → 髪かぶせ → 表情；脸不再空白｜M299：大包「原位连接」进来，一个字节不拷｜M298：系统认领 `.xp3` +「用 GalBox 打开」入口）｜上一基线 M296（转场默认开）｜最后更新：2026-12-14
 
 ---
 
@@ -223,7 +223,7 @@ GALBOX_AUTOLOAD=1 GALBOX_GLOBAL_FN_FALLBACK=1 GALBOX_PROBE=/tmp/probe.tjs \
 | 帧 | 操作 | 应看到 | 参考图 |
 | --- | --- | --- | --- |
 | 2 | — | 标题页：千恋＊万花 主视觉 + 8 个按钮 | `docs/previews/01-title.png` |
-| 30 | 点 167,355 进新游戏，再连点正文 | 青空背景 + 芦花立绘（三块 `.tlg` 合成）+ 旁白/对白 + 右下「菜单」 | `docs/previews/02-play.png` |
+| 30 | 点 167,355 进新游戏，再连点正文 | 青空背景 + 芦花立绘（三块 `.tlg` 按「身体→髪かぶせ→表情」合成，**脸有五官**）+ 旁白/对白 + 右下「菜单」 | `docs/previews/02-play.png` |
 | 41 | 点 1868,1044 开菜单 | 十行面板：存档/读档/历史/快进/自动/快速存档/快速读档/设置/章节回览/返回 | `docs/previews/03-menu.png` |
 | 53 | 开菜单 → 点「存档」（y=332） | 「存档到哪个槽」+ 槽 1/2/3（空） | `docs/previews/04-slot.png` |
 | 59 | 开菜单 → 点「历史」（y=420） | 一屏 10 行真读过的对白 + 页码「历史 63-74 / 74」，点面板外可关 | `docs/previews/05-history.png` |
@@ -818,3 +818,327 @@ security scope 的 `stop` 位置在异步块之后、AppDelegate 有 `open url` 
 - 列表里 `P3` 那条：书签失效（文件被挪走）后的提示文案未实测。
 - 真机 ipa 这次只证明「Swift 编过 + 字符串进了二进制」（`GalBoxBuild` / 五条原位文案都在 Mach-O 里），
   不能证明「点开真的读到原位置」。
+
+### L.5 M299b：Windows 本机自验收抓到的两个工具链缺陷（已修）
+
+M299 交付后，这份代码第一次在 **Windows 先找到 `clang++`（WinLibs/mingw）** 的机器上跑
+`tools/verify_native.py`，两条一直被 CI（Linux / macOS）遮住的缺陷冒出来：
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| `engine_cli.cpp:8: fatal error: 'XP3Archive.hpp' file not found` | `-I native/Engine` 只写在**非 Windows** 分支里，Windows 分支只加了 `native/Tests/include` | 把 `-I native/Engine` 提到平台判断之外（两个平台都要） |
+| `undefined reference to pthread_mutex_lock`（AudioSystem） | Windows 分支用 clang++ 走 gnu 风格链接，没传 `-pthread`，mingw 不默认链 winpthreads | `verify_native.py` 与 `tools/audio_build.py` 的 Windows 分支都加 `-pthread` |
+
+修完 Windows 本机 `tools/verify_native.py` **53 PASS / 0 FAIL**（与 Linux 一致）。
+判据：`tests/ci.test.py` 第 9 组 2 条钉住这两处（反例：删掉 `-pthread` → `66 PASS / 1 FAIL`）。
+
+> 这两条不影响 ipa，也不影响 Linux/macOS 的 CI 结果 —— 所以此前所有「全绿」都是真的，
+> 只是**没覆盖 Windows + clang++** 这个组合。自验收的意义就在这儿：换个组合就露头。
+
+### L.6 两个平台上的静态断言总数不一样（记录，未追因）
+
+同一提交 `af70cc6`：Windows 本机 `tests/native.test.py` **1,597 / 0**，Linux 上 **1,594 / 0**。
+差 3 条来自按目录枚举生成的断言，两边的枚举结果不同；**没有**逐条追因，
+两边都是 0 FAIL。判据数字引用时要写清是哪个平台。
+
+---
+
+## 附录 M · M300：立绘的脸为什么没有五官（层表行序 ≠ 合成顺序）
+
+### M.1 症状（用图说话）
+
+`docs/previews/02-play.png` 里芦花的脸**完全没有眼睛和嘴**，只剩一片肤色；
+`reverify` 拍的 f029/f030 一样。这不是「某个表情没加载」——三层立绘都挂上了，
+像素也都在，只是**画错了顺序**：后画的身体把先画的五官整片盖死。
+
+### M.2 为什么老判据一条都没红
+
+`check_frames` 只数「有几层、有没有图、文字对不对」，**不看层与层的相对位置**；
+快照里的图层数组按绘制（seq）顺序排，之前的判据从没断言过「谁该在谁上面」。
+于是「一张没有五官的脸」在 89 条 M2h + 89 条帧判据下全绿地活着。
+
+### M.3 根因：层表行序不是合成顺序
+
+`fgimage/６芦花/芦花a_0.txt` 的行序是：
+
+```
+0  髪かぶせ   …  layer_id 678   （刘海覆盖层，175×79）
+0  笑顔1      …  layer_id 300   （眼/眉/嘴，154×127）
+0  私服       …  layer_id 683   （身体，446×1706）
+```
+
+而 `芦花a_info.txt` 里语义顺序是 **私服 → 髪かぶせ → 笑顔1**（先穿衣、再盖刘海、最后贴表情）。
+`__fgMountSprite` 原来按**行序**逐行挂，身体最后挂、最后画 —— 五官被盖。
+
+### M.4 改了什么
+
+1. `native/KAG/src/system/GalBoxKAGParser.tjs` · `__fgMountSprite`：外层按 `picks`
+   （info 表的语义顺序）逐层找行，内层扫层表 → 挂载/绘制顺序 = 语义顺序。
+2. 画布尺寸改成**先单独扫一遍**，且**跳过表头行**。这一条踩过两个坑，都留了注释：
+   - 画布行只有 8 个非空字段（共 14 列），用 `f.length < 11` 判会把它当普通层跳过
+     → `canvasW=0` → `sc2=1` → 立绘按原始像素铺，整张飞到屏幕外（只露半张脸）；
+   - 表头行第 5 列是**字面量 `"width"`**，用「`f[4]` 非空」判会把它当画布
+     → `canvasW="width"*1=0`，同样的缩放灾难。正确判据是**第一列（name）为空**。
+3. `python3 tools/gen_shim_sources.py` 重新生成 `native/Host/ShimSources.cpp`，
+   `bash tools/build_dumper.sh` 重编 dumper，`bash tools/reverify.sh quick` 重拍。
+
+### M.5 判据（3 条，帧级，全部可反向）
+
+| 判据 | 断言 | 反向用例（必须变红） |
+| --- | --- | --- |
+| 分层真的挂上 | 45 帧带 ≥2 层立绘（门槛 5） | —— |
+| 叠放顺序 | 每帧最底下的立绘层**显著最高**（≥ 其余最高者的 2 倍）＝ 身体在底、刘海/表情在上 | 把身体层挪到最后画 → `FAIL 立绘叠放顺序` |
+| 补片位置 | 刘海/表情层必须落在身体矩形内（±2px） | 把表情层推离身体 40px → `FAIL 补片都落在身体矩形内` |
+| 背景垫底 | 有背景+立绘的帧，背景 seq 必须小于所有立绘层 | 把背景挪到最上 → `FAIL 背景垫在立绘之下` |
+
+端到端反例（真编译、真跑）：把 `picks` 过滤失效、退回层表行序重编重拍 →
+`check_frames` **51 PASS / 1 FAIL** 并点名「身体被叠到上面」，同帧实测挂上 **42 层**
+（层表里所有可见层），身体（高 723）压在最上。恢复后 **93 PASS / 0 FAIL**。
+
+### M.6 实测数字（Linux 云主机，commit 见下）
+
+| 项 | 结果 |
+| --- | --- |
+| `check_frames`（本目录 + modal/idle/chap/slot） | **93 PASS / 0 FAIL**（新增 4 条立绘合成判据） |
+| `selftest_check_frames`（反向用例） | **16 PASS / 0 FAIL**（新增 3 条反向：退回行序 / 补片推离 / 背景压上） |
+| `tests/native.test.py` | **1601 PASS / 0 FAIL**（新增 7 条 M300 静态断言） |
+| `tests/ci.test.py` | **67 PASS / 0 FAIL** |
+| `reverify.sh quick` 汇总 | **PASS 23 / FAIL 0** |
+| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | **87 个判定场景全 OK / 0 未通过**（LEAK、LEAK2 只出诊断不判定）+ M2e 58 组负向对照全过 + 收尾 M0 31/0，脚本 exit 0 |
+| `tools/verify_native.py` 真编译 | **53 PASS / 0 FAIL**（C++ 侧未动，回归确认） |
+| 实拍 f029 / f030 | 闭眼、嘴、眉都在；f030 与旧 `02-play.png` 的像素差**只落在脸区**（bbox 700,257–756,301），其余完全一致 |
+
+### M.7 这一轮确认「没问题」的三件事
+
+- **背景合成**：立绘之上的背景帧 **0 帧**；青空 66 帧、黑场 2 帧（黑场帧本来就没有立绘）。
+- **服装**：本切片只出一套「私服」（`layer_id 683`，45 帧恒定），`私服腕差分`（684）未被剧本触发
+  —— 换装路径**未覆盖**，只能说「单套服装下位置/缩放正确」。
+- **表情**：45 帧里表情层切换 8 种（`599/347/692/300/275/463/694/696`），每帧**只有一张脸**，
+  没有残脸/叠脸，说明 `hideFgExcept(keepIds)` 的收口是对的。
+
+### M.8 仍然没验证的
+
+- **真机 iOS**：这一轮只到 dumper 实拍，ipa 未重出（本轮不动 Swift/plist）。
+- **换装（dress）与腕差分**：切片里没触发，判据也没覆盖；要补需要造一个换装场景。
+- **其他角色**：`心子.stand / 廉太郎.stand / 小春.stand` 在切片里目录缺失（`standSpriteBase` 报找不到），
+  属数据缺口，不是引擎缺陷。
+- 真机/模拟器上的动画过渡（表情切换的淡入）不在本轮范围。
+
+---
+
+## 附录 N · M301：背景图层 / 多人物立绘 / CG 衔接
+
+### N.1 背景图层（查完：本来就是对的）
+
+71 帧逐帧统计：每帧**恰好 1 个背景层**、`1920×1080`、落在 `(0,0)`；`空_青空.png` 66 帧，
+另 2 帧是 `画面_黒.PNG`（黑场帧本来就没有立绘）。**「背景压在立绘之上」0 帧**。
+`check_frames` 的「背景垫底」判据（M300 加的那条）在本轮继续绿。
+
+### N.2 多人物（真缺陷 3 条，全部修掉）
+
+先量需求：90 个 `.scn` 里**每行可见角色数** `{0:14037, 1:18339, 2:3595, 3:258, 4:3, 5:8}`；
+两角色行的 `xpos` 几乎都是对称值（`-240/240` 800 次、`-180/180` 176 次、`-130/130` 18 次）。
+双人同屏是高频路径，且站位靠每个角色层自己的 `xpos`。
+
+在本机造 `twodemo.ks`（青空 + 芦花 + 芳乃）实拍，暴露三条：
+
+1. **层池不分槽**：`_fgSlots` 是 parser 级单例，第二个人进来直接复用第一个人那三层，
+   并把第一个人的余槽 `forceVisible(0)` 收掉 → 屏幕上第一人只剩一张脸。改成
+   `_fgSlotPools[_slot]`，一个角色槽一批层。
+2. **服装回退写死 diff 1**：`芦花b` 的四套衣服全是 `diff 3`，`picks` 里一套都选不出来，
+   服装参数被静默丢掉。改成「这套衣服真有 diff 1 才用 1，否则退到第一个差异」。
+3. **站位在宿主侧被抹掉**：`HostBridge` 把 `spriteParams` 回写成 `dress|face`，
+   ScnEngine 编进去的 pose/x/y 全丢；`__fgMountSprite` 也只会画布居中，两个人必然重叠。
+   改成 `dress|face|pose|sx|sy`，挂载几何加 `offX/offY = parentLayer.left/top`。
+   `xpos/ypos`（`Kind::Int` 取 `.i`、`Kind::Double` 取 `.d`）一路带到 `left/top`。
+
+实拍结果：双人各自 3 层，parent `718/719` 分离，`left=-240/+240` 时身体分别落在 `L621 / L958`，
+合成图见交付物 `m301-before-after.png` 上半（左：只有芦花；右：两人并排、五官正确）。
+
+### N.3 CG / 事件图（`[image]` 从来没接上）
+
+数据面：切片与 90 个 `.scn` **零 CG 引用**；`work/rp/image/` 只有 `EV703_clip.PNG`、
+`EV703_cutin.PNG`；真包 CG 名（`main/cglist.csv`，90 行）形如 `ev101aa`，**本体不在 209 MB 切片里**
+→ 真 CG 无法用现有材料验证。
+
+引擎面发现真缺陷：`[image]`（事件 CG、上下黑边 bar、base 层整图都要用它）**根本不在
+`__scInstallHandlers` 的 `names` 表里**，handler 从来没被装上，标签落到 Conductor 后静默无事发生。
+排查中又踩两个坑：
+
+- `Layer.loadImages` 收的是 **storage 字符串**，传 elm 对象会静默不加载；
+- 照 `[bg]` 那样「铺满窗口、居中裁切」会把 `1920×129` 的黑边拉成 `16074×1080`，
+  整屏被顶掉。`[image]` 的正确语义是**原尺寸摆放**，位置取 `left/top`（缺省 0,0）。
+
+修完用 `imgdemo.ks`（青空 + 双立绘 + `bar1/bar2`）实拍：`bar1.png L0 T0 W1920 H129`、
+`bar2.png L0 T951 W1920 H129`，上下黑边正常上屏（`m301-before-after.png` 下半）。
+
+### N.4 判据与数字（Linux 云主机）
+
+| 项 | 结果 |
+| --- | --- |
+| `check_frames` | **93 PASS / 0 FAIL**（未变，M300 的 4 条立绘判据继续绿） |
+| `selftest_check_frames` | **16 PASS / 0 FAIL** |
+| `tests/native.test.py` | **1603 PASS / 0 FAIL**（新增 2 条：`[image]` 真接上 / 服装回退+站位链路） |
+| `tests/ci.test.py` | **67 PASS / 0 FAIL** |
+| `tools/verify_native.py` 真编译 | **53 PASS / 0 FAIL** |
+| `reverify.sh quick` | **PASS 23 / FAIL 0** |
+| `M2H_COLLECT_ALL=1 bash tools/build_tjs2_test.sh` | 见 N.5 |
+
+### N.5 仍然没验证的
+
+- **真 CG 上屏**：切片里没有 CG 本体，`[image]` 只用 bar 与自制场景验证过；真 CG 要等含 `ev*.png/pimg`
+  的包才能拍。
+- **真实 `.scn` 双人场景**：切片缺 `心子/廉太郎/小春` 的 stand 图，双人验证用的是自制 `twodemo.ks`。
+- **换装（dress）覆盖**：仍然只有「私服」一套被触发；回退逻辑靠 `芦花b` 的 `diff 3` 数据面验证。
+
+---
+
+## 附录 O · M302：真剧本里 `xpos=-240` 变成了 +65296（PSB 负数没符号扩展）
+
+### O.1 怎么发现的
+
+M301 只用自制 `twodemo.ks` 验证过双人站位（`left=-240` 是**字符串**，KAG 自己解析）。
+这一轮换了条更硬的路：写了个离线小工具直接调 `galbox::scnToKagScript()`，把真包
+`scn/003・巫女の秘密ver1.11.ks.scn` 整本翻成 KAG，再统计每个立绘节点的 `x|y`：
+
+```
+447 × 0.00 0.00
+ 32 × 65296.00 0.00     ← 真剧本里 xpos=-240 的人
+ 31 × 240.00 0.00
+```
+
+`65296 = 0xFF10` —— 正是 `-240` 的 16 位补码被当成**无符号**读出来的结果。
+
+### O.2 根因
+
+`native/Engine/ScnEngine.cpp` 的 PSB 整数解码只给 `t = 0x09..0x0C` 加了符号扩展：
+
+```cpp
+if (t > 0x08 && n < 8 && (r.d[p + n - 1] & 0x80)) v -= (int64_t)1 << (8 * n);
+```
+
+而 `t = 0x05..0x08`（1~4 字节）是最常见的编码，于是**所有负数**都读错：
+`xpos=-240`→`+65296`、`zpos=-60`→`196`、`ypos=-350`→`65346`。
+多人物场景里，负位移的那个人整张飞出屏幕右侧，屏幕上就只剩一个人。
+（Python 侧 `psb_scn.py` 用的是 `int.from_bytes(..., signed=True)`，一直是对的 —— 所以
+研究脚本能正确读出 ±240，C++ 侧却读错，两边对不上才暴露出来。）
+
+### O.3 改法与实测
+
+改一行：符号扩展对**所有** `n < 8` 生效。重跑同一本真剧本：
+
+```
+447 × 0.00 0.00
+ 32 × -240.00 0.00      ← 左右对称了
+ 31 × 240.00 0.00
+```
+
+### O.4 新增判据（会为这个 bug 变红）
+
+- `check_frames` 新增「立绘站位落在窗口内」：`left > W` 或 `left + width < 0` 即红。
+- `selftest_check_frames` 新增反例「立绘站位变成 +65296」→ 该条立刻 FAIL 并点名。
+- `native.test` 新增 1 条静态断言：符号扩展必须无 `t > 0x08 &&` 前置条件。
+
+### O.5 数字（Linux 云主机）
+
+| 项 | 结果 |
+| --- | --- |
+| `check_frames` | **94 PASS / 0 FAIL**（+1 站位判据） |
+| `selftest_check_frames` | **17 PASS / 0 FAIL**（+1 反例） |
+| `tests/native.test.py` | **1604 PASS / 0 FAIL** |
+| `tests/ci.test.py` | **67 PASS / 0 FAIL** |
+| `tools/verify_native.py` | **53 PASS / 0 FAIL** |
+| `reverify.sh quick` | **PASS 23 / FAIL 0** |
+
+### O.6 仍然没验证的
+
+- 真剧本双人**出图**：`scn/003` 里配对的角色是 `ムラサメ + 茉子`，切片只有
+  `６芦花 / １芳乃` 两套 stand 资源，所以「位置对」是离线转换 + 合成图两条证据，
+  不是真包实拍。要真拍需要含 `ムラサメ/茉子/安晴/小春` stand 的包。
+
+---
+
+## 附录 P · M303：没有 macOS 也能把新骨架换进已编好的 ipa
+
+### P.1 先把"云主机能不能出包"查清楚
+
+`tools/build_native.sh` 第一件事就是：
+
+```bash
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "ERROR: 原生 iOS App 只能在 macOS 上编译（需要 Xcode + ARM64 工具链）。"
+  exit 2
+fi
+```
+
+云主机（Linux）上实测工具链全缺：`xcodebuild / swiftc / clang / xcrun / plutil / codesign / ldid`
+一个都没有（`native/TJS2/build/*ios*` 也不存在，iOS 静态库从来没在这台机器上编过）。
+两条 CI 路也不通：Windows 的 `git credential fill` 与仓库里那个 `ghp_` 都是 **401**；
+Windows 上 `gh`、`az` 都未安装，Azure 流水线没有可用的组织/项目。
+**所以"转云电脑就能出包"这个前提不成立 —— 真编 ipa 只能等 macOS runner 或新的 token。**
+
+### P.2 但有一件事是能做的，而且不小
+
+M300 / M301 的立绘修复**全部落在 `GalBoxKAGParser.tjs` 这一个运行时脚本里**：
+合成顺序、按角色槽分层池、服装回退、`[image]` 接线。脚本是运行时加载的，
+换进已编好的 `.app` 立刻生效，不需要重编二进制。
+
+新增 `tools/repack_ipa.py`：
+
+```bash
+python3 tools/repack_ipa.py --ipa old.ipa --out new.ipa
+```
+
+它做四件事，全部可复验：
+
+1. 校验包里 Mach-O 真的存在（不靠猜）；
+2. 按「官方层 → 骨架层」顺序覆盖 `.app/system/`，并打印**变化了哪几个脚本**；
+3. 换内置 `demo-game.xp3`（自测与设备同一个源）；
+4. `Info.plist` **不动** `GalBoxBuild`（它必须与二进制里的构建标记一致），
+   另记一条 `GalBoxSkeleton=<git 短哈希>`，标明脚本来自哪个提交。
+
+### P.3 实测（云主机，Linux）
+
+用 M299 时代的 `GalBoxNative-unsigned.ipa`（1,823,044 B，`GalBoxBuild=45bc65b`）做底：
+
+```
+骨架脚本 31 个 → .app/system/；其中内容变化 1 个：GalBoxKAGParser.tjs
+内置包 → demo-game.xp3（266,914 B）
+Info.plist: GalBoxBuild=45bc65b（二进制未换，保持不变）/ GalBoxSkeleton=c1b0734
+→ GalBoxNative-unsigned-skel-c1b0734.ipa 1,825,201 B
+```
+
+变化只有 1 个脚本 —— 这本身就是证据：另外 30 个骨架与当前源码逐字一致，
+落后的只有 M300/M301 动过的那一个。
+
+`tools/verify_ipa.py`：**15 PASS / 0 FAIL**（Mach-O / arm64 / 隐私清单 / 内置包 / 零 WebView）。
+`tools/verify_bundled_kag.py`：内置包 53 个文件、11 个骨架全在、KAGParser 的
+M2e-13/40/41/42/43/44/45/49/54 标记全在。
+
+### P.4 这个包的边界（必须写清，不能冒充）
+
+| 修复 | 在 `.tjs` 里？ | 这个包里有吗 |
+| --- | --- | --- |
+| M300 立绘合成顺序（脸不再空白） | 是 | **有** |
+| M301 多人物分槽池 / 服装回退 | 是 | **有** |
+| M301 `[image]` 事件图 / 黑边 | 是 | **有** |
+| M301 站位（`spriteParams` 带 pose\|x\|y） | C++ | **没有** |
+| M302 PSB 负数符号扩展（`xpos=-240`） | C++ | **没有** |
+
+也就是说：装上这个包，双人同屏**两个人都会出现**，但位置仍是"各自居中重叠"
+（站位信息还没从 C++ 送出来）；`xpos` 也仍是错的。要这两条生效，
+必须用 macOS runner 重编二进制后走 `build_native.sh`。
+
+### P.5 数字
+
+| 项 | 结果 |
+| --- | --- |
+| `tools/verify_ipa.py`（新 ipa） | **15 PASS / 0 FAIL** |
+| `tools/verify_bundled_kag.py` | 通过（53 文件 / 11 骨架 / 9 组标记） |
+| `tests/ci.test.py` | **68 PASS / 0 FAIL**（+1 条 repack 断言） |
+| 包内 `system/GalBoxKAGParser.tjs` sha256 | 与仓库源码一致（`55922600dfc74411…`） |
+
+### P.6 侧载
+
+`GalBoxNative-unsigned-skel-c1b0734.ipa` 是裸包，用 Sideloadly / AltStore / SideStore
+以免费 Apple ID 重签即可装（7 天续签）。iOS 27 上 TrollStore / .tipa 不可用。

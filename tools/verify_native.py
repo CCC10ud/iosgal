@@ -142,11 +142,16 @@ def build(cc, tmp, main_src="native/Tests/engine_cli.cpp", out_name=None):
     else:
         cmd = list(cc_cmd) + ["-std=c++14", "-O0", "-g", "-Wall",
                               "-Wno-unused-parameter"]
+        # native/Engine 是每个平台都要的（engine_cli.cpp 直接 include
+        # "XP3Archive.hpp"）。M299b：原来这行只在非 Windows 分支里，
+        # Windows 上如果先找到 clang++（而不是 MSVC）就会报 header not found。
+        cmd += ["-I", os.path.join(ROOT, "native/Engine")]
         if WIN:
             cmd += ["-I", os.path.join(ROOT, "native/Tests/include")]
             srcs.append(os.path.join(ROOT, "native/Tests/win32_zlib_stub.cpp"))
-        else:
-            cmd += ["-I", os.path.join(ROOT, "native/Engine")]
+            # M299b：AudioSystem 用 std::mutex，mingw-clang 默认不链 winpthreads，
+            # 会报 undefined reference to pthread_mutex_lock。MSVC 分支不需要。
+            cmd.append("-pthread")
         cmd += srcs + ["-o", exe]
         if not WIN:
             cmd.append("-lz")

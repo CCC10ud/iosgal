@@ -2119,6 +2119,11 @@ class KAGParser
 	// M10：立绘层复用池。TJS2 类实例**读未声明属性会抛 Member does not exist**，
 	// 所以新加的成员必须在这里声明（`=== void` 判空之前就已经崩了）。
 	var _fgSlots = void;
+	// M301：立绘层池必须**按角色槽**分开。以前只有一份池，第二个人进来就
+	// 复用第一个人那三层（连父子关系都没换），结果是：第二个人的身体画进
+	// 第一个人的窗口，第一个人的刘海/表情被 forceVisible(0) 收掉 —— 实拍
+	// 两个人同屏时，一个身体都没有，只剩一张脸贴在左上角。
+	var _fgSlotPools = void;
 	var __fgPoolSlots = 0;
 	// M4u：三个立绘层自建后必须保活
 	var _fgLayer = void;
@@ -3333,6 +3338,14 @@ class KAGParser
 	// KAG3 官方 demo 整包跑「有字没图」时，用它分辨「解析层没产出」还是
 	// 「产出了但没派发/没解码」——以前只能靠猜。
 	var __imgSeen = 0;
+	// M301：`[image]` 的落点。ScnEngine 把「非立绘的整图」（事件 CG、上下黑边
+	// bar、base 层整图）翻成 `[image storage=... layer=...]`，而骨架里**一直
+	// 没有这个 handler** → 事件 CG 那几拍是彻底空屏（连失败计数都没有）。
+	var _imgLayerNames = void;
+	var _imgLayerList = void;
+	var __imgLoads = 0;
+	var __imgErrs = 0;
+	var __imgErrMsg = "";
 	// M126 诊断：图层侧 loadImages 的调用/拦截计数（由 GalBoxLayer 写）
 	var __liCalls = 0;
 	var __liSkipSt = 0;
@@ -5622,7 +5635,12 @@ class KAGParser
 		// 该 pose 在这套衣服里没有原画时（真包有不少衣服只有 diff 1），
 		// 退回 diff 1 —— 有身子总比什么都没有强。
 		{
+			// M301：回退目标不能写死 1。芦花b 的四套衣服**只有 diff 3**
+			// （`dress 仕事着 diff 3 甘味処服`），死退 1 会让 picks 里一套
+			// 服装都选不出来 —— 服装参数被静默丢掉，只剩一张脸挂在屏上。
+			// 正确做法：把这套衣服真有的 diff 列出来，优先 1，没有就取第一个。
 			var hasPose = 0;
+			var poseList = [];
 			for(var kp = 0; kp < ilines.length; kp++)
 			{
 				var lp = ilines[kp];
@@ -5631,9 +5649,18 @@ class KAGParser
 				if(cp >= 0) lp = lp.substring(0, cp);
 				var gp = __fgSplitSep(lp, "\t");
 				if(gp.length < 5 || gp[0] != "dress" || gp[1] != dress) continue;
-				if(gp[3] * 1 == poseSel) { hasPose = 1; break; }
+				var dvp = gp[3] * 1;
+				if(dvp == poseSel) hasPose = 1;
+				var dupP = 0;
+				for(var qp = 0; qp < poseList.length; qp++) if(poseList[qp] == dvp) dupP = 1;
+				if(dupP == 0) poseList.push(dvp);
 			}
-			if(hasPose == 0) poseSel = 1;
+			if(hasPose == 0 && poseList.length > 0)
+			{
+				poseSel = poseList[0];
+				for(var qs = 0; qs < poseList.length; qs++)
+					if(poseList[qs] == 1) { poseSel = 1; break; }
+			}
 		}
 		var dressDiff = -1;
 		for(var k = 0; k < ilines.length; k++)
@@ -5684,7 +5711,7 @@ class KAGParser
 	var __fgPickDress = "";
 	var __fgPickFace = "";
 
-	function __fgMountSprite(st, parentLayer, dress, face, pose)
+	function __fgMountSprite(st, parentLayer, dress, face, pose, slotIdx)
 	{
 		__fgSpriteTried++;
 		__fgErrCode = 1;
@@ -5723,8 +5750,11 @@ class KAGParser
 		// 图层、每个都攥着整张 1920×1080 的像素（iOS 上必 OOM，快照也爆）。
 		// 按 stem 建一个槽池：第 k 个要挂的层复用第 k 个旧层。
 		// ⚠️ 不能写 global.xxx —— 类方法里那句会静默失败（踩过），挂 this 上。
-		if(this._fgSlots === void) this._fgSlots = [];
-		var slots = this._fgSlots;
+		if(this._fgSlotPools === void) this._fgSlotPools = [];
+		var poolKey = (slotIdx === void) ? 0 : slotIdx * 1;
+		if(poolKey < 0) poolKey = 0;
+		var slots = this._fgSlotPools[poolKey];
+		if(slots === void) { slots = []; this._fgSlotPools[poolKey] = slots; }
 		var rows = __fgSplitSep(body, "\n");
 		var canvasW = 0, canvasH = 0, mounted = 0, skipped = 0;
 		var keepIds = "";
@@ -5736,47 +5766,75 @@ class KAGParser
 		if(winW <= 0) winW = 1280;
 		if(winH <= 0) winH = 720;
 		var sc2 = 1;
-		for(var i = 0; i < rows.length; i++)
+		// M300：挂载顺序必须按 picks（语义顺序：身体 → 髪かぶせ → 表情），
+		// **不能**按层表行序。芦花的层表把「髪かぶせ / 笑顔1」排在「私服」前面，
+		// 按行序挂 = 身体最后画，眼睛和嘴整片被身体盖住 —— 实拍是一张
+		// 没有五官的脸（f029/f030 都是）。picks 顺序来自 info 表，正是官方的
+		// 「先穿衣服、再盖刘海、最后贴表情」。
+		// 画布尺寸先单独扫一遍。⚠️ 表头行的第 5 列是**字面量 "width"**，
+		// 用「f[4] 非空」判会把它当画布（canvasW="width"*1=0 → 缩放 1 →
+		// 立绘整张铺到屏幕外）。画布行的特征是第一列（name）为空。
 		{
-			var line = rows[i];
-			// ⚠️ 空串在 TJS2 里是空指针字符串，取 .length 必崩 —— 只用 == 比较。
-			if(line == "") continue;
-			var f = __fgSplitSep(line, "\t");
-			if(f.length < 11) continue;
-			if(canvasW == 0 && f[4] != "")
+			var gotCanvas = 0;
+			for(var ci = 1; ci < rows.length && gotCanvas == 0; ci++)
 			{
-				canvasW = f[4] * 1;
-				canvasH = f[5] * 1;
-				// ⚠️ 缩放必须在**拿到画布尺寸之后**算：表头行与画布行都在循环里，
-				// 放在循环外会拿到 canvasH=0 → sc2=1 → 立绘按原尺寸铺到屏幕外。
+				var cl = rows[ci];
+				if(cl == "") continue;
+				var cf = __fgSplitSep(cl, "\t");
+				if(cf.length < 6) continue;
+				if(cf[1] != "") continue;           // 有层名 → 不是画布行
+				canvasW = cf[4] * 1;
+				canvasH = cf[5] * 1;
 				if(canvasH > 0) sc2 = winH / canvasH;
 				__fgScale = sc2;
-				continue;
+				gotCanvas = 1;
 			}
-			var lid = f[9];
-			if(lid == "") continue;
-			// 组占位层（"表情" 组、0×0）没有像素文件，先跳过再谈解码。
-			if(f[4] == "0" || f[5] == "0") { skipped++; continue; }
-			if(usePicks == 1 && __fgInPicks(picks, f[1]) == 0) { skipped++; continue; }
-			var sub = void;
-			if(mounted < slots.length) sub = slots[mounted];
-			else { sub = new Layer(parentLayer.window, parentLayer); slots.push(sub); }
-			if(sub === void) { skipped++; continue; }
-			// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
-			sub.left = f[2] * 1 * sc2 + (winW - canvasW * sc2) / 2;
-			sub.top = f[3] * 1 * sc2;
-			sub.width = f[4] * 1 * sc2;
-			sub.height = f[5] * 1 * sc2;
-			sub.opacity = f[7] * 1;
-			var gid = GalBoxVisual.loadWebp(sub._gid, dir + stem + "_0_" + lid + ".tlg");
-			if(gid != 1) { skipped++; if(__fgErrCode < 6) __fgErrCode = 6; __fgSubLayers.push(sub); continue; }
-			__fgErrCode = 7;
-			if(usePicks == 1 || f[8] == "1") sub.forceVisible(1);
-			__fgSubLayers.push(sub);
-			// M277：这一轮真正挂上去的层，最后要作为「保留清单」交给宿主，
-			// 把同角色上一套衣服/上一张脸收掉。
-			keepIds = keepIds + sub._gid + ",";
-			mounted++;
+		}
+		var offX = 0, offY = 0;
+		try { offX = parentLayer.left * 1; if(isNaN(offX)) offX = 0; } catch(eOX) { offX = 0; }
+		try { offY = parentLayer.top * 1; if(isNaN(offY)) offY = 0; } catch(eOY) { offY = 0; }
+		var rowUsed = [];
+		for(var ru = 0; ru < rows.length; ru++) rowUsed.push(0);
+		for(var pi = 0; pi < picks.length; pi++)
+		{
+			var want = picks[pi];
+			for(var i = 0; i < rows.length; i++)
+			{
+				if(rowUsed[i] == 1) continue;
+				var line = rows[i];
+				// ⚠️ 空串在 TJS2 里是空指针字符串，取 .length 必崩 —— 只用 == 比较。
+				if(line == "") continue;
+				var f = __fgSplitSep(line, "\t");
+				if(f.length < 11) continue;
+				if(f[1] != want) continue;
+				rowUsed[i] = 1;
+				var lid = f[9];
+				if(lid == "") continue;
+				// 组占位层（"表情" 组、0×0）没有像素文件，先跳过再谈解码。
+				if(f[4] == "0" || f[5] == "0") { skipped++; continue; }
+				var sub = void;
+				if(mounted < slots.length) sub = slots[mounted];
+				else { sub = new Layer(parentLayer.window, parentLayer); slots.push(sub); }
+				if(sub === void) { skipped++; continue; }
+				// 缩放要在建层时一次算好（宿主的层几何是绝对值，平台按它摆图）。
+				// M301：站位。父层（角色层）的 left/top 是剧本给的 xpos/ypos，
+				// 子图坐标是窗口绝对坐标，所以偏移得在这里加 —— 两人同屏时
+				// 一个 -240 一个 +240，才分得开。
+				sub.left = f[2] * 1 * sc2 + (winW - canvasW * sc2) / 2 + offX;
+				sub.top = f[3] * 1 * sc2 + offY;
+				sub.width = f[4] * 1 * sc2;
+				sub.height = f[5] * 1 * sc2;
+				sub.opacity = f[7] * 1;
+				var gid = GalBoxVisual.loadWebp(sub._gid, dir + stem + "_0_" + lid + ".tlg");
+				if(gid != 1) { skipped++; if(__fgErrCode < 6) __fgErrCode = 6; __fgSubLayers.push(sub); continue; }
+				__fgErrCode = 7;
+				if(usePicks == 1 || f[8] == "1") sub.forceVisible(1);
+				__fgSubLayers.push(sub);
+				// M277：这一轮真正挂上去的层，最后要作为「保留清单」交给宿主，
+				// 把同角色上一套衣服/上一张脸收掉。
+				keepIds = keepIds + sub._gid + ",";
+				mounted++;
+			}
 		}
 		// 这次只挂到 mounted 层，后面的旧槽必须收起来，否则上一套衣服的
 		// 手臂会留在屏幕上。
@@ -5865,6 +5923,10 @@ class KAGParser
 			"loadcell", "loop", "copy",
 			"linemode", "textwrite", "beginskip", "skip", "endskip",
 			"fg", "fg2", "fg3",
+			// M301：`[image]`（事件 CG / 上下黑边 bar / base 层整图）。
+			// 之前根本不在这个表里 → 连 handler 都不会被装上，标签落到
+			// Conductor 后静默无事发生，事件 CG 那几拍就是纯空屏。
+			"image",
 			"cancelskip", "clearallmacro", "syshook", "sysjump", "emb", "call",
 							"end",
 			// M4g：真实 title.ks 实测缺的 5 个（用 handlers 表逐个问出来的，
@@ -6049,6 +6111,50 @@ class KAGParser
 				// 只有默认层名不同。**一名字一 handler**：M4h 踩过「用一个 handler
 				// 靠闭包里的 nm 区分」的坑 —— `incontextof ctx` 下 while 的局部变量
 				// 拿不到，运行时报 `Member "nm" does not exist`。
+				// M301：`[image]` —— 事件 CG / 上下黑边 bar / base 层整图。
+				// 和 `[bg]` 一样「铺满窗口、居中裁切」，但**按 layer 名各占一层**，
+				// 这样 CG 不会把背景顶掉，bar 也不会盖住立绘。
+				else if(nm == "image")
+					h[nm] = function(elm) {
+						var st = (elm.storage === void) ? "" : elm.storage;
+						__imgSeen++;
+						if(st == "") return 0;
+						try
+						{
+							var lname = (elm.layer === void) ? "img" : ("" + elm.layer);
+							if(_imgLayerNames === void) { _imgLayerNames = []; _imgLayerList = []; }
+							var lay = void;
+							for(var q = 0; q < _imgLayerNames.length; q++)
+								if(_imgLayerNames[q] == lname) lay = _imgLayerList[q];
+							if(lay === void)
+							{
+								lay = new Layer(this.owner, null);
+								_imgLayerNames.push(lname);
+								_imgLayerList.push(lay);
+							}
+							// KAG3 的 Layer.loadImages 收的是 **storage 字符串**
+							// （不是 elm 对象）；给对象会静默不加载。
+							lay.loadImages(st);
+							// `[image]` 是「按原尺寸摆一张图」：上下黑边 bar
+							// （1920×129）必须原样贴在顶部/底部，不能被
+							// 「铺满窗口」拉到 16074×1080（那会把整屏顶掉）。
+							// 位置取 left/top 属性，缺省 (0,0)。
+							var iw = lay.imageWidth;
+							var ih = lay.imageHeight;
+							if(!(iw > 0) || !(ih > 0)) { iw = lay.width; ih = lay.height; }
+							if(iw > 0 && ih > 0)
+							{
+								var px = (elm.left === void) ? 0 : (+elm.left);
+								var py = (elm.top === void) ? 0 : (+elm.top);
+								lay.setPos(px, py, iw, ih);
+							}
+							lay.forceVisible(1);
+							try { lay._syncVisual(); } catch(eSv) {}
+							__imgLoads++;
+						}
+						catch(e) { __imgErrs++; __imgErrMsg = "image:" + e.message; }
+						return 0;
+					} incontextof ctx;
 				else if(nm == "fg")
 					h[nm] = function(elm) {
 						var st = (elm.storage === void) ? "" : elm.storage;
@@ -6097,7 +6203,8 @@ class KAGParser
 								__fgMountSprite(st, layer,
 									(elm.dress === void) ? "" : "" + elm.dress,
 									(elm.face === void) ? "" : "" + elm.face,
-									(elm.pose === void) ? "" : "" + elm.pose);
+									(elm.pose === void) ? "" : "" + elm.pose,
+									_slot);
 							}
 							else
 							{

@@ -130,7 +130,12 @@ bool unpackObj(Reader& r, size_t pos, PsbValue& out,
         int64_t v = 0;
         for (size_t k = 0; k < n && p + k < r.d.size(); ++k)
             v |= (int64_t)r.d[p + k] << (8 * k);
-        if (t > 0x08 && n < 8 && (r.d[p + n - 1] & 0x80)) v -= (int64_t)1 << (8 * n);
+        // M301：**所有** n<8 的有符号整数都要做符号扩展，不只是 t>0x08 那几种。
+        // 原来只在 t=0x09..0x0C 上补，于是 t=0x05..0x08（1~4 字节）把
+        // 0xFF10 读成 +65296：真包里 `xpos=-240` 的 DualCharacter 站位全变成
+        // 「往右飞 65296 像素」，多人物一上屏就出画。`zpos=-60`、`ypos=-350`
+        // 这些负值同理，一直是错的。
+        if (n < 8 && (r.d[p + n - 1] & 0x80)) v -= (int64_t)1 << (8 * n);
         out.kind = PsbValue::Kind::Int; out.i = v; return true;
     }
     if (t >= 0x0D && t <= 0x14) {
@@ -347,14 +352,21 @@ struct SpriteRequest {
     std::string dress;   // "私服"
     std::string face;    // "04"
     std::string pose;    // "1"
+    // M301：站位。原版是「每个角色一个层，层有自己的 xpos」，两人同屏靠
+    // ±240 / ±180 这类对称偏移分开。以前只搬了 dress/face/pose，位置一律
+    // 交给「画布居中」——两个人必然叠在同一点，谁也认不出谁。
+    double x = 0.0;
+    double y = 0.0;
     bool valid() const { return !file.empty(); }
     bool operator==(const SpriteRequest& o) const {
         return device == o.device && file == o.file && dress == o.dress &&
-               face == o.face && pose == o.pose;
+               face == o.face && pose == o.pose && x == o.x && y == o.y;
     }
     std::string encode() const {
         if (!valid()) return std::string();
-        return file + "|" + dress + "|" + face + "|" + pose;
+        char buf[80];
+        std::snprintf(buf, sizeof(buf), "%.2f|%.2f", x, y);
+        return file + "|" + dress + "|" + face + "|" + pose + "|" + buf;
     }
 };
 
@@ -382,6 +394,19 @@ void collectSpriteFromState(const PsbValue* state, SpriteRequest& req) {
         found.device = name->s;   // one layer per character, not one per scene
         const PsbValue* file = image->get("file");
         if (file && file->isString()) found.file = file->s;
+        // M301：本站位 = action 里 xpos / ypos 的静态值（动画段另有时间轴，
+        // 这里取「这一行上屏时的位置」）。
+        const PsbValue* act = state->get("action");
+        if (act && act->isArray()) {
+            for (const auto& track : act->arr) {
+                if (!track.isArray() || track.size() < 2) continue;
+                const PsbValue* prop = track.at(0);
+                const PsbValue* val = track.at(1);
+                if (!prop || !prop->isString() || !val) continue;
+                if (val->kind == PsbValue::Kind::Int) { if (prop->s == "xpos") found.x = (double)val->i; else if (prop->s == "ypos") found.y = (double)val->i; }
+                else if (val->kind == PsbValue::Kind::Double) { if (prop->s == "xpos") found.x = val->d; else if (prop->s == "ypos") found.y = val->d; }
+            }
+        }
         const PsbValue* opts = image->get("options");
         if (opts && opts->isObject()) {
             const PsbValue* d = opts->get("dress");
@@ -1230,9 +1255,14 @@ std::string kagScriptToTextRange(const KagScript& sc, size_t from, size_t to) {
             const std::string dress = parts.size() > base ? parts[base] : std::string();
             const std::string face  = parts.size() > base + 1 ? parts[base + 1] : std::string();
             const std::string pose  = parts.size() > base + 2 ? parts[base + 2] : std::string();
+            const std::string xs    = parts.size() > base + 3 ? parts[base + 3] : std::string();
+            const std::string ys    = parts.size() > base + 4 ? parts[base + 4] : std::string();
             if (!dress.empty()) out += " dress=" + dress;
             if (!face.empty()) out += " face=" + face;
             if (!pose.empty()) out += " pose=" + pose;
+            // M301：站位（相对窗口中心的像素偏移，来自角色的 xpos/ypos）
+            if (!xs.empty()) out += " left=" + xs;
+            if (!ys.empty()) out += " top=" + ys;
             out += " time=0]\n";
             break;
         }
